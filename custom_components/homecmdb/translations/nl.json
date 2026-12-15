@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "HomeCMDB",
+        "description": "Bouw een inventaris van je thuisnetwerk op basis van wat Home Assistant al weet."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "HomeCMDB is al ingesteld."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Bronnen voor de inventaris",
+        "data": {
+          "excluded_integrations": "Integraties die niet meetellen"
+        },
+        "data_description": {
+          "excluded_integrations": "Apparaten die alleen uit deze integraties komen, worden niet aan de inventaris toegevoegd."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "configuration_items": {
+        "name": "Configuratie-items"
+      }
+    }
+  }
+}

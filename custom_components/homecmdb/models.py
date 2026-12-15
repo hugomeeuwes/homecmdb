@@ -1,0 +1,55 @@
+"""Data model for HomeCMDB configuration items."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+
+@dataclass(slots=True)
+class Interface:
+    """A network or radio interface of a CI."""
+
+    kind: str  # mac, zigbee, bluetooth, ...
+    address: str
+
+
+@dataclass(slots=True)
+class Relationship:
+    """A directed relation between two CIs."""
+
+    from_ci: str
+    to_ci: str
+    type: str
+    source: str
+
+
+@dataclass(slots=True)
+class ConfigurationItem:
+    """One configuration item (CI) in the inventory."""
+
+    ci_id: str
+    name: str
+    ci_class: str
+    first_seen: str
+    ha_device_id: str | None = None
+    manufacturer: str | None = None
+    model: str | None = None
+    firmware: str | None = None
+    hardware_version: str | None = None
+    serial_number: str | None = None
+    area: str | None = None
+    floor: str | None = None
+    labels: list[str] = field(default_factory=list)
+    integrations: list[str] = field(default_factory=list)
+    configuration_url: str | None = None
+    interfaces: list[Interface] = field(default_factory=list)
+    capabilities: list[str] = field(default_factory=list)
+    disabled: bool = False
+    present_in_ha: bool = True
+    # Which source supplied each field; manual values always win.
+    sources: dict[str, str] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable representation."""
+        return asdict(self)

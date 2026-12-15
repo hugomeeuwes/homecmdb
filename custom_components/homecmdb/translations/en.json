@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "HomeCMDB",
+        "description": "Build an inventory of your home network from what Home Assistant already knows."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "HomeCMDB is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Inventory sources",
+        "data": {
+          "excluded_integrations": "Integrations to leave out"
+        },
+        "data_description": {
+          "excluded_integrations": "Devices that only come from these integrations are not added to the inventory."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "configuration_items": {
+        "name": "Configuration items"
+      }
+    }
+  }
+}

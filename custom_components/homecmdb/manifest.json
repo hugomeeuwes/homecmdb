@@ -1,0 +1,14 @@
+{
+  "domain": "homecmdb",
+  "name": "HomeCMDB",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["websocket_api"],
+  "documentation": "https://github.com/OWNER/homecmdb",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/OWNER/homecmdb/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
