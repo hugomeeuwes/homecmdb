@@ -288,3 +288,39 @@ async def test_manual_schedule_and_scan_now(
     assert msg["success"]
     assert msg["result"] == {"router_ok": True}
     assert aioclient_mock.call_count > calls
+
+
+async def test_router_is_its_ha_device(hass: HomeAssistant) -> None:
+    """The router's own HA device (same web address) is the router CI."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    info = RouterInfo(name="fw.lan", firmware="25.7", configuration_url=URL)
+    client = NetworkClient(mac="aa:aa:aa:00:00:09", ips=["192.168.1.9"], online=True)
+    manager.async_set_network(
+        NetworkSnapshot(router=info, clients={client.mac: client})
+    )
+    old = next(c for c in manager.cis.values() if c.name == "fw.lan")
+    manager.async_set_override(old.ci_id, "area", "Meterkast")
+
+    src = MockConfigEntry(domain="opnsense")
+    src.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=src.entry_id,
+        identifiers={("opnsense", "fw")},
+        name="Firewall",
+        configuration_url=f"{URL}/",
+    )
+    manager.async_rebuild()
+    assert old.ci_id not in manager.cis
+    router = next(c for c in manager.cis.values() if c.ha_device_id == device.id)
+    assert router.present_in_network and router.online
+    assert router.firmware == "25.7"
+    manager.async_rebuild()  # the next rebuild carries edits and history over
+    router = manager.cis[router.ci_id]
+    assert router.area == "Meterkast" and router.first_seen == old.first_seen
+    rels = {(r.from_ci, r.to_ci) for r in manager.relationships}
+    client_ci = next(c for c in manager.cis.values() if "192.168.1.9" in c.ip_addresses)
+    assert (client_ci.ci_id, router.ci_id) in rels
