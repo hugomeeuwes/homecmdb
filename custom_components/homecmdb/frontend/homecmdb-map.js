@@ -1,0 +1,227 @@
+// Network map for the HomeCMDB panel, drawn with Cytoscape.js.
+// Cytoscape is bundled in ./vendor (no CDN) and loaded only when the map is
+// opened, so the list view stays as light as before. The layout runs in the
+// browser; Home Assistant only serves the inventory it already has.
+
+const CYTOSCAPE_URL = new URL(
+  `./vendor/cytoscape.esm.min.js${new URL(import.meta.url).search}`,
+  import.meta.url,
+).href;
+let cytoscapeModule = null;
+
+// Relations that place a CI "under" another one (child -> parent).
+const TREE_TYPES = new Set(["connected_to", "runs_on", "part_of", "passthrough_to"]);
+
+const CLASS_STYLE = {
+  network_device: { color: "#1e88e5", shape: "round-rectangle", size: 26 },
+  hardware: { color: "#546e7a", shape: "rectangle", size: 24 },
+  hypervisor: { color: "#6d4c41", shape: "hexagon", size: 26 },
+  virtual_machine: { color: "#8d6e63", shape: "round-rectangle", size: 22 },
+  container: { color: "#a1887f", shape: "barrel", size: 20 },
+  iot_device: { color: "#43a047", shape: "ellipse", size: 16 },
+  media_device: { color: "#8e24aa", shape: "diamond", size: 20 },
+  client: { color: "#00897b", shape: "ellipse", size: 18 },
+  operating_system: { color: "#757575", shape: "tag", size: 18 },
+  application: { color: "#757575", shape: "tag", size: 16 },
+  service: { color: "#9e9e9e", shape: "tag", size: 14 },
+  unknown: { color: "#bdbdbd", shape: "ellipse", size: 16 },
+};
+
+export const LEGEND_CLASSES = Object.keys(CLASS_STYLE);
+export const classColor = (cls) => (CLASS_STYLE[cls] || CLASS_STYLE.unknown).color;
+
+// Force-directed: hubs (router, mesh nodes, coordinator, host) end up in the
+// middle of their own cluster. Tree layouts get far too wide with ~100 leaves.
+const layoutOptions = (randomize) => ({
+  name: "cose",
+  animate: false,
+  randomize,
+  nodeRepulsion: () => 6000,
+  idealEdgeLength: () => 50,
+  nodeOverlap: 8,
+  numIter: 800,
+  padding: 20,
+});
+
+export class NetworkMap {
+  constructor(container, { onSelect }) {
+    this._container = container;
+    this._onSelect = onSelect;
+    this._cy = null;
+    this._structure = "";
+  }
+
+  // Build the graph from the CIs the list would show, plus the devices on the
+  // way up (router, mesh node, host) so every device keeps its context.
+  static graph(visible, byId, relations, severityOf, showIsolated) {
+    const parents = new Map();
+    for (const r of relations) {
+      if (!TREE_TYPES.has(r.type)) continue;
+      if (!parents.has(r.from_ci)) parents.set(r.from_ci, []);
+      parents.get(r.from_ci).push(r.to_ci);
+    }
+    const shown = new Set(visible.map((ci) => ci.ci_id));
+    const nodes = new Set(shown);
+    const stack = [...shown];
+    while (stack.length) {
+      for (const parent of parents.get(stack.pop()) || []) {
+        if (!nodes.has(parent) && byId.has(parent)) {
+          nodes.add(parent);
+          stack.push(parent);
+        }
+      }
+    }
+    const edges = [];
+    const linked = new Set();
+    for (const r of relations) {
+      if (!nodes.has(r.from_ci) || !nodes.has(r.to_ci) || r.from_ci === r.to_ci) continue;
+      // Draw from parent to child (the router is the root).
+      edges.push({
+        group: "edges",
+        data: { id: `${r.from_ci}|${r.type}|${r.to_ci}`, source: r.to_ci, target: r.from_ci },
+        classes: `t-${r.type} s-${r.source}`,
+      });
+      linked.add(r.from_ci);
+      linked.add(r.to_ci);
+    }
+    const elements = [];
+    for (const id of nodes) {
+      if (!showIsolated && !linked.has(id)) continue;
+      const ci = byId.get(id);
+      const style = CLASS_STYLE[ci.ci_class] || CLASS_STYLE.unknown;
+      const status = ci.online === true ? "online" : ci.online === false ? "offline" : "unknown";
+      const severity = severityOf(id);
+      const label = ci.name.length > 28 ? `${ci.name.slice(0, 26)}…` : ci.name;
+      elements.push({
+        group: "nodes",
+        data: { id, label, color: style.color, shape: style.shape, size: style.size },
+        classes: [`st-${status}`, severity ? `sev-${severity}` : "", shown.has(id) ? "" : "context"]
+          .filter(Boolean)
+          .join(" "),
+      });
+    }
+    return [...elements, ...edges];
+  }
+
+  async render(elements, { selected, textColor, accent }) {
+    if (!cytoscapeModule) cytoscapeModule = (await import(CYTOSCAPE_URL)).default;
+    const first = !this._cy;
+    if (first) this._create(textColor, accent);
+    const cy = this._cy;
+    cy.resize(); // the container may just have become visible
+    const structure = elements.map((e) => e.data.id).sort().join(",");
+    const changed = structure !== this._structure;
+    cy.batch(() => {
+      if (changed) {
+        const wanted = new Set(elements.map((e) => e.data.id));
+        cy.elements().filter((el) => !wanted.has(el.id())).remove();
+      }
+      for (const el of elements) {
+        const existing = cy.getElementById(el.data.id);
+        if (existing.nonempty()) {
+          existing.data(el.data);
+          existing.classes(el.classes);
+        } else {
+          cy.add(el);
+        }
+      }
+    });
+    if (changed) {
+      // New nodes start next to their parent; the layout spreads them out.
+      cy.nodes().forEach((node) => {
+        if (node.position("x") !== 0 || node.position("y") !== 0) return;
+        const parent = node.incomers("node").first();
+        if (parent.nonempty()) node.position({ x: parent.position("x") + 5, y: parent.position("y") + 5 });
+      });
+      this._structure = structure;
+      this.relayout(first);
+    }
+    this.select(selected);
+  }
+
+  select(id) {
+    if (!this._cy) return;
+    this._cy.$(":selected").unselect();
+    if (id) this._cy.getElementById(id).select();
+  }
+
+  relayout(randomize = true) {
+    if (!this._cy) return;
+    this._cy.layout(layoutOptions(randomize)).run();
+    this._cy.fit(undefined, 20);
+  }
+
+  fit() {
+    this._cy?.fit(undefined, 20);
+  }
+
+  resize() {
+    this._cy?.resize();
+  }
+
+  destroy() {
+    this._cy?.destroy();
+    this._cy = null;
+    this._structure = "";
+  }
+
+  _create(textColor, accent) {
+    this._cy = cytoscapeModule({
+      container: this._container,
+      minZoom: 0.1,
+      maxZoom: 3,
+      boxSelectionEnabled: false,
+      // Keep panning smooth on small devices.
+      textureOnViewport: true,
+      hideEdgesOnViewport: true,
+      style: [
+        {
+          selector: "node",
+          style: {
+            "background-color": "data(color)",
+            shape: "data(shape)",
+            width: "data(size)",
+            height: "data(size)",
+            label: "data(label)",
+            color: textColor,
+            "font-size": 9,
+            "min-zoomed-font-size": 7,
+            "text-valign": "bottom",
+            "text-margin-y": 3,
+            "border-width": 0,
+          },
+        },
+        { selector: "node.st-online", style: { "border-width": 2, "border-color": "#2e7d32" } },
+        {
+          selector: "node.st-offline",
+          style: { "border-width": 2, "border-color": "#9e9e9e", "border-style": "dashed", "background-opacity": 0.45 },
+        },
+        { selector: "node.sev-info", style: { "border-width": 3, "border-color": "#1e88e5" } },
+        { selector: "node.sev-warning", style: { "border-width": 4, "border-color": "#fb8c00" } },
+        { selector: "node.sev-error", style: { "border-width": 4, "border-color": "#e53935" } },
+        { selector: "node.context", style: { opacity: 0.4 } },
+        {
+          selector: "node:selected",
+          style: { "overlay-color": accent, "overlay-opacity": 0.25, "overlay-padding": 6, "font-weight": "bold" },
+        },
+        {
+          selector: "edge",
+          style: { width: 1.2, "line-color": "#9e9e9e", "curve-style": "straight", opacity: 0.8 },
+        },
+        { selector: "edge.s-wifi", style: { "line-style": "dashed", "line-color": "#42a5f5" } },
+        { selector: "edge.t-runs_on", style: { "line-color": "#8d6e63", width: 2 } },
+        { selector: "edge.t-passthrough_to", style: { "line-style": "dashed", "line-color": "#8e24aa" } },
+        {
+          selector: "edge.t-depends_on",
+          style: {
+            "line-style": "dotted",
+            "line-color": "#fb8c00",
+            "source-arrow-shape": "triangle",
+            "source-arrow-color": "#fb8c00",
+          },
+        },
+      ],
+    });
+    this._cy.on("tap", "node", (ev) => this._onSelect(ev.target.id()));
+  }
+}
