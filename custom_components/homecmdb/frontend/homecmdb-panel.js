@@ -1,6 +1,13 @@
 // HomeCMDB sidebar panel. Plain web component: no build step, no external
 // dependencies, so it loads straight from the integration folder.
 
+// The map code (and Cytoscape) only loads when the map is opened. The version
+// in the panel URL is passed on, so an update is not hidden by the cache.
+const VERSION = new URL(import.meta.url).search;
+let mapModule = null;
+const loadMap = async () =>
+  (mapModule ||= await import(new URL(`./homecmdb-map.js${VERSION}`, import.meta.url).href));
+
 const TEXT = {
   en: {
     title: "HomeCMDB",
@@ -46,6 +53,18 @@ const TEXT = {
     show_removed: "Show removed",
     show_disabled: "Show disabled",
     count: "{shown} of {total} items",
+    mode_list: "List",
+    mode_map: "Map",
+    map_relayout: "Rearrange",
+    map_isolated: "Show unconnected items",
+    map_fit: "Fit",
+    map_loading: "Loading map…",
+    map_empty: "Nothing to show. Change the filters or show unconnected items.",
+    map_failed: "The map could not be loaded: {error}",
+    map_help: "Faded items are shown for context (on the way to the router or host). Border: green online, dashed offline, orange/red problem.",
+    legend_wifi: "wifi",
+    legend_runs_on: "runs on",
+    legend_depends_on: "depends on",
     col_name: "Name",
     col_class: "Class",
     col_model: "Manufacturer / model",
@@ -144,6 +163,10 @@ const TEXT = {
     desc_offline_home_assistant: "All entities unavailable (started {since}).",
     desc_new_device: "First seen {since}. Not known in Home Assistant.",
     desc_ip_conflict: "{ip} is used by more than one device.",
+    rule_update_available: "Update available",
+    desc_update_available: "{title}: {installed} → {latest}",
+    release_notes: "Release notes",
+    ignore_version: "Until the next version",
     sev_info: "info",
     sev_warning: "warning",
     sev_error: "error",
@@ -209,6 +232,18 @@ const TEXT = {
     show_removed: "Verwijderde tonen",
     show_disabled: "Uitgeschakelde tonen",
     count: "{shown} van {total} items",
+    mode_list: "Lijst",
+    mode_map: "Kaart",
+    map_relayout: "Opnieuw indelen",
+    map_isolated: "Losse items tonen",
+    map_fit: "Passend maken",
+    map_loading: "Kaart laden…",
+    map_empty: "Niets te tonen. Pas de filters aan of toon losse items.",
+    map_failed: "De kaart kon niet worden geladen: {error}",
+    map_help: "Vervaagde items staan er voor de context (op weg naar router of host). Rand: groen online, gestreept offline, oranje/rood probleem.",
+    legend_wifi: "wifi",
+    legend_runs_on: "draait op",
+    legend_depends_on: "is afhankelijk van",
     col_name: "Naam",
     col_class: "Klasse",
     col_model: "Fabrikant / model",
@@ -307,6 +342,10 @@ const TEXT = {
     desc_offline_home_assistant: "Alle entiteiten onbeschikbaar (begonnen {since}).",
     desc_new_device: "Voor het eerst gezien {since}. Onbekend in Home Assistant.",
     desc_ip_conflict: "{ip} wordt door meer dan één apparaat gebruikt.",
+    rule_update_available: "Update beschikbaar",
+    desc_update_available: "{title}: {installed} → {latest}",
+    release_notes: "Release-opmerkingen",
+    ignore_version: "Negeren tot de volgende versie",
     sev_info: "info",
     sev_warning: "waarschuwing",
     sev_error: "fout",
@@ -367,6 +406,8 @@ const DEFAULT_FILTERS = {
   showDisabled: false,
   sort: "name",
   desc: false,
+  mode: "list",
+  isolated: false,
 };
 
 const esc = (value) =>
@@ -571,7 +612,17 @@ class HomeCMDBPanel extends HTMLElement {
   _problemItem(p, withNames) {
     const since = this._relative(p.since);
     const descKey = p.rule === "offline" ? `desc_offline_${p.details.source}` : `desc_${p.rule}`;
-    const desc = TEXT.en[descKey] ? this._t(descKey, { since, ip: p.details.ip || "" }) : "";
+    const d = p.details;
+    const desc = TEXT.en[descKey]
+      ? this._t(descKey, {
+          since,
+          ip: d.ip || "",
+          title: d.title || d.entity_id || "",
+          installed: d.installed_version || "?",
+          latest: d.latest_version || "?",
+        })
+      : "";
+    const isUpdate = p.rule === "update_available";
     const names = withNames
       ? p.ci_ids
           .map((id) => {
@@ -582,6 +633,10 @@ class HomeCMDBPanel extends HTMLElement {
       : "";
     const rule = TEXT.en[`rule_${p.rule}`] ? this._t(`rule_${p.rule}`) : p.rule;
     const status = p.status === "open" ? "" : ` <span class="badge">${esc(this._t(`status_${p.status}`))}</span>`;
+    const release =
+      isUpdate && /^https?:\/\//.test(d.release_url || "")
+        ? `<a href="${esc(d.release_url)}" target="_blank" rel="noreferrer">${esc(this._t("release_notes"))}</a>`
+        : "";
     const reason = p.reason ? ` <span class="sub">— ${esc(p.reason)}</span>` : "";
     const hints = p.details.same_device || [];
     const sameDevice = hints.length
@@ -609,7 +664,12 @@ class HomeCMDBPanel extends HTMLElement {
     const form =
       this._ignoreForm === p.key
         ? `<form class="ignore-form" data-key="${esc(p.key)}">
-            <label class="check"><input type="radio" name="scope" value="once" checked>${esc(this._t("ignore_once"))}</label>
+            ${
+              isUpdate
+                ? `<label class="check"><input type="radio" name="scope" value="version" checked>${esc(this._t("ignore_version"))}</label>`
+                : ""
+            }
+            <label class="check"><input type="radio" name="scope" value="once" ${isUpdate ? "" : "checked"}>${esc(this._t("ignore_once"))}</label>
             <label class="check"><input type="radio" name="scope" value="exception">${esc(this._t("ignore_exception"))}</label>
             ${devices}
             <input type="text" data-field="reason" placeholder="${esc(this._t("ignore_reason"))}">
@@ -623,7 +683,7 @@ class HomeCMDBPanel extends HTMLElement {
     return `<li class="${p.status === "open" ? "" : "muted"}">
       <div><span class="sev ${esc(p.severity)}">${esc(this._t(`sev_${p.severity}`))}</span>
         <strong>${esc(rule)}</strong>${names ? ` · ${names}` : ""}${status}${reason}</div>
-      ${desc ? `<div class="sub">${esc(desc)}</div>` : ""}
+      ${desc || release ? `<div class="sub">${esc(desc)} ${release}</div>` : ""}
       ${sameDevice ? `<div class="sub">${esc(sameDevice)}</div>` : ""}
       ${(p.details.clients || [])
         .map((c) => `<div class="sub">${esc(
@@ -821,6 +881,10 @@ class HomeCMDBPanel extends HTMLElement {
         <button class="icon" id="refresh" title="${esc(this._t("refresh"))}">⟳</button>
       </div>
       <div class="toolbar">
+        <div class="seg" id="mode">
+          <button data-mode="list" class="${f.mode === "map" ? "" : "on"}">${esc(this._t("mode_list"))}</button>
+          <button data-mode="map" class="${f.mode === "map" ? "on" : ""}">${esc(this._t("mode_map"))}</button>
+        </div>
         <input id="search" type="search" placeholder="${esc(this._t("search"))}" value="${esc(f.search)}">
         <label>${esc(this._t("view"))}
           <select id="view">
@@ -870,7 +934,18 @@ class HomeCMDBPanel extends HTMLElement {
       </form>
       <div class="suggestion-box problem-box" id="problems" hidden></div>
       <div class="suggestion-box" id="suggestions" hidden></div>
-      <div class="content">
+      <div class="map-wrap" id="map-wrap" hidden>
+        <div class="map-tools">
+          <button class="action secondary" id="map-relayout">${esc(this._t("map_relayout"))}</button>
+          <label class="check"><input type="checkbox" id="isolated" ${f.isolated ? "checked" : ""}>${esc(this._t("map_isolated"))}</label>
+          <button class="action secondary" id="map-fit">${esc(this._t("map_fit"))}</button>
+          <span class="legend" id="legend"></span>
+        </div>
+        <div class="sub map-help">${esc(this._t("map_help"))}</div>
+        <div class="map-status" id="map-status" hidden></div>
+        <div class="map" id="map"></div>
+      </div>
+      <div class="content" id="list">
         <table>
           <thead><tr id="head"></tr></thead>
           <tbody id="rows"><tr><td class="empty" colspan="8">${esc(this._t("loading"))}</td></tr></tbody>
@@ -922,7 +997,15 @@ class HomeCMDBPanel extends HTMLElement {
         this._setFilter(id, ev.target.value);
       });
     }
-    for (const id of ["showRemoved", "showDisabled"]) {
+    root.getElementById("mode").addEventListener("click", (ev) => {
+      const mode = ev.target.closest("button")?.dataset.mode;
+      if (!mode) return;
+      for (const b of root.querySelectorAll("#mode button")) b.classList.toggle("on", b.dataset.mode === mode);
+      this._setFilter("mode", mode);
+    });
+    root.getElementById("map-relayout").addEventListener("click", () => this._map?.relayout());
+    root.getElementById("map-fit").addEventListener("click", () => this._map?.fit());
+    for (const id of ["showRemoved", "showDisabled", "isolated"]) {
       root.getElementById(id).addEventListener("change", (ev) => {
         this._setFilter(id, ev.target.checked);
       });
@@ -1056,6 +1139,13 @@ class HomeCMDBPanel extends HTMLElement {
       shown: rows.length,
       total: this._cis.length,
     });
+    const mapMode = f.mode === "map";
+    root.getElementById("list").hidden = mapMode;
+    root.getElementById("map-wrap").hidden = !mapMode;
+    if (mapMode) {
+      this._renderMap(rows);
+      return;
+    }
     if (!rows.length) {
       body.innerHTML = `<tr><td class="empty" colspan="8">${esc(this._t("empty"))}</td></tr>`;
       return;
@@ -1078,6 +1168,63 @@ class HomeCMDBPanel extends HTMLElement {
         </tr>`;
       })
       .join("");
+  }
+
+  _legend({ LEGEND_CLASSES, classColor }) {
+    const swatch = (cls) =>
+      `<span class="lg"><i style="background:${classColor(cls)}"></i>${esc(this._className(cls))}</span>`;
+    const line = (style, color, key) =>
+      `<span class="lg"><b style="border-top:2px ${style} ${color}"></b>${esc(this._t(key))}</span>`;
+    return [
+      ...LEGEND_CLASSES.filter((c) => !["application", "service"].includes(c)).map(swatch),
+      line("dashed", "#42a5f5", "legend_wifi"),
+      line("solid", "#8d6e63", "legend_runs_on"),
+      line("dotted", "#fb8c00", "legend_depends_on"),
+    ].join("");
+  }
+
+  async _renderMap(rows) {
+    const root = this.shadowRoot;
+    const status = root.getElementById("map-status");
+    const severityRank = { error: 3, warning: 2, info: 1 };
+    const worst = new Map();
+    for (const p of this._problems) {
+      if (p.status !== "open") continue;
+      for (const id of p.ci_ids) {
+        if ((severityRank[p.severity] || 0) > (severityRank[worst.get(id)] || 0)) worst.set(id, p.severity);
+      }
+    }
+    let map;
+    try {
+      map = await loadMap();
+    } catch (err) {
+      status.textContent = this._t("map_failed", { error: err.message || String(err) });
+      status.hidden = false;
+      return;
+    }
+    const legend = root.getElementById("legend");
+    if (!legend.innerHTML) legend.innerHTML = this._legend(map);
+    const elements = map.NetworkMap.graph(
+      rows,
+      this._byId,
+      this._relations,
+      (id) => worst.get(id),
+      this._filters.isolated,
+    );
+    status.hidden = elements.length > 0;
+    status.textContent = this._t("map_empty");
+    if (!this._map) this._map = new map.NetworkMap(root.getElementById("map"), { onSelect: (id) => this._select(id) });
+    const css = getComputedStyle(this);
+    try {
+      await this._map.render(elements, {
+        selected: this._selected,
+        textColor: css.getPropertyValue("--primary-text-color").trim() || "#212121",
+        accent: css.getPropertyValue("--primary-color").trim() || "#03a9f4",
+      });
+    } catch (err) {
+      status.textContent = this._t("map_failed", { error: err.message || String(err) });
+      status.hidden = false;
+    }
   }
 
   _sourceBadges(source) {
@@ -1109,6 +1256,7 @@ class HomeCMDBPanel extends HTMLElement {
     for (const tr of this.shadowRoot.querySelectorAll("tr[data-ci]")) {
       tr.classList.toggle("selected", tr.dataset.ci === ciId);
     }
+    this._map?.select(ciId);
     this._renderDetail();
   }
 
@@ -1346,6 +1494,21 @@ const STYLE = `
     color: var(--primary-text-color, #212121);
   }
   .check input { margin: 0; }
+  .seg { display: inline-flex; border: 1px solid var(--hc-border); border-radius: 6px; overflow: hidden; }
+  .seg button {
+    font: inherit; font-size: 14px; padding: 6px 12px; border: none; cursor: pointer;
+    background: var(--primary-background-color, #fafafa); color: var(--primary-text-color, #212121);
+  }
+  .seg button.on { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
+  .map-tools { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 16px 0; font-size: 14px; }
+  .map-tools label { display: flex; align-items: center; gap: 6px; color: var(--secondary-text-color, #727272); }
+  .map-help { padding: 4px 16px 0; }
+  .map-status { padding: 24px 16px; color: var(--secondary-text-color, #727272); }
+  .map { position: relative; height: calc(100vh - 220px); min-height: 360px; margin: 8px 16px 16px; border: 1px solid var(--hc-border); border-radius: 8px; background: var(--card-background-color, #fff); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--secondary-text-color, #727272); }
+  .legend .lg { display: inline-flex; align-items: center; gap: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+  .legend b { display: inline-block; width: 18px; height: 0; }
   .content { padding: 0 0 24px; overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   th {

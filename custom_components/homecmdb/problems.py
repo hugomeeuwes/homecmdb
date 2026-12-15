@@ -12,10 +12,13 @@ Fixed rules look at the inventory and report problems:
   of a device that left is not a conflict. When the devices look like one
   device (same hostname, a merge suggestion, a random "private" MAC), the
   problem says so, so it can be solved by merging the CIs.
+* ``update_available``: a Home Assistant update entity of the CI (firmware,
+  app/add-on, operating system) reports a newer version.
 
 A problem can be ignored once (until it goes away by itself) or with an
-exception for one CI and one rule (optionally until a date). Both carry a
-reason. Problems themselves are recalculated, only ignore decisions are stored.
+exception for one CI and one rule (optionally until a date). An update can
+also be ignored until the next version: the decision lapses as soon as the
+offered version changes. All carry a reason. Problems themselves are recalculated, only ignore decisions are stored.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import (
@@ -58,7 +61,8 @@ SAVE_DELAY = 10
 RULE_OFFLINE = "offline"
 RULE_NEW_DEVICE = "new_device"
 RULE_IP_CONFLICT = "ip_conflict"
-RULES = (RULE_OFFLINE, RULE_NEW_DEVICE, RULE_IP_CONFLICT)
+RULE_UPDATE = "update_available"
+RULES = (RULE_OFFLINE, RULE_NEW_DEVICE, RULE_IP_CONFLICT, RULE_UPDATE)
 
 SEVERITY_INFO = "info"
 SEVERITY_WARNING = "warning"
@@ -70,6 +74,7 @@ STATUS_EXCEPTION = "exception"  # covered by an exception rule
 
 SCOPE_ONCE = "once"
 SCOPE_EXCEPTION = "exception"
+SCOPE_VERSION = "version"  # until a newer version is offered (updates only)
 
 #: A device must be offline this long before it is a problem.
 OFFLINE_GRACE = timedelta(minutes=15)
@@ -167,6 +172,7 @@ class ProblemManager:
             *self._check_offline(cis, now),
             *self._check_new_devices(cis),
             *self._check_ip_conflicts(cis, now),
+            *self._check_updates(cis),
         ):
             old = self.problems.get(problem.key)
             if old is not None:
@@ -177,8 +183,12 @@ class ProblemManager:
         for problem in found.values():
             self._apply_ignores(problem)
 
-        # Ignoring once lasts until the problem has gone away.
-        gone = self._acks.keys() - found.keys()
+        # Ignoring once lasts until the problem has gone away. Ignoring an
+        # update lasts until another version is offered (an update entity
+        # that is briefly unavailable, e.g. at startup, does not end it).
+        gone = {
+            key for key, ack in self._acks.items() if _ack_ended(ack, found.get(key))
+        }
         for key in gone:
             del self._acks[key]
         if gone:
@@ -333,6 +343,44 @@ class ProblemManager:
         self._conflict_since = since_by_key
         return problems
 
+    def _check_updates(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+        """Update entities that offer a newer version, per CI."""
+        ci_by_device: dict[str, str] = {}
+        for ci in cis.values():
+            if ci.disabled:
+                continue
+            for device_id in ci.ha_device_ids or [ci.ha_device_id]:
+                if device_id:
+                    ci_by_device[device_id] = ci.ci_id
+        if not ci_by_device:
+            return []
+        ent_reg = er.async_get(self.hass)
+        problems: list[Problem] = []
+        for state in self.hass.states.async_all("update"):
+            if state.state != STATE_ON:
+                continue
+            entry = ent_reg.async_get(state.entity_id)
+            if entry is None or entry.device_id not in ci_by_device:
+                continue
+            attrs = state.attributes
+            problems.append(
+                Problem(
+                    key=f"{RULE_UPDATE}:{state.entity_id}",
+                    rule=RULE_UPDATE,
+                    severity=SEVERITY_WARNING,
+                    ci_ids=[ci_by_device[entry.device_id]],
+                    since=state.last_changed.isoformat(),
+                    details={
+                        "entity_id": state.entity_id,
+                        "title": attrs.get("title") or attrs.get("friendly_name"),
+                        "installed_version": attrs.get("installed_version"),
+                        "latest_version": attrs.get("latest_version"),
+                        "release_url": attrs.get("release_url"),
+                    },
+                )
+            )
+        return problems
+
     # --- Ignoring ----------------------------------------------------------
 
     def _apply_ignores(self, problem: Problem) -> None:
@@ -342,7 +390,10 @@ class ProblemManager:
                 problem.reason = exc.get("reason")
                 problem.exception_id = exc["id"]
                 return
-        if (ack := self._acks.get(problem.key)) is not None:
+        ack = self._acks.get(problem.key)
+        if ack is not None and (
+            "version" not in ack or ack["version"] == _offered_version(problem)
+        ):
             problem.status = STATUS_IGNORED
             problem.reason = ack.get("reason")
 
@@ -371,8 +422,13 @@ class ProblemManager:
         problem = self.problems.get(key)
         if problem is None:
             raise ValueError(f"Unknown problem {key}")
-        if scope == SCOPE_ONCE:
-            self._acks[key] = {"reason": reason, "at": dt_util.utcnow().isoformat()}
+        if scope in (SCOPE_ONCE, SCOPE_VERSION):
+            ack = {"reason": reason, "at": dt_util.utcnow().isoformat()}
+            if scope == SCOPE_VERSION:
+                if problem.rule != RULE_UPDATE:
+                    raise ValueError("Only updates can be ignored until a new version")
+                ack["version"] = _offered_version(problem)
+            self._acks[key] = ack
             result: dict[str, Any] = {}
         else:
             ci_id = ci_id or problem.ci_ids[0]
@@ -443,6 +499,18 @@ class ProblemManager:
             "acks": self._acks,
             "exceptions": self.exceptions,
         }
+
+
+def _offered_version(problem: Problem) -> str:
+    """The version an update problem offers ("" for other problems)."""
+    return str(problem.details.get("latest_version") or "")
+
+
+def _ack_ended(ack: dict[str, Any], problem: Problem | None) -> bool:
+    """Whether an "ignore once" or "ignore until next version" has ended."""
+    if "version" in ack:
+        return problem is not None and ack["version"] != _offered_version(problem)
+    return problem is None
 
 
 def _live_ips(client: NetworkClient) -> list[str]:
