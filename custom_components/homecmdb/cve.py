@@ -59,8 +59,9 @@ DELAY_NO_KEY = 6.5
 DELAY_WITH_KEY = 0.7
 TIMEOUT = aiohttp.ClientTimeout(total=60)
 NOT_FOUND_CACHE_DAYS = 7  # retry sooner when nothing was found
-MAX_CANDIDATES = 8
-LOOKUP_VERSION = 2  # bump to redo cached product lookups after a change
+MAX_CANDIDATES = 5
+MAX_TRIMS = 2  # how often a model is shortened when nothing fits
+LOOKUP_VERSION = 3  # bump to redo cached product lookups after a change
 ALL_VERSIONS = "*"  # stands for "version unknown": all-version CVEs only
 
 # Error codes in last_error that the panel translates.
@@ -148,8 +149,18 @@ GENERIC_MODELS = frozenset(
 
 
 def is_generic_model(model: str | None) -> bool:
-    """Whether a model is a generic kind rather than a product name."""
-    return " ".join(words(model)) in GENERIC_MODELS
+    """Whether a model is a generic kind or too short to name a product
+    ("VM", "Node", "1", "v2")."""
+    joined = " ".join(words(model))
+    compact = joined.replace(" ", "")
+    if not compact:
+        return False  # no model at all is another case
+    return (
+        joined in GENERIC_MODELS
+        or len(compact) < 3
+        or compact.isdigit()
+        or bool(re.fullmatch(r"v\d+", compact))
+    )
 
 
 def words(text: str | None) -> list[str]:
@@ -184,6 +195,27 @@ def search_terms(manufacturer: str | None, model: str | None) -> list[str]:
     return terms
 
 
+def search_plan(
+    manufacturer: str | None, model: str | None
+) -> list[tuple[str, str, bool]]:
+    """(search words, model to score with, shortened?) to try in order.
+
+    After the full model, the model is shortened from the end (at most
+    MAX_TRIMS times), because some integrations put a user label in it
+    ("SmartTag 2b skis"). A hit on a shortened model is only offered as a
+    candidate, never chosen by itself."""
+    plan = [(t, model or "", False) for t in search_terms(manufacturer, model)]
+    model_words = words(model)
+    vendor = vendor_name(manufacturer)
+    for cut in range(1, MAX_TRIMS + 1):
+        short = model_words[:-cut]
+        if not short or is_generic_model(" ".join(short)):
+            break
+        lead = [vendor] if vendor and not set(words(vendor)) <= set(short) else []
+        plan.append((" ".join([*lead, *short]), " ".join(short), True))
+    return plan
+
+
 def _compact(parts: list[str]) -> str:
     return "".join(parts)
 
@@ -196,27 +228,61 @@ def _family(base: str) -> tuple[str, str]:
     return vendor, product
 
 
-def score_cpe(base: str, manufacturer: str | None, model: str | None) -> float:
-    """How well a CPE product fits a manufacturer + model (0 = not at all)."""
-    vendor, product = _family(base)
-    model_words = words(model)
-    if not model_words:
-        return 0.0
-    product_words = words(product)
-    mine, theirs = _compact(model_words), _compact(product_words)
-    if mine == theirs:
-        score = 1.0
-    elif len(mine) >= 3 and len(theirs) >= 3 and (mine in theirs or theirs in mine):
-        score = 0.7
-    else:
-        common = len(set(model_words) & set(product_words))
-        score = 0.6 * common / len(model_words)
-    if score == 0:
-        return 0.0
+def _run_in(needle: list[str], hay: list[str]) -> bool:
+    """Whether the words of needle appear in hay, in a row."""
+    n = len(needle)
+    return n > 0 and any(hay[i : i + n] == needle for i in range(len(hay) - n + 1))
+
+
+def vendor_fits(vendor: str, manufacturer: str | None) -> bool:
+    """Whether a CPE vendor is the manufacturer (brand, alias or any of its
+    words, e.g. "tp-link", "philips" for Signify, "apple" for Apple Inc.)."""
+    theirs = _compact(words(vendor))
+    if not theirs or not manufacturer:
+        return False
     brand = vendor_name(manufacturer)
-    if brand and _compact(words(brand)) == _compact(words(vendor)):
-        score += 0.3
-    return round(score, 2)
+    if brand and _compact(words(brand)) == theirs:
+        return True
+    mine = [w for w in words(manufacturer) if w not in _LEGAL_WORDS and len(w) >= 3]
+    return theirs in mine or theirs == _compact(mine)
+
+
+def model_fit(product: str, model: str | None) -> float:
+    """How well a CPE product name fits a model, on whole words only.
+
+    1.0 same name; 0.8 the model is part of the product name ("Hue Bridge"
+    in hue_bridge_v2); 0.7 the product name is part of the model ("Deco M5
+    v2" for deco_m5). Anything looser (shared words, "cam_1" in "cam_10")
+    does not count."""
+    model_words = words(model)
+    product_words = words(product)
+    if not model_words or not product_words:
+        return 0.0
+    if _compact(model_words) == _compact(product_words):
+        return 1.0
+    if _run_in(model_words, product_words):
+        return 0.8
+    if _run_in(product_words, model_words) and len(_compact(product_words)) >= 4:
+        return 0.7
+    return 0.0
+
+
+def score_cpe(base: str, manufacturer: str | None, model: str | None) -> float:
+    """How well a CPE product fits a manufacturer + model (0 = not at all).
+
+    The model must fit (see model_fit); a vendor that is the manufacturer
+    adds 0.3."""
+    vendor, product = _family(base)
+    fit = model_fit(product, model)
+    if fit == 0:
+        return 0.0
+    return round(fit + (0.3 if vendor_fits(vendor, manufacturer) else 0.0), 2)
+
+
+def _self_named(base: str) -> bool:
+    """Products named after their maker (opnsense:opnsense)."""
+    vendor, product = _family(base)
+    return _compact(words(vendor)) == _compact(words(product))
 
 
 def pick_cpe(
@@ -224,8 +290,14 @@ def pick_cpe(
 ) -> tuple[str | None, list[dict[str, Any]]]:
     """The best fitting CPE product, or None plus candidates to choose from.
 
-    A product wins when it fits well (score >= 0.9) and clearly better
-    than any other product (by 0.2). Of one family the firmware ("o") is
+    Rather no product than a wrong one. A product is chosen only when
+    - its vendor is the manufacturer and the model fits (score >= 1.0), or
+    - the vendor is not the manufacturer, but the model is exactly the
+      product and the product carries its maker's name (OPNsense by
+      Deciso: opnsense:opnsense);
+    and no other product fits as well. Candidates offered to pick from
+    must fit the model and, unless the model is exactly the product name,
+    come from the manufacturer. Of one family the firmware ("o") is
     preferred, then the application ("a"), then the hardware ("h")."""
     families: dict[tuple[str, str], list[str]] = {}
     for base in bases:
@@ -234,16 +306,24 @@ def pick_cpe(
     ranked: list[tuple[float, str]] = []
     for members in families.values():
         members.sort(key=lambda b: order.get(b.split(":")[2], 3))
-        score = max(score_cpe(b, manufacturer, model) for b in members)
-        if score > 0:
-            ranked.append((score, members[0]))
+        base = members[0]
+        score = score_cpe(base, manufacturer, model)
+        vendor_ok = vendor_fits(_family(base)[0], manufacturer)
+        # Another maker's product only when its name is exactly the model,
+        # or it carries its maker's name and the model fits.
+        exact_or_self = score >= 1.0 or (score >= 0.7 and _self_named(base))
+        if (vendor_ok and score > 0) or exact_or_self:
+            ranked.append((score, base))
     ranked.sort(key=lambda r: (-r[0], r[1]))
-    if (
-        ranked
-        and ranked[0][0] >= 0.9
-        and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= 0.2)
-    ):
-        return ranked[0][1], []
+    if ranked:
+        best_score, best = ranked[0]
+        vendor_ok = vendor_fits(_family(best)[0], manufacturer)
+        sure = (vendor_ok and best_score >= 1.0) or (
+            not vendor_ok and best_score == 1.0 and _self_named(best)
+        )
+        alone = len(ranked) == 1 or best_score - ranked[1][0] >= 0.2
+        if sure and alone:
+            return best, []
     return None, [
         {"cpe": b, "title": bases[b], "score": s} for s, b in ranked[:MAX_CANDIDATES]
     ]
@@ -456,9 +536,21 @@ class CveChecker:
                 or ci.stale
                 # A VM or container is a slot, not a product: the software in
                 # it is checked as its own item.
-                or ci.ci_class in (CLASS_SERVICE, CLASS_VIRTUAL_MACHINE, CLASS_CONTAINER)
+                or ci.ci_class
+                in (CLASS_SERVICE, CLASS_VIRTUAL_MACHINE, CLASS_CONTAINER)
             )
         ]
+
+    @staticmethod
+    def _applicable(ci: Any) -> bool:
+        """Whether a CVE check makes sense: the device has firmware that HA
+        knows of, or is on the network. A tag or sensor with neither (a
+        Bluetooth tracker, a battery sensor) has nothing to check."""
+        if ci.firmware or ci.ip_addresses or ci.present_in_network:
+            return True
+        if ci.transport in ("wifi", "ethernet", "thread"):
+            return True
+        return any(i.kind == "mac" for i in ci.interfaces)
 
     @staticmethod
     def _lookup_key(ci: Any) -> str | None:
@@ -482,7 +574,7 @@ class CveChecker:
             if manual:
                 result[ci.ci_id] = (manual, version, "")
                 continue
-            if (key := self._lookup_key(ci)) is None:
+            if not self._applicable(ci) or (key := self._lookup_key(ci)) is None:
                 continue
             result[ci.ci_id] = (self._entry(key).get("cpe"), version, key)
         return result
@@ -527,14 +619,16 @@ class CveChecker:
         """Per CI: CPE (and where it came from), why none, candidates, CVEs.
 
         state: manual | auto | ambiguous (pick a candidate) | not_found |
-        pending (not searched yet) | no_model (nothing to search with)."""
+        pending (not searched yet) | no_model (nothing to search with) |
+        not_applicable (no firmware and not on the network)."""
         found = self.findings()
         candidates = self._candidates()
         items: dict[str, Any] = {}
         for ci in self._checkable():
             ci_id = ci.ci_id
             if ci_id not in candidates:
-                items[ci_id] = {"cpe": None, "source": None, "state": "no_model"}
+                state = "no_model" if self._applicable(ci) else "not_applicable"
+                items[ci_id] = {"cpe": None, "source": None, "state": state}
                 continue
             base, version, key = candidates[ci_id]
             entry = self._entry(key) if key else {}
@@ -659,6 +753,8 @@ class CveChecker:
         for ci in self._checkable():
             if ci.ci_id in self._data["manual"]:
                 continue
+            if not self._applicable(ci):
+                continue
             if (key := self._lookup_key(ci)) is not None:
                 wanted.setdefault(key, ci)
         for key in sorted(wanted):
@@ -673,7 +769,11 @@ class CveChecker:
             bases: dict[str, str] = {}
             terms: list[str] = []
             chosen, candidates = None, []
-            for term in search_terms(ci.manufacturer, ci.model):
+            for term, model, shortened in search_plan(ci.manufacturer, ci.model):
+                if shortened and candidates:
+                    break  # the full model gave something to choose from
+                if shortened:
+                    bases = {}  # score only what the shorter words found
                 terms.append(term)
                 try:
                     data = await self._get(
@@ -700,8 +800,14 @@ class CveChecker:
                         )
                         # Titles name a version; the product is what counts.
                         bases[base] = re.sub(r"\s+v?\d+(\.\d+)+.*$", "", title)
-                chosen, candidates = pick_cpe(bases, ci.manufacturer, ci.model)
-                if chosen:
+                chosen, candidates = pick_cpe(bases, ci.manufacturer, model)
+                if shortened and chosen:
+                    # Only a guess on part of the model: let the user pick.
+                    candidates = [
+                        {"cpe": chosen, "title": bases[chosen], "score": None}
+                    ]
+                    chosen = None
+                if chosen or (shortened and candidates):
                     break
             self._data["cpes"][key] = {
                 "v": LOOKUP_VERSION,

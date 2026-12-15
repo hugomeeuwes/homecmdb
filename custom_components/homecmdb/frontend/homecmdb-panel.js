@@ -240,6 +240,7 @@ const TEXT = {
     cve_product: "Product (CPE)",
     cve_none: "No product found yet.",
     cve_state_no_model: "Home Assistant knows no model for this device, so there is nothing to search with. Enter the product (CPE) by hand.",
+    cve_state_not_applicable: "Not checked: this device has no firmware version in Home Assistant and is not on the network (for example a tracker tag or a battery sensor). Enter a product (CPE) by hand to check it anyway.",
     cve_state_pending: "Not searched yet. The search runs a few minutes after start and daily, or now with “Check now”.",
     cve_state_not_found: "The NVD product list has no product that fits this manufacturer and model.",
     cve_searched: "Searched for: {terms}",
@@ -513,6 +514,7 @@ const TEXT = {
     cve_product: "Product (CPE)",
     cve_none: "Nog geen product gevonden.",
     cve_state_no_model: "Home Assistant kent geen model voor dit apparaat, dus er valt niets te zoeken. Vul het product (CPE) zelf in.",
+    cve_state_not_applicable: "Niet gecontroleerd: dit apparaat heeft in Home Assistant geen firmwareversie en zit niet op het netwerk (bijvoorbeeld een tracker-tag of batterijsensor). Vul zelf een product (CPE) in om het toch te controleren.",
     cve_state_pending: "Nog niet gezocht. Het zoeken loopt een paar minuten na de start en dagelijks, of nu met “Nu controleren”.",
     cve_state_not_found: "De productlijst van NVD heeft geen product dat bij deze fabrikant en dit model past.",
     cve_searched: "Gezocht op: {terms}",
@@ -1803,13 +1805,15 @@ class HomeCMDBPanel extends HTMLElement {
     const searched = item?.searched?.length
       ? `<p class="sub">${esc(this._t("cve_searched", { terms: item.searched.map((t) => `“${t}”`).join(", ") }))}</p>`
       : "";
-    const why = item && !item.cpe && ["no_model", "pending", "not_found"].includes(item.state)
+    const why = item && !item.cpe && ["no_model", "pending", "not_found", "not_applicable"].includes(item.state)
       ? `<p class="sub">${esc(this._t(`cve_state_${item.state}`))}</p>`
       : "";
     if (!item) return `${head}<p class="sub">${esc(this._t("cve_none"))}</p>${input}${status}`;
     const product = item.cpe
       ? `<dl><dt>${esc(this._t("cve_product"))}</dt><dd>${esc(item.cpe)} <span class="sub">(${esc(this._t(item.source === "manual" ? "cve_manual" : "cve_auto"))})</span></dd></dl>`
-      : `<p class="sub">${esc(this._t("cve_none"))}</p>${why}`;
+      : item.state === "not_applicable"
+        ? why
+        : `<p class="sub">${esc(this._t("cve_none"))}</p>${why}`;
     const pick = !item.cpe && item.candidates?.length
       ? `<p class="sub">${esc(this._t("cve_pick"))}</p><ul class="members">${item.candidates
           .map((c) => `<li><button class="link" data-action="cve-set" data-value="${esc(c.cpe)}">${esc(c.title)}</button> <span class="sub">${esc(c.cpe)}</span></li>`)

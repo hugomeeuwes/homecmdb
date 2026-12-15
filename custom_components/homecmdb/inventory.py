@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import uuid
 from collections import Counter
 from collections.abc import Callable
@@ -127,6 +128,17 @@ _CONNECTION_KINDS = {
 }
 
 
+_TAG_WORDS = ("tag", "tracker", "finder")
+
+
+def _is_tag(model: str | None) -> bool:
+    """Tracker tags by model: "SmartTag2", "AirTag", "Tracker Pro"."""
+    for word in re.findall(r"[a-z]+", (model or "").lower()):
+        if any(word == w or word.endswith(w) for w in _TAG_WORDS):
+            return True
+    return False
+
+
 def classify(
     domains: list[str],
     entry_type: dr.DeviceEntryType | None,
@@ -149,6 +161,10 @@ def classify(
     if "media_player" in entity_domains:
         return CLASS_MEDIA_DEVICE
     if entity_domains & {"light", "switch", "cover", "climate", "lock", "fan"}:
+        return CLASS_IOT_DEVICE
+    if "device_tracker" in entity_domains and _is_tag(model):
+        # A Bluetooth/UWB tracker tag reports a location like a phone does,
+        # but is a small IoT device.
         return CLASS_IOT_DEVICE
     if "device_tracker" in entity_domains and "sensor" in entity_domains:
         return CLASS_CLIENT
