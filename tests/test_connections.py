@@ -459,7 +459,9 @@ async def test_proxmox_token_without_access(
     )
 
     aioclient_mock.get(f"{PVE}/version", json={"data": {"version": "8.4.1"}})
-    aioclient_mock.get(f"{PVE}/nodes", json={"data": []})
+    # The user has no rights: the token's own role does not help then.
+    aioclient_mock.get(f"{PVE}/access/permissions", json={"data": {}})
+    aioclient_mock.get(f"{PVE}/nodes", json={"data": [{"node": "pve"}]})
     aioclient_mock.get(f"{PVE}/cluster/resources?type=vm", json={"data": []})
     entry = MockConfigEntry(domain=DOMAIN, options={"connections": [PROXMOX]})
     entry.add_to_hass(hass)

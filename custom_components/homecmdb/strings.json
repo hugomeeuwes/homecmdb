@@ -111,7 +111,7 @@
       },
       "connection_proxmox": {
         "title": "Proxmox VE",
-        "description": "Use an API token with read-only rights:\n1. Datacenter > Permissions > Users > Add: user 'homecmdb', realm 'Proxmox VE authentication server' (pve). No password needed.\n2. Datacenter > Permissions > API Tokens > Add: user homecmdb@pve, token id e.g. 'homecmdb'. Leave 'Privilege Separation' on. Copy the secret (shown once).\n3. Datacenter > Permissions > Add > API Token Permission: path '/', token homecmdb@pve!homecmdb, role 'PVEAuditor', Propagate on.\n\nPVEAuditor can only read (.Audit rights). If the token can do more, HomeCMDB reports it.",
+        "description": "Use an API token with read-only rights:\n1. Datacenter > Permissions > Users > Add: user 'homecmdb', realm 'Proxmox VE authentication server' (pve). No password needed.\n2. Datacenter > Permissions > API Tokens > Add: user homecmdb@pve, token id e.g. 'homecmdb'. Leave 'Privilege Separation' on. Copy the secret (shown once).\n3. Datacenter > Permissions > Add > User Permission: path '/', user homecmdb@pve, role 'PVEAuditor', Propagate on.\n4. Datacenter > Permissions > Add > API Token Permission: path '/', token homecmdb@pve!homecmdb, role 'PVEAuditor', Propagate on. (With privilege separation the token gets only what both the user and the token may do, so both lines are needed.)\n\nPVEAuditor can only read (.Audit rights). If the token can do more, HomeCMDB reports it.",
         "data": {
           "url": "Address",
           "token_id": "Token ID",
