@@ -14,6 +14,10 @@ Generic per kind of device, never per network:
   what runs on it, minus its virtual cards) are exactly as many as the
   passed-through network cards, they are paired in order (ports of one
   card have consecutive MACs and PCI functions).
+* Neighbour source (e.g. Pi-hole): its neighbours are merged with the
+  router data; the application itself is the CI whose web interface is at
+  the connection's address (e.g. from its HA integration), else one is made.
+  It gets that address and runs on the machine with that address.
 """
 
 from __future__ import annotations
@@ -22,8 +26,16 @@ import ipaddress
 from dataclasses import asdict
 from typing import Any
 
-from .adapters.devices import KIND_HYPERVISOR, KIND_SWITCH, DeviceData, Guest, Node
+from .adapters.devices import (
+    KIND_HYPERVISOR,
+    KIND_NEIGHBORS,
+    KIND_SWITCH,
+    DeviceData,
+    Guest,
+    Node,
+)
 from .const import (
+    CLASS_APPLICATION,
     CLASS_CONTAINER,
     CLASS_HARDWARE,
     CLASS_HYPERVISOR,
@@ -81,6 +93,8 @@ class ConnectionMergeMixin:
                 switches.append((ci, data))
             elif data.kind == KIND_HYPERVISOR:
                 self._merge_hypervisor(conn_id, data, now)
+            elif data.kind == KIND_NEIGHBORS:
+                self._merge_application(conn_id, data, now)
         if switches:
             self._place_on_switch_ports(switches)
 
@@ -153,6 +167,10 @@ class ConnectionMergeMixin:
                 if val and ci.sources.get(key) != SOURCE_MANUAL:
                     setattr(ci, key, val)
                     ci.sources[key] = SOURCE_CONNECTION
+            # Found by its web address: the address it was reached on is its IP.
+            if (ip := _ip_only(data.host)) and ip not in ci.ip_addresses:
+                ci.ip_addresses.insert(0, ip)
+                ci.sources.setdefault("ip_addresses", SOURCE_CONNECTION)
             if ci.ci_class == CLASS_UNKNOWN or ci.sources.get("ci_class") in (
                 SOURCE_GUESS,
                 SOURCE_ROUTER,
@@ -175,6 +193,45 @@ class ConnectionMergeMixin:
                 self.cis.pop(old, None)
         ci.connection = self.connections[conn_id].adapter.adapter_type
         return ci
+
+    def _merge_application(self, conn_id: str, data: DeviceData, now: str) -> None:
+        """An application a connection logs in on, and the machine it runs on."""
+        ip = _ip_only(data.host)
+        app = next(
+            (
+                c
+                for c in self.cis.values()
+                if data.host and url_host(c.configuration_url) == data.host
+            ),
+            None,
+        )
+        if app is None:
+            values: dict[str, Any] = {
+                "name": data.name,
+                "ci_class": CLASS_APPLICATION,
+                **{k: getattr(data, k) for k in _IDENTITY},
+            }
+            app = self._record_ci(
+                "connection", conn_id, values, now, ip_addresses=[ip] if ip else []
+            )
+        else:
+            for key in _IDENTITY:
+                val = getattr(data, key)
+                if val and not getattr(app, key) and app.sources.get(key) != SOURCE_MANUAL:
+                    setattr(app, key, val)
+                    app.sources[key] = SOURCE_CONNECTION
+            if ip and ip not in app.ip_addresses:
+                app.ip_addresses.insert(0, ip)
+                app.sources.setdefault("ip_addresses", SOURCE_CONNECTION)
+        app.connection = self.connections[conn_id].adapter.adapter_type
+        machine = self._find_device_ci(data.host, None, exclude={app.ci_id})
+        if machine is None or any(
+            r.from_ci == app.ci_id and r.type == REL_RUNS_ON for r in self.relationships
+        ):
+            return
+        self.relationships.append(
+            Relationship(app.ci_id, machine.ci_id, REL_RUNS_ON, SOURCE_CONNECTION)
+        )
 
     # --- Switches -----------------------------------------------------------
 
