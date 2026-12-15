@@ -56,6 +56,13 @@ const TEXT = {
     mode_list: "List",
     mode_map: "Map",
     map_relayout: "Rearrange",
+    map_system: "System",
+    map_all_systems: "All systems",
+    layer_network: "Network",
+    layer_devices: "Device links (Zigbee, hubs)",
+    layer_hosting: "Runs on",
+    layer_depends: "Depends on",
+    map_focus: "Only the branch of the selected item",
     map_isolated: "Show unconnected items",
     map_fit: "Fit",
     map_loading: "Loading map…",
@@ -235,6 +242,13 @@ const TEXT = {
     mode_list: "Lijst",
     mode_map: "Kaart",
     map_relayout: "Opnieuw indelen",
+    map_system: "Systeem",
+    map_all_systems: "Alle systemen",
+    layer_network: "Netwerk",
+    layer_devices: "Apparaatkoppelingen (Zigbee, hubs)",
+    layer_hosting: "Draait op",
+    layer_depends: "Afhankelijk van",
+    map_focus: "Alleen de tak van het geselecteerde item",
     map_isolated: "Losse items tonen",
     map_fit: "Passend maken",
     map_loading: "Kaart laden…",
@@ -376,6 +390,21 @@ const SOFTWARE_CLASSES = new Set([
   "operating_system",
 ]);
 
+// Readable names for common integrations, when HA has none loaded.
+const SYSTEM_NAMES = {
+  zha: "Zigbee (ZHA)",
+  hue: "Philips Hue",
+  smartthings: "SmartThings",
+  tuya: "Tuya",
+  matter: "Matter",
+  mqtt: "MQTT",
+  hassio: "Home Assistant Supervisor",
+  homeassistant_sky_connect: "Home Assistant Connect ZBT-1",
+  tplink_deco: "TP-Link Deco",
+  proxmoxve: "Proxmox VE",
+  router: "Router",
+};
+
 // Relation types a user can add by hand.
 const REL_TYPES = ["runs_on", "part_of", "passthrough_to", "connected_to", "depends_on"];
 
@@ -408,6 +437,9 @@ const DEFAULT_FILTERS = {
   desc: false,
   mode: "list",
   isolated: false,
+  system: "",
+  layers: ["network", "devices", "hosting", "depends"],
+  focus: false,
 };
 
 const esc = (value) =>
@@ -936,6 +968,9 @@ class HomeCMDBPanel extends HTMLElement {
       <div class="suggestion-box" id="suggestions" hidden></div>
       <div class="map-wrap" id="map-wrap" hidden>
         <div class="map-tools">
+          <label>${esc(this._t("map_system"))}<select id="system"></select></label>
+          <span class="layers" id="layers"></span>
+          <label class="check"><input type="checkbox" id="focus" ${f.focus ? "checked" : ""}>${esc(this._t("map_focus"))}</label>
           <button class="action secondary" id="map-relayout">${esc(this._t("map_relayout"))}</button>
           <label class="check"><input type="checkbox" id="isolated" ${f.isolated ? "checked" : ""}>${esc(this._t("map_isolated"))}</label>
           <button class="action secondary" id="map-fit">${esc(this._t("map_fit"))}</button>
@@ -1004,8 +1039,17 @@ class HomeCMDBPanel extends HTMLElement {
       this._setFilter("mode", mode);
     });
     root.getElementById("map-relayout").addEventListener("click", () => this._map?.relayout());
+    root.getElementById("system").addEventListener("change", (ev) => this._setFilter("system", ev.target.value));
+    root.getElementById("layers").addEventListener("change", (ev) => {
+      const layer = ev.target.dataset.layer;
+      if (!layer) return;
+      const set = new Set(this._filters.layers);
+      if (ev.target.checked) set.add(layer);
+      else set.delete(layer);
+      this._setFilter("layers", [...set]);
+    });
     root.getElementById("map-fit").addEventListener("click", () => this._map?.fit());
-    for (const id of ["showRemoved", "showDisabled", "isolated"]) {
+    for (const id of ["showRemoved", "showDisabled", "isolated", "focus"]) {
       root.getElementById(id).addEventListener("change", (ev) => {
         this._setFilter(id, ev.target.checked);
       });
@@ -1170,6 +1214,30 @@ class HomeCMDBPanel extends HTMLElement {
       .join("");
   }
 
+  // Integrations as "systems" (ZHA, Hue, SmartThings, Tuya, Matter, ...),
+  // most used first, with HA's own name for each when it is loaded.
+  _renderSystems() {
+    const select = this.shadowRoot.getElementById("system");
+    const counts = new Map();
+    for (const ci of this._cis) {
+      for (const d of ci.integrations) counts.set(d, (counts.get(d) || 0) + 1);
+    }
+    const current = this._filters.system;
+    if (current && !counts.has(current)) counts.set(current, 0);
+    const name = (d) => this._hass?.localize?.(`component.${d}.title`) || SYSTEM_NAMES[d] || d;
+    const options = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || name(a[0]).localeCompare(name(b[0])))
+      .map(
+        ([d, n]) =>
+          `<option value="${esc(d)}" ${d === current ? "selected" : ""}>${esc(name(d))} (${n})</option>`,
+      );
+    const html = `<option value="">${esc(this._t("map_all_systems"))}</option>${options.join("")}`;
+    if (select.dataset.html !== html) {
+      select.innerHTML = html;
+      select.dataset.html = html;
+    }
+  }
+
   _legend({ LEGEND_CLASSES, classColor }) {
     const swatch = (cls) =>
       `<span class="lg"><i style="background:${classColor(cls)}"></i>${esc(this._className(cls))}</span>`;
@@ -1203,13 +1271,26 @@ class HomeCMDBPanel extends HTMLElement {
       return;
     }
     const legend = root.getElementById("legend");
-    if (!legend.innerHTML) legend.innerHTML = this._legend(map);
+    if (!legend.innerHTML) {
+      legend.innerHTML = this._legend(map);
+      root.getElementById("layers").innerHTML = map.LAYERS.map(
+        (l) =>
+          `<label class="check"><input type="checkbox" data-layer="${l}" ${this._filters.layers.includes(l) ? "checked" : ""}>${esc(this._t(`layer_${l}`))}</label>`,
+      ).join("");
+    }
+    this._renderSystems();
+    const system = this._filters.system;
+    const shown = system ? rows.filter((ci) => ci.integrations.includes(system)) : rows;
     const elements = map.NetworkMap.graph(
-      rows,
+      shown,
       this._byId,
       this._relations,
       (id) => worst.get(id),
-      this._filters.isolated,
+      {
+        isolated: this._filters.isolated,
+        layers: new Set(this._filters.layers),
+        focus: this._filters.focus ? this._selected : null,
+      },
     );
     status.hidden = elements.length > 0;
     status.textContent = this._t("map_empty");
@@ -1256,7 +1337,8 @@ class HomeCMDBPanel extends HTMLElement {
     for (const tr of this.shadowRoot.querySelectorAll("tr[data-ci]")) {
       tr.classList.toggle("selected", tr.dataset.ci === ciId);
     }
-    this._map?.select(ciId);
+    if (this._filters.mode === "map" && this._filters.focus) this._renderTable();
+    else this._map?.select(ciId);
     this._renderDetail();
   }
 
@@ -1502,6 +1584,7 @@ const STYLE = `
   .seg button.on { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
   .map-tools { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 16px 0; font-size: 14px; }
   .map-tools label { display: flex; align-items: center; gap: 6px; color: var(--secondary-text-color, #727272); }
+  .layers { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
   .map-help { padding: 4px 16px 0; }
   .map-status { padding: 24px 16px; color: var(--secondary-text-color, #727272); }
   .map { position: relative; height: calc(100vh - 220px); min-height: 360px; margin: 8px 16px 16px; border: 1px solid var(--hc-border); border-radius: 8px; background: var(--card-background-color, #fff); }

@@ -93,3 +93,39 @@ async def test_proxmox_layers(hass: HomeAssistant) -> None:
     assert not any(
         r.type == "part_of" and r.from_ci == nic for r in manager.relationships
     )
+
+
+async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
+    """An integration device named after a VM (with domain) runs on it."""
+    pve = MockConfigEntry(domain="proxmoxve", data={"host": "192.168.100.10"})
+    pve.add_to_hass(hass)
+    omv = MockConfigEntry(domain="openmediavault")
+    omv.add_to_hass(hass)
+    dev_reg = dr.async_get(hass)
+    dev_reg.async_get_or_create(
+        config_entry_id=pve.entry_id,
+        identifiers={("proxmoxve", f"{pve.entry_id}_node_node/pve")},
+        name="pve",
+        model="Node",
+    )
+    vm = dev_reg.async_get_or_create(
+        config_entry_id=pve.entry_id,
+        identifiers={("proxmoxve", f"{pve.entry_id}_vm_101")},
+        name="openmediavault",
+        model="VM",
+        via_device=("proxmoxve", f"{pve.entry_id}_node_node/pve"),
+    )
+    server = dev_reg.async_get_or_create(
+        config_entry_id=omv.entry_id,
+        identifiers={("openmediavault", "srv")},
+        name="openmediavault.lan",
+    )
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    by_device = {ci.ha_device_id: ci.ci_id for ci in manager.cis.values()}
+    assert manager.cis[by_device[server.id]].ci_class == "hardware"
+    rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
+    assert (by_device[server.id], "runs_on", by_device[vm.id]) in rels

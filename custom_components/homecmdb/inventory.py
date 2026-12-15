@@ -42,6 +42,7 @@ from .const import (
     MANUAL_REL_TYPES,
     REBUILD_COOLDOWN,
     REL_CONNECTED_TO,
+    REL_PART_OF,
     REL_RUNS_ON,
     SAVE_DELAY,
     SOURCE_HA,
@@ -152,6 +153,14 @@ class _Part:
     labels: list[str]
     interfaces: list[Interface]
     fragment: Fragment
+
+
+#: Integrations whose top device is a radio stick in the HA machine.
+RADIO_COORDINATOR_DOMAINS = frozenset({"zha", "deconz", "zwave_js"})
+#: Integrations for USB radio sticks (Home Assistant Connect ZBT-1/ZBT-2).
+USB_STICK_DOMAINS = frozenset(
+    {"homeassistant_sky_connect", "homeassistant_connect_zbt2"}
+)
 
 
 class InventoryManager:
@@ -420,6 +429,7 @@ class InventoryManager:
         self.wifi = read_wifi(self.hass, excluded)
         self._merge_network(now)
         self._merge_proxmox(dev_reg, now)
+        self._link_home_assistant(dev_reg)
         self._merge_manual()
         self._add_manual_relations()
         if self._dirty:
@@ -757,6 +767,7 @@ class InventoryManager:
             )
 
         # The physical host under each node.
+        host_cis: set[str] = set()
         for p in found:
             if p.kind != KIND_NODE:
                 continue
@@ -804,16 +815,24 @@ class InventoryManager:
                     sources=sources,
                     **values,
                 )
+            host_cis.add(host_ci.ci_id)
             self.relationships.append(
                 Relationship(p.ci_id, host_ci.ci_id, REL_RUNS_ON, SOURCE_PROXMOX)
             )
 
-        # What runs inside a VM or container: CIs with the same name.
+        # What runs inside a VM or container: CIs with the same name, e.g. the
+        # router's "openmediavault" and the OMV integration's
+        # "openmediavault.lan" both run on the VM "openmediavault". Any class
+        # counts (integrations often report a server as hardware), except
+        # the physical host itself.
         guests = [p for p in found if p.kind != KIND_NODE and p.ci_id in guest_rel]
         if not guests:
             return
+        has_parent = {r.from_ci for r in self.relationships if r.type == REL_RUNS_ON}
         for ci in self.cis.values():
-            if ci.ci_id in proxmox_cis or ci.ci_class == CLASS_HARDWARE:
+            if ci.ci_id in proxmox_cis or ci.ci_id in host_cis:
+                continue
+            if ci.ci_id in has_parent:
                 continue
             for p in guests:
                 guest = self.cis[p.ci_id]
@@ -965,6 +984,7 @@ class InventoryManager:
 
         if not active:
             return
+        self._main_aps: set[str] = set()
         if wifi is not None:
             self._merge_wifi(wifi, ci_by_mac)
 
@@ -996,6 +1016,14 @@ class InventoryManager:
                     )
                 )
                 has_parent.add(ci.ci_id)
+        # The main mesh node hangs off the router, also when the router
+        # lists it under another MAC than the mesh system reports.
+        for ci_id in self._main_aps:
+            if router_ci_id and ci_id not in has_parent and ci_id != router_ci_id:
+                self.relationships.append(
+                    Relationship(ci_id, router_ci_id, REL_CONNECTED_TO, SOURCE_WIFI)
+                )
+                has_parent.add(ci_id)
         # HA devices with a MAC that the router does not list are offline.
         for ci in self.cis.values():
             if ci.online is None and any(i.kind == "mac" for i in ci.interfaces):
@@ -1051,6 +1079,18 @@ class InventoryManager:
                 ci.access_point = ap_id
                 ci.sources["access_point"] = SOURCE_WIFI
                 parent[ci_id] = ap_id
+        # A satellite without a known uplink still belongs to the mesh.
+        mains = {
+            ap_ci[m] for m, ap in wifi.access_points.items() if ap.main and m in ap_ci
+        }
+        self._main_aps = mains
+        if len(mains) == 1:
+            main = next(iter(mains))
+            for mac, ap in wifi.access_points.items():
+                ci_id = ap_ci.get(mac)
+                if ci_id and ci_id != main and not ap.main and ci_id not in parent:
+                    parent[ci_id] = main
+                    self.cis[ci_id].access_point = main
         if not parent:
             return
         self.relationships = [
@@ -1062,6 +1102,77 @@ class InventoryManager:
             Relationship(child, ap_id, REL_CONNECTED_TO, SOURCE_WIFI)
             for child, ap_id in parent.items()
         ]
+
+    def _link_home_assistant(self, dev_reg: dr.DeviceRegistry) -> None:
+        """Put what runs on or plugs into the Home Assistant machine under it.
+
+        Supervisor devices: the OS runs on the host, Core, Supervisor and apps
+        run on the OS. A radio coordinator (Zigbee, Z-Wave) that HA lists
+        without a parent is a stick in the HA machine. The machine on the
+        network is the CI with Home Assistant's own IP address.
+        """
+        has_parent = {r.from_ci for r in self.relationships}
+        hassio: dict[str, str] = {}
+        apps: list[str] = []
+        for ci in self.cis.values():
+            if not ci.present_in_ha or "hassio" not in ci.integrations:
+                continue
+            for device_id in ci.ha_device_ids or [ci.ha_device_id]:
+                device = dev_reg.async_get(device_id or "")
+                for domain, ident in device.identifiers if device else ():
+                    if domain != "hassio":
+                        continue
+                    if ident in HASSIO_SPECIAL:
+                        hassio.setdefault(ident, ci.ci_id)
+                    elif ci.ci_id not in apps:
+                        apps.append(ci.ci_id)
+        local_ip = getattr(self.hass.config.api, "local_ip", None)
+        machine = next(
+            (
+                ci.ci_id
+                for ci in self.cis.values()
+                if local_ip and local_ip in ci.ip_addresses
+            ),
+            None,
+        )
+        new: list[Relationship] = []
+
+        def link(child: str | None, parent: str | None, rel_type: str) -> None:
+            if child and parent and child != parent and child not in has_parent:
+                new.append(Relationship(child, parent, rel_type, SOURCE_HA))
+                has_parent.add(child)
+
+        host = hassio.get("host") or machine
+        link(hassio.get("host"), machine, REL_PART_OF)
+        os_ci = hassio.get("OS") or host
+        link(hassio.get("OS"), host, REL_RUNS_ON)
+        for child in (hassio.get("core"), hassio.get("supervisor"), *apps):
+            link(child, os_ci, REL_RUNS_ON)
+
+        # USB sticks plug into the machine; the radio network's coordinator
+        # (ZHA's top device) is in the stick, or in the machine when there
+        # is no single known stick.
+        sticks = [
+            ci.ci_id
+            for ci in self.cis.values()
+            if ci.present_in_ha and set(ci.integrations) & USB_STICK_DOMAINS
+        ]
+        for stick in sticks:
+            link(stick, host, REL_CONNECTED_TO)
+        has_children = {
+            r.to_ci for r in self.relationships if r.type == REL_CONNECTED_TO
+        }
+        for ci in self.cis.values():
+            if ci.ci_id in has_children and (
+                set(ci.integrations) & RADIO_COORDINATOR_DOMAINS
+                or (ci.manufacturer or "").lower() == "zigbee2mqtt"
+            ):
+                link(
+                    ci.ci_id,
+                    sticks[0] if len(sticks) == 1 else host,
+                    REL_CONNECTED_TO,
+                )
+        self.relationships += new
 
     def _absorb_record(self, target: dict[str, Any], record: dict[str, Any]) -> None:
         """Move a network-only record into the record of a HA device.

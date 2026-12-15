@@ -27,6 +27,14 @@ const CLASS_STYLE = {
   unknown: { color: "#bdbdbd", shape: "ellipse", size: 16 },
 };
 
+// Relation layers that can be switched off on the map.
+export const LAYERS = ["network", "devices", "hosting", "depends"];
+export const layerOf = (r) => {
+  if (r.type === "depends_on") return "depends";
+  if (r.type !== "connected_to") return "hosting";
+  return r.source === "router" || r.source === "wifi" ? "network" : "devices";
+};
+
 export const LEGEND_CLASSES = Object.keys(CLASS_STYLE);
 export const classColor = (cls) => (CLASS_STYLE[cls] || CLASS_STYLE.unknown).color;
 
@@ -53,24 +61,37 @@ export class NetworkMap {
 
   // Build the graph from the CIs the list would show, plus the devices on the
   // way up (router, mesh node, host) so every device keeps its context.
-  static graph(visible, byId, relations, severityOf, showIsolated) {
+  // layers: relation layers to draw (see layerOf); focus: only this CI with
+  // everything above and below it.
+  static graph(visible, byId, allRelations, severityOf, { isolated, layers, focus }) {
+    const relations = allRelations.filter((r) => layers.has(layerOf(r)));
     const parents = new Map();
+    const children = new Map();
     for (const r of relations) {
       if (!TREE_TYPES.has(r.type)) continue;
       if (!parents.has(r.from_ci)) parents.set(r.from_ci, []);
       parents.get(r.from_ci).push(r.to_ci);
+      if (!children.has(r.to_ci)) children.set(r.to_ci, []);
+      children.get(r.to_ci).push(r.from_ci);
     }
-    const shown = new Set(visible.map((ci) => ci.ci_id));
-    const nodes = new Set(shown);
-    const stack = [...shown];
-    while (stack.length) {
-      for (const parent of parents.get(stack.pop()) || []) {
-        if (!nodes.has(parent) && byId.has(parent)) {
-          nodes.add(parent);
-          stack.push(parent);
+    const walk = (start, next, into) => {
+      const stack = [...start];
+      while (stack.length) {
+        for (const id of next.get(stack.pop()) || []) {
+          if (!into.has(id) && byId.has(id)) {
+            into.add(id);
+            stack.push(id);
+          }
         }
       }
+    };
+    let shown = new Set(visible.map((ci) => ci.ci_id));
+    if (focus && byId.has(focus)) {
+      shown = new Set([focus]);
+      walk([focus], children, shown);
     }
+    const nodes = new Set(shown);
+    walk(shown, parents, nodes);
     const edges = [];
     const linked = new Set();
     for (const r of relations) {
@@ -86,7 +107,7 @@ export class NetworkMap {
     }
     const elements = [];
     for (const id of nodes) {
-      if (!showIsolated && !linked.has(id)) continue;
+      if (!isolated && !linked.has(id) && id !== focus) continue;
       const ci = byId.get(id);
       const style = CLASS_STYLE[ci.ci_class] || CLASS_STYLE.unknown;
       const status = ci.online === true ? "online" : ci.online === false ? "offline" : "unknown";
