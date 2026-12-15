@@ -200,6 +200,18 @@ const TEXT = {
     history_off: "Problem history is off (settings, Problem rules and history).",
     history_open: "still open",
     history_line: "{opened} – {closed}",
+    changes: "Changes",
+    changes_recent: "Recent changes",
+    changes_hide: "Hide changes",
+    changes_empty: "No changes recorded yet. New values count once they have held for 10 minutes.",
+    changes_off: "Change history is off (settings, Modules and disk use).",
+    change_added: "Added to the inventory",
+    change_removed: "No longer in the inventory (merged or cleaned up)",
+    change_manual: "by hand",
+    f_mac: "MAC addresses",
+    f_relations: "Relations",
+    f_name: "Name",
+    f_ci_class: "Class",
     problems_ignored: "{count} ignored",
     show_ignored: "Show ignored",
     hide_ignored: "Hide ignored",
@@ -497,6 +509,18 @@ const TEXT = {
     history_off: "Probleemhistorie staat uit (instellingen, Probleemregels en historie).",
     history_open: "nog open",
     history_line: "{opened} – {closed}",
+    changes: "Wijzigingen",
+    changes_recent: "Recente wijzigingen",
+    changes_hide: "Wijzigingen verbergen",
+    changes_empty: "Nog geen wijzigingen vastgelegd. Een nieuwe waarde telt pas als die 10 minuten blijft.",
+    changes_off: "Wijzigingshistorie staat uit (instellingen, Modules en schijfgebruik).",
+    change_added: "Toegevoegd aan de inventaris",
+    change_removed: "Niet meer in de inventaris (samengevoegd of opgeruimd)",
+    change_manual: "handmatig",
+    f_mac: "MAC-adressen",
+    f_relations: "Relaties",
+    f_name: "Naam",
+    f_ci_class: "Klasse",
     problems_ignored: "{count} genegeerd",
     show_ignored: "Toon genegeerde",
     hide_ignored: "Verberg genegeerde",
@@ -1071,7 +1095,7 @@ class HomeCMDBPanel extends HTMLElement {
           ? `<button class="link" data-action="toggle-ignored">${esc(this._t(this._showIgnored ? "hide_ignored" : "show_ignored"))}</button>`
           : ""
       }
-      ${this._historyBlock("")}
+      ${this._historyBlock("")} · ${this._changesBlock("")}
     </details>
     ${
       advice.length
@@ -1101,6 +1125,68 @@ class HomeCMDBPanel extends HTMLElement {
     return `${button}<ul class="members history">${items.join("")}</ul>`;
   }
 
+  // Change history (IP, MAC, firmware, room...) for all CIs ("") or one CI.
+  _changesBlock(ciId) {
+    const open = this._changesFor === ciId;
+    const label = open ? "changes_hide" : ciId ? "changes" : "changes_recent";
+    const button = `<button class="link" data-action="toggle-changes" data-value="${esc(ciId)}">${esc(this._t(label))}</button>`;
+    if (!open || !this._changesData) return button;
+    const data = this._changesData;
+    if (!data.enabled) return `${button}<p class="sub">${esc(this._t("changes_off"))}</p>`;
+    if (!data.entries.length) return `${button}<p class="sub">${esc(this._t("changes_empty"))}</p>`;
+    const items = data.entries.slice(0, ciId ? 50 : 100).map((e) => {
+      const name = ciId ? "" : `${esc(this._byId.get(e.ci_id)?.name || e.name)} · `;
+      let what;
+      if (e.field === "exists") {
+        what = `<strong>${esc(this._t(e.new ? "change_added" : "change_removed"))}</strong>`;
+      } else {
+        const key = TEXT.en[`f_${e.field}`] ? `f_${e.field}` : null;
+        const label = key ? this._t(key) : e.field;
+        const old = e.old === null || e.old === undefined ? "–" : this._changeValue(e.field, e.old);
+        what = `<strong>${esc(label)}</strong>: ${esc(old)} → ${esc(this._changeValue(e.field, e.new))}`;
+      }
+      const manual = e.manual ? ` · ${esc(this._t("change_manual"))}` : "";
+      return `<li><div>${name}${what}</div><div class="sub">${esc(this._absolute(e.ts))}${manual}</div></li>`;
+    });
+    return `${button}<ul class="members history">${items.join("")}</ul>`;
+  }
+
+  _changeValue(field, value) {
+    const ciName = (id) => this._byId.get(id)?.name || id;
+    if (field === "relations") {
+      return value
+        .map((r) => {
+          const [type, to] = r.split("|");
+          const key = `rel_${type}`;
+          return `${TEXT.en[key] ? this._t(key) : type} ${ciName(to)}`;
+        })
+        .join(", ");
+    }
+    if (field === "access_point") return ciName(value);
+    if (field === "connection" && TEXT.en[`conn_${value}`]) return this._t(`conn_${value}`);
+    if (field === "ci_class") return TEXT.en[`cls_${value}`] ? this._t(`cls_${value}`) : value;
+    if (typeof value === "boolean") return this._t(value ? "yes" : "no");
+    return Array.isArray(value) ? value.join(", ") : String(value);
+  }
+
+  async _toggleChanges(ciId) {
+    if (this._changesFor === ciId) {
+      this._changesFor = undefined;
+    } else {
+      this._changesFor = ciId;
+      this._changesData = null;
+      const message = { type: "homecmdb/changes" };
+      if (ciId) message.ci_id = ciId;
+      try {
+        this._changesData = await this._hass.callWS(message);
+      } catch (err) {
+        this._changesData = { enabled: true, entries: [] };
+      }
+    }
+    this._renderProblems();
+    this._renderDetail();
+  }
+
   async _toggleHistory(ciId) {
     if (this._historyFor === ciId) {
       this._historyFor = undefined;
@@ -1127,6 +1213,7 @@ class HomeCMDBPanel extends HTMLElement {
     else if (action === "ignore-cancel") this._ignoreForm = null;
     else if (action === "toggle-ignored") this._showIgnored = !this._showIgnored;
     else if (action === "toggle-history") this._toggleHistory(value);
+    else if (action === "toggle-changes") this._toggleChanges(value);
     else if (action === "unignore") this._action({ type: "homecmdb/problems/unignore", key: value });
     else if (action === "merge-cis") this._action({ type: "homecmdb/merge", ci_ids: value.split(",") });
     else if (action === "delete-exception") {
@@ -2093,7 +2180,7 @@ class HomeCMDBPanel extends HTMLElement {
           : ""
       }
       ${exceptionItems.length ? `<h3>${esc(this._t("section_exceptions"))}</h3><ul class="members">${exceptionItems.join("")}</ul>` : ""}
-      <div class="history-row">${this._historyBlock(ci.ci_id)}</div>
+      <div class="history-row">${this._historyBlock(ci.ci_id)} · ${this._changesBlock(ci.ci_id)}</div>
       <h3>${esc(this._t("section_general"))}${this._editing === ci.ci_id ? "" : ` <button class="link" data-action="edit">${esc(this._t("edit"))}</button>`}</h3>
       ${this._editing === ci.ci_id ? this._editForm(ci) : ""}
       <dl ${this._editing === ci.ci_id ? "hidden" : ""}>

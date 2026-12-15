@@ -13,6 +13,7 @@ STORE_KEYS: tuple[tuple[str, str], ...] = (
     (f"{DOMAIN}.inventory", "inventory"),
     (f"{DOMAIN}.problems", "problems"),
     (f"{DOMAIN}.history", "history"),
+    (f"{DOMAIN}.changes", "changes"),
     (f"{DOMAIN}.cve", "cve"),
 )
 

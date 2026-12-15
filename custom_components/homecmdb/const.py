@@ -61,6 +61,9 @@ DEFAULT_BATTERY_THRESHOLD: Final = 20
 BATTERY_THRESHOLD_CHOICES: Final = (5, 10, 15, 20, 25, 30, 40, 50)
 GRACE_CHOICES: Final = (0, 5, 10, 15, 20, 30, 60, 120, 240, 720, 1440)
 HISTORY_DAY_CHOICES: Final = (0, 7, 30, 90, 180, 365)
+# Change history per CI (IP, MAC, firmware, room, relations...).
+CONF_CHANGE_DAYS: Final = "change_days"  # 0 = keep no change history
+DEFAULT_CHANGE_DAYS: Final = 180
 
 # CI classes (layered model: hardware, platforms, software, services).
 CLASS_HARDWARE: Final = "hardware"

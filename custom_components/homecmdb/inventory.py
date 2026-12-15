@@ -27,6 +27,7 @@ from homeassistant.util import dt as dt_util
 
 from .adapters import NetworkClient, NetworkSnapshot, normalize_mac
 from .adapters.devices import KIND_NEIGHBORS
+from .changes import ChangeLog
 from .connection_merge import ConnectionMergeMixin
 from .const import (
     CI_CLASSES,
@@ -38,11 +39,13 @@ from .const import (
     CLASS_NETWORK_DEVICE,
     CLASS_SERVICE,
     CLASS_UNKNOWN,
+    CONF_CHANGE_DAYS,
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
     CONF_MESH_ENABLED,
     CONF_STALE_ACTION,
     CONF_WIFI_ENABLED,
+    DEFAULT_CHANGE_DAYS,
     DOMAIN,
     HASSIO_SPECIAL,
     INTEGRATION_CLASS_MAP,
@@ -337,6 +340,9 @@ class InventoryManager(ConnectionMergeMixin):
         # Zigbee2MQTT network maps (ZHA's topology is read on each rebuild).
         self.z2m_mesh: Zigbee2MqttMesh | None = None
         self.cve: Any = None  # CveChecker when the vulnerability module is on
+        self.changes = ChangeLog(
+            hass, int(entry.options.get(CONF_CHANGE_DAYS, DEFAULT_CHANGE_DAYS))
+        )
         # CI id -> entity with the name of the Thread network it is in.
         self._thread_entities: dict[str, str] = {}
         self._unsubs: list[Callable[[], None]] = []
@@ -356,6 +362,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._splits = {pair(*p) for p in (stored or {}).get("splits", [])}
         # Relations added by hand: [from CI, type, to CI].
         self._manual_relations: list[list[str]] = (stored or {}).get("relations", [])
+        await self.changes.async_setup()
         self.async_rebuild()
         for event in (
             dr.EVENT_DEVICE_REGISTRY_UPDATED,
@@ -642,6 +649,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._add_manual_relations()
         self._clean_names()
         self._mark_stale(now)
+        self.changes.async_update(self.cis, self.relationships, dt_util.utcnow())
         if self._dirty:
             # Only structural changes are saved right away; last_seen and
             # similar volatile data is written on shutdown (storage-friendly).
@@ -1880,6 +1888,7 @@ class InventoryManager(ConnectionMergeMixin):
     async def async_flush(self) -> None:
         """Write pending changes to disk now."""
         await self._store.async_save(self._data_to_save())
+        await self.changes.async_flush()
 
 
 def _near_mac(a: str, b: str) -> bool:

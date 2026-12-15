@@ -26,6 +26,7 @@ from .const import (
     BATTERY_THRESHOLD_CHOICES,
     CONF_ADAPTER,
     CONF_BATTERY_THRESHOLD,
+    CONF_CHANGE_DAYS,
     CONF_CHECK_INTERVAL,
     CONF_CONFLICT_GRACE,
     CONF_CONNECTIONS,
@@ -44,6 +45,7 @@ from .const import (
     CONF_STALE_DAYS,
     CONF_WIFI_ENABLED,
     DEFAULT_BATTERY_THRESHOLD,
+    DEFAULT_CHANGE_DAYS,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_OFFLINE_GRACE,
@@ -289,6 +291,9 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     **{key: bool(user_input.get(key)) for key in _MODULE_TOGGLES},
                     CONF_CVE_ENABLED: bool(user_input.get(CONF_CVE_ENABLED)),
                     CONF_NVD_API_KEY: (user_input.get(CONF_NVD_API_KEY) or "").strip(),
+                    CONF_CHANGE_DAYS: int(
+                        user_input.get(CONF_CHANGE_DAYS, DEFAULT_CHANGE_DAYS)
+                    ),
                 }
             )
         options = self.config_entry.options
@@ -305,6 +310,16 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     vol.Required(
                         CONF_CVE_ENABLED, default=options.get(CONF_CVE_ENABLED, False)
                     ): bool,
+                    vol.Required(
+                        CONF_CHANGE_DAYS,
+                        default=str(options.get(CONF_CHANGE_DAYS, DEFAULT_CHANGE_DAYS)),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[str(v) for v in HISTORY_DAY_CHOICES],
+                            translation_key="history_days",
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                     vol.Optional(
                         CONF_NVD_API_KEY,
                         description={
