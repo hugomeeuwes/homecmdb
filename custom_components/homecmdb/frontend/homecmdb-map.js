@@ -35,6 +35,9 @@ export const layerOf = (r) => {
   return r.source === "router" || r.source === "wifi" ? "network" : "devices";
 };
 
+// Column order when items are grouped per transport.
+export const GROUP_ORDER = ["wifi", "thread", "ethernet", "zigbee", "zwave", "bluetooth", "other"];
+
 export const LEGEND_CLASSES = Object.keys(CLASS_STYLE);
 export const classColor = (cls) => (CLASS_STYLE[cls] || CLASS_STYLE.unknown).color;
 
@@ -63,7 +66,10 @@ export class NetworkMap {
   // way up (router, mesh node, host) so every device keeps its context.
   // layers: relation layers to draw (see layerOf); focus: only this CI with
   // everything above and below it.
-  static graph(visible, byId, allRelations, severityOf, { isolated, layers, focus }) {
+  // groupBy(ci) -> key or null: put the items in columns side by side (e.g.
+  // per transport); items without a key join the column of most of their
+  // children. groupLabel(key) names a column.
+  static graph(visible, byId, allRelations, severityOf, { isolated, layers, focus, groupBy, groupLabel }) {
     const relations = allRelations.filter((r) => layers.has(layerOf(r)));
     const parents = new Map();
     const children = new Map();
@@ -105,6 +111,7 @@ export class NetworkMap {
       linked.add(r.from_ci);
       linked.add(r.to_ci);
     }
+    const groups = groupBy ? NetworkMap._groups(nodes, byId, children, groupBy) : null;
     const elements = [];
     for (const id of nodes) {
       if (!isolated && !linked.has(id) && id !== focus) continue;
@@ -115,13 +122,50 @@ export class NetworkMap {
       const label = ci.name.length > 28 ? `${ci.name.slice(0, 26)}…` : ci.name;
       elements.push({
         group: "nodes",
-        data: { id, label, color: style.color, shape: style.shape, size: style.size },
+        data: { id, label, color: style.color, shape: style.shape, size: style.size, group: groups?.get(id) },
         classes: [`st-${status}`, severity ? `sev-${severity}` : "", shown.has(id) ? "" : "context"]
           .filter(Boolean)
           .join(" "),
       });
     }
+    if (groups) {
+      for (const key of new Set(elements.map((e) => e.data.group))) {
+        elements.push({
+          group: "nodes",
+          data: { id: `group:${key}`, label: groupLabel ? groupLabel(key) : key, group: key, title: true },
+          classes: "group-title",
+          selectable: false,
+        });
+      }
+    }
     return [...elements, ...edges];
+  }
+
+  static _groups(nodes, byId, children, groupBy) {
+    const groups = new Map();
+    for (const id of nodes) {
+      const key = groupBy(byId.get(id));
+      if (key) groups.set(id, key);
+    }
+    // Hubs (router, border router, host) follow most of their children;
+    // repeat so a chain of hubs is filled from the bottom up.
+    for (let round = 0; round < 6; round++) {
+      let changed = false;
+      for (const id of nodes) {
+        if (groups.has(id)) continue;
+        const counts = new Map();
+        for (const child of children.get(id) || []) {
+          const key = groups.get(child);
+          if (key) counts.set(key, (counts.get(key) || 0) + 1);
+        }
+        if (!counts.size) continue;
+        groups.set(id, [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0]);
+        changed = true;
+      }
+      if (!changed) break;
+    }
+    for (const id of nodes) if (!groups.has(id)) groups.set(id, "other");
+    return groups;
   }
 
   async render(elements, { selected, textColor, accent }) {
@@ -130,7 +174,7 @@ export class NetworkMap {
     if (first) this._create(textColor, accent);
     const cy = this._cy;
     cy.resize(); // the container may just have become visible
-    const structure = elements.map((e) => e.data.id).sort().join(",");
+    const structure = elements.map((e) => `${e.data.id}@${e.data.group || ""}`).sort().join(",");
     const changed = structure !== this._structure;
     cy.batch(() => {
       if (changed) {
@@ -185,8 +229,29 @@ export class NetworkMap {
 
   relayout(randomize = true) {
     if (!this._cy) return;
-    this._cy.layout(layoutOptions(randomize)).run();
-    this._cy.fit(undefined, 20);
+    const cy = this._cy;
+    const titles = cy.nodes("[?title]");
+    if (titles.empty()) {
+      cy.layout(layoutOptions(randomize)).run();
+    } else {
+      // One column per group, side by side, each laid out on its own.
+      const order = (key) => {
+        const i = GROUP_ORDER.indexOf(key);
+        return i < 0 ? GROUP_ORDER.length : i;
+      };
+      const keys = titles.map((n) => n.data("group")).sort((a, b) => order(a) - order(b) || a.localeCompare(b));
+      let x = 0;
+      for (const key of keys) {
+        const members = cy.nodes().filter((n) => n.data("group") === key && !n.data("title"));
+        const width = Math.max(260, Math.sqrt(members.length) * 110);
+        const part = members.union(members.edgesWith(members));
+        part.layout({ ...layoutOptions(randomize), boundingBox: { x1: x, y1: 0, w: width, h: width }, fit: false }).run();
+        const box = members.boundingBox();
+        cy.getElementById(`group:${key}`).position({ x: x + width / 2, y: (members.nonempty() ? box.y1 : 0) - 40 });
+        x += width + 120;
+      }
+    }
+    cy.fit(undefined, 20);
   }
 
   fit() {
@@ -240,6 +305,18 @@ export class NetworkMap {
         { selector: "node.sev-warning", style: { "border-width": 4, "border-color": "#fb8c00" } },
         { selector: "node.sev-error", style: { "border-width": 4, "border-color": "#e53935" } },
         { selector: "node.context", style: { opacity: 0.4 } },
+        {
+          selector: "node.group-title",
+          style: {
+            "background-opacity": 0,
+            width: 1,
+            height: 1,
+            "font-size": 16,
+            "font-weight": "bold",
+            "text-valign": "center",
+            events: "no",
+          },
+        },
         {
           selector: "node:selected",
           style: { "overlay-color": accent, "overlay-opacity": 0.25, "overlay-padding": 6, "font-weight": "bold" },
