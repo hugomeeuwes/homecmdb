@@ -50,13 +50,21 @@ from .const import (
     CLASS_CLIENT,
     CLASS_UNKNOWN,
     CONF_CHECK_INTERVAL,
+    CONF_CONFLICT_GRACE,
     CONF_CONNECTIONS,
+    CONF_HISTORY_DAYS,
+    CONF_OFFLINE_GRACE,
     CONF_PROBLEM_EVENTS,
     CONF_PROBLEMS_ENABLED,
+    CONF_RULES_DISABLED,
+    DEFAULT_CONFLICT_GRACE,
+    DEFAULT_HISTORY_DAYS,
+    DEFAULT_OFFLINE_GRACE,
     DOMAIN,
     SOURCE_GUESS,
     scan_interval,
 )
+from .history import ProblemHistory
 from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
 from .models import ConfigurationItem
 from .suggestions import find_suggestions
@@ -103,11 +111,10 @@ SCOPE_ONCE = "once"
 SCOPE_EXCEPTION = "exception"
 SCOPE_VERSION = "version"  # until a newer version is offered (updates only)
 
-#: A device must be offline this long before it is a problem.
-OFFLINE_GRACE = timedelta(minutes=15)
-#: The router keeps an ARP entry of a device that left for up to 20 minutes
-#: (FreeBSD/OPNsense default), so a shorter overlap is not a conflict.
-CONFLICT_GRACE = timedelta(minutes=20)
+# Grace periods (options; defaults in const): a device must be offline this
+# long before it is a problem; the router keeps an ARP entry of a device that
+# left for up to 20 minutes (FreeBSD/OPNsense default), so a shorter overlap
+# is not an IP conflict.
 #: Phones and laptops come and go; offline is normal for them.
 OFFLINE_SKIP_CLASSES = frozenset({CLASS_CLIENT, CLASS_UNKNOWN})
 
@@ -150,9 +157,21 @@ class ProblemManager:
         # When an IP conflict was first seen, per problem key.
         self._conflict_since: dict[str, datetime] = {}
         self._unsubs: list[Callable[[], None]] = []
+        options = inventory.entry.options
+        self.history = ProblemHistory(
+            hass, int(options.get(CONF_HISTORY_DAYS, DEFAULT_HISTORY_DAYS))
+        )
+        self.disabled_rules = set(options.get(CONF_RULES_DISABLED) or [])
+        self.offline_grace = timedelta(
+            minutes=int(options.get(CONF_OFFLINE_GRACE, DEFAULT_OFFLINE_GRACE))
+        )
+        self.conflict_grace = timedelta(
+            minutes=int(options.get(CONF_CONFLICT_GRACE, DEFAULT_CONFLICT_GRACE))
+        )
 
     async def async_setup(self) -> None:
         """Load decisions, evaluate and start listening."""
+        await self.history.async_setup()
         stored = await self._store.async_load() or {}
         self._acks = stored.get("acks", {})
         self.exceptions = stored.get("exceptions", [])
@@ -186,6 +205,7 @@ class ProblemManager:
     async def async_flush(self) -> None:
         """Write pending changes to disk now."""
         await self._store.async_save(self._data_to_save())
+        await self.history.async_flush()
 
     # --- Rules -------------------------------------------------------------
 
@@ -208,6 +228,8 @@ class ProblemManager:
             *self._check_connections_failed(),
             *self._check_suggestions(cis),
         ):
+            if problem.rule in self.disabled_rules:
+                continue
             old = self.problems.get(problem.key)
             if old is not None:
                 problem.since = min(old.since, problem.since)
@@ -245,6 +267,21 @@ class ProblemManager:
                         "names": [cis[c].name for c in problem.ci_ids if c in cis],
                     },
                 )
+        if enabled:
+            self.history.async_update(
+                {
+                    key: {
+                        "rule": p.rule,
+                        "severity": p.severity,
+                        "ci_ids": p.ci_ids,
+                        "names": [cis[c].name for c in p.ci_ids if c in cis],
+                        "since": p.since,
+                    }
+                    for key, p in found.items()
+                    if p.rule not in ADVICE_RULES
+                },
+                now,
+            )
         changed = {k: p.as_dict() for k, p in found.items()} != {
             k: p.as_dict() for k, p in self.problems.items()
         }
@@ -273,7 +310,7 @@ class ProblemManager:
             elif ci.online is not True and ci.ci_id in unavailable:
                 since = unavailable[ci.ci_id]
                 source = "home_assistant"
-            if since is None or now - since < OFFLINE_GRACE:
+            if since is None or now - since < self.offline_grace:
                 continue
             problems.append(
                 Problem(
@@ -355,7 +392,7 @@ class ProblemManager:
                 continue  # one device with two network cards is fine
             key = f"{RULE_IP_CONFLICT}:{ip}"
             since = since_by_key[key] = self._conflict_since.get(key, now)
-            if now - since < CONFLICT_GRACE:
+            if now - since < self.conflict_grace:
                 continue
             clients = [snapshot.clients[m] for m in sorted(macs)]
             hints = _same_device_hints(clients, ci_ids, suggested)

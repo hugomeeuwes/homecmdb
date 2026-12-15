@@ -46,6 +46,16 @@ CONF_NVD_API_KEY: Final = "nvd_api_key"
 CONF_WIFI_ENABLED: Final = "wifi_enabled"
 CONF_PROBLEMS_ENABLED: Final = "problems_enabled"
 CONF_PROBLEM_EVENTS: Final = "problem_events"
+# Problem rules (options step "rules").
+CONF_RULES_DISABLED: Final = "rules_disabled"
+CONF_OFFLINE_GRACE: Final = "offline_grace"  # minutes
+CONF_CONFLICT_GRACE: Final = "conflict_grace"  # minutes
+CONF_HISTORY_DAYS: Final = "history_days"  # 0 = keep no history
+DEFAULT_OFFLINE_GRACE: Final = 15
+DEFAULT_CONFLICT_GRACE: Final = 20
+DEFAULT_HISTORY_DAYS: Final = 90
+GRACE_CHOICES: Final = (0, 5, 10, 15, 20, 30, 60, 120, 240, 720, 1440)
+HISTORY_DAY_CHOICES: Final = (0, 7, 30, 90, 180, 365)
 
 # CI classes (layered model: hardware, platforms, software, services).
 CLASS_HARDWARE: Final = "hardware"

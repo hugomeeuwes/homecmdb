@@ -20,7 +20,8 @@
           "connections": "Koppelingen (inloggen op apparaten)",
           "schedule": "Scanfrequentie",
           "cleanup": "Opruimen van oude items",
-          "modules": "Modules en schijfgebruik"
+          "modules": "Modules en schijfgebruik",
+          "rules": "Probleemregels en historie"
         }
       },
       "sources": {
@@ -144,6 +145,20 @@
         "data": {
           "connections": "Te verwijderen koppelingen"
         }
+      },
+      "rules": {
+        "title": "Probleemregels",
+        "description": "Kies welke regels meedoen, hoe lang iets moet duren voordat het een probleem is en hoe lang de probleemhistorie bewaard blijft. De historie staat in een eigen klein bestand (hoogstens 2000 regels, hoogstens één keer per minuut weggeschreven).",
+        "data": {
+          "rules_enabled": "Regels aan",
+          "offline_grace": "Offline na",
+          "conflict_grace": "IP-conflict na",
+          "history_days": "Historie bewaren"
+        },
+        "data_description": {
+          "offline_grace": "Hoe lang een apparaat weg moet zijn voordat het als offline telt.",
+          "conflict_grace": "De router bewaart ARP-regels tot 20 minuten; korter kan valse conflicten geven."
+        }
       }
     },
     "error": {
@@ -209,6 +224,44 @@
       "options": {
         "proxmox": "Proxmox VE (API-token, alleen lezen)",
         "tplink_easy_smart": "TP-Link Easy Smart-switch (TL-SG108E, ...)"
+      }
+    },
+    "rules": {
+      "options": {
+        "offline": "Offline",
+        "new_device": "Nieuw apparaat op het netwerk",
+        "ip_conflict": "IP-conflict",
+        "update_available": "Update beschikbaar",
+        "router_privileges": "Router-login kan meer dan nodig",
+        "vulnerability": "Kwetsbaarheid (CVE-module)",
+        "connect_suggestion": "Koppeltips (advies)",
+        "connection_privileges": "Login van een koppeling kan meer dan lezen",
+        "connection_failed": "Koppeling mislukt"
+      }
+    },
+    "grace": {
+      "options": {
+        "0": "Direct",
+        "5": "5 min",
+        "10": "10 min",
+        "15": "15 min",
+        "20": "20 min",
+        "30": "30 min",
+        "60": "1 uur",
+        "120": "2 uur",
+        "240": "4 uur",
+        "720": "12 uur",
+        "1440": "1 dag"
+      }
+    },
+    "history_days": {
+      "options": {
+        "0": "Geen historie bijhouden",
+        "7": "7 dagen",
+        "30": "30 dagen",
+        "90": "90 dagen",
+        "180": "180 dagen",
+        "365": "1 jaar"
       }
     }
   }

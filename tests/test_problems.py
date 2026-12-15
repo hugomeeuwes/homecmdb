@@ -352,3 +352,50 @@ async def test_update_available_ignored_until_next_version(
     hass.states.async_set(entity.entity_id, "off", attrs)
     manager.problems.async_evaluate()
     assert key not in manager.problems.problems
+
+
+async def test_history_and_rule_settings(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, hass_ws_client
+) -> None:
+    """Problems are logged open/closed; grace and rules come from the options."""
+    entry = MockConfigEntry(domain=DOMAIN, options={"offline_grace": 5})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    device = _esp_device(hass, MAC_A)
+    manager.async_rebuild()
+    manager.async_set_network(
+        _snapshot(NetworkClient(MAC_A, ["192.168.1.2"], online=True))
+    )
+    ci = next(c for c in manager.cis.values() if c.ha_device_id == device.id)
+    manager.async_set_network(_snapshot(NetworkClient(MAC_A, ["192.168.1.2"])))
+    freezer.tick(timedelta(minutes=6))  # grace set to 5 minutes
+    manager.problems.async_evaluate()
+    assert f"offline:{ci.ci_id}" in manager.problems.problems
+    manager.async_set_network(
+        _snapshot(NetworkClient(MAC_A, ["192.168.1.2"], online=True))
+    )
+    entries = manager.problems.history.as_list(ci.ci_id)
+    assert len(entries) == 1
+    assert entries[0]["rule"] == "offline" and entries[0]["closed"]
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/history", "ci_id": ci.ci_id}
+    )
+    msg = await client.receive_json()
+    assert msg["success"] and msg["result"]["enabled"]
+    assert msg["result"]["entries"][0]["names"] == ["ESP"]
+
+    # Switching the rule off: no offline problem any more.
+    hass.config_entries.async_update_entry(
+        entry, options={"rules_disabled": ["offline"], "history_days": 0}
+    )
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    manager.async_set_network(_snapshot(NetworkClient(MAC_A, ["192.168.1.2"])))
+    freezer.tick(timedelta(minutes=30))
+    manager.problems.async_evaluate()
+    assert not manager.problems.problems
+    assert not manager.problems.history.enabled

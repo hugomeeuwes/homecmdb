@@ -20,7 +20,8 @@
           "connections": "Connections (log in on devices)",
           "schedule": "Scan schedule",
           "cleanup": "Clean up old items",
-          "modules": "Modules and disk use"
+          "modules": "Modules and disk use",
+          "rules": "Problem rules and history"
         }
       },
       "sources": {
@@ -144,6 +145,20 @@
         "data": {
           "connections": "Connections to remove"
         }
+      },
+      "rules": {
+        "title": "Problem rules",
+        "description": "Choose which rules run, how long something must last before it is a problem and how long the problem history is kept. The history is a small file of its own (at most 2000 lines, written at most once a minute).",
+        "data": {
+          "rules_enabled": "Rules on",
+          "offline_grace": "Offline after",
+          "conflict_grace": "IP conflict after",
+          "history_days": "Keep history"
+        },
+        "data_description": {
+          "offline_grace": "How long a device must be gone before it counts as offline.",
+          "conflict_grace": "Routers keep ARP entries up to 20 minutes; shorter can give false conflicts."
+        }
       }
     },
     "error": {
@@ -209,6 +224,44 @@
       "options": {
         "proxmox": "Proxmox VE (API token, read only)",
         "tplink_easy_smart": "TP-Link Easy Smart switch (TL-SG108E, ...)"
+      }
+    },
+    "rules": {
+      "options": {
+        "offline": "Offline",
+        "new_device": "New device on the network",
+        "ip_conflict": "IP conflict",
+        "update_available": "Update available",
+        "router_privileges": "Router login can do more than needed",
+        "vulnerability": "Vulnerability (CVE module)",
+        "connect_suggestion": "Connection tips (advice)",
+        "connection_privileges": "Login of a connection can do more than read",
+        "connection_failed": "Connection fails"
+      }
+    },
+    "grace": {
+      "options": {
+        "0": "Immediately",
+        "5": "5 min",
+        "10": "10 min",
+        "15": "15 min",
+        "20": "20 min",
+        "30": "30 min",
+        "60": "1 hour",
+        "120": "2 hours",
+        "240": "4 hours",
+        "720": "12 hours",
+        "1440": "1 day"
+      }
+    },
+    "history_days": {
+      "options": {
+        "0": "Keep no history",
+        "7": "7 days",
+        "30": "30 days",
+        "90": "90 days",
+        "180": "180 days",
+        "365": "1 year"
       }
     }
   }

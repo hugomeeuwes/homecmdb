@@ -171,6 +171,12 @@ const TEXT = {
     match_similar_name: "similar name, same manufacturer",
     problems: "{count} problems",
     problems_none: "No open problems",
+    history: "History",
+    history_hide: "Hide history",
+    history_empty: "No problems in the history yet.",
+    history_off: "Problem history is off (settings, Problem rules and history).",
+    history_open: "still open",
+    history_line: "{opened} – {closed}",
     problems_ignored: "{count} ignored",
     show_ignored: "Show ignored",
     hide_ignored: "Hide ignored",
@@ -438,6 +444,12 @@ const TEXT = {
     match_similar_name: "vergelijkbare naam, zelfde fabrikant",
     problems: "{count} problemen",
     problems_none: "Geen open problemen",
+    history: "Historie",
+    history_hide: "Historie verbergen",
+    history_empty: "Nog geen problemen in de historie.",
+    history_off: "Probleemhistorie staat uit (instellingen, Probleemregels en historie).",
+    history_open: "nog open",
+    history_line: "{opened} – {closed}",
     problems_ignored: "{count} genegeerd",
     show_ignored: "Toon genegeerde",
     hide_ignored: "Verberg genegeerde",
@@ -993,8 +1005,7 @@ class HomeCMDBPanel extends HTMLElement {
     const advice = sorted.filter((p) => p.status === "open" && ADVICE_RULES.has(p.rule));
     const open = sorted.filter((p) => p.status === "open" && !ADVICE_RULES.has(p.rule));
     const ignored = sorted.filter((p) => p.status !== "open");
-    box.hidden = !sorted.length;
-    if (!sorted.length) return;
+    box.hidden = false;
     const remembered = this._filters.problemsOpen;
     const expanded = remembered ?? open.length > 0;
     const shown = this._showIgnored ? [...open, ...ignored] : open;
@@ -1008,6 +1019,7 @@ class HomeCMDBPanel extends HTMLElement {
           ? `<button class="link" data-action="toggle-ignored">${esc(this._t(this._showIgnored ? "hide_ignored" : "show_ignored"))}</button>`
           : ""
       }
+      ${this._historyBlock("")}
     </details>
     ${
       advice.length
@@ -1017,6 +1029,44 @@ class HomeCMDBPanel extends HTMLElement {
     }`));
   }
 
+  // History of problems for all CIs ("") or one CI; fetched when opened.
+  _historyBlock(ciId) {
+    const open = this._historyFor === ciId;
+    const button = `<button class="link" data-action="toggle-history" data-value="${esc(ciId)}">${esc(this._t(open ? "history_hide" : "history"))}</button>`;
+    if (!open || !this._historyData) return button;
+    const data = this._historyData;
+    if (!data.enabled) return `${button}<p class="sub">${esc(this._t("history_off"))}</p>`;
+    if (!data.entries.length) return `${button}<p class="sub">${esc(this._t("history_empty"))}</p>`;
+    const items = data.entries.slice(0, ciId ? 20 : 100).map((e) => {
+      const rule = TEXT.en[`rule_${e.rule}`] ? this._t(`rule_${e.rule}`) : e.rule;
+      const when = this._t("history_line", {
+        opened: this._absolute(e.opened),
+        closed: e.closed ? this._absolute(e.closed) : this._t("history_open"),
+      });
+      const names = ciId ? "" : ` · ${esc(e.names.join(", "))}`;
+      return `<li class="${e.closed ? "" : "sev-" + esc(e.severity)}"><div><strong>${esc(rule)}</strong>${names}</div><div class="sub">${esc(when)}</div></li>`;
+    });
+    return `${button}<ul class="members history">${items.join("")}</ul>`;
+  }
+
+  async _toggleHistory(ciId) {
+    if (this._historyFor === ciId) {
+      this._historyFor = undefined;
+    } else {
+      this._historyFor = ciId;
+      this._historyData = null;
+      const message = { type: "homecmdb/problems/history" };
+      if (ciId) message.ci_id = ciId;
+      try {
+        this._historyData = await this._hass.callWS(message);
+      } catch (err) {
+        this._historyData = { enabled: true, entries: [] };
+      }
+    }
+    this._renderProblems();
+    this._renderDetail();
+  }
+
   _onProblemClick(ev) {
     const target = ev.target.closest("[data-action]");
     if (!target) return false;
@@ -1024,6 +1074,7 @@ class HomeCMDBPanel extends HTMLElement {
     if (action === "ignore-form") this._ignoreForm = value;
     else if (action === "ignore-cancel") this._ignoreForm = null;
     else if (action === "toggle-ignored") this._showIgnored = !this._showIgnored;
+    else if (action === "toggle-history") this._toggleHistory(value);
     else if (action === "unignore") this._action({ type: "homecmdb/problems/unignore", key: value });
     else if (action === "merge-cis") this._action({ type: "homecmdb/merge", ci_ids: value.split(",") });
     else if (action === "delete-exception") {
@@ -1899,6 +1950,7 @@ class HomeCMDBPanel extends HTMLElement {
           : ""
       }
       ${exceptionItems.length ? `<h3>${esc(this._t("section_exceptions"))}</h3><ul class="members">${exceptionItems.join("")}</ul>` : ""}
+      <div class="history-row">${this._historyBlock(ci.ci_id)}</div>
       <h3>${esc(this._t("section_general"))}${this._editing === ci.ci_id ? "" : ` <button class="link" data-action="edit">${esc(this._t("edit"))}</button>`}</h3>
       ${this._editing === ci.ci_id ? this._editForm(ci) : ""}
       <dl ${this._editing === ci.ci_id ? "hidden" : ""}>

@@ -41,6 +41,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_split)
     websocket_api.async_register_command(hass, ws_dismiss)
     websocket_api.async_register_command(hass, ws_problems)
+    websocket_api.async_register_command(hass, ws_problem_history)
     websocket_api.async_register_command(hass, ws_ignore_problem)
     websocket_api.async_register_command(hass, ws_unignore_problem)
     websocket_api.async_register_command(hass, ws_delete_exception)
@@ -230,6 +231,30 @@ def ws_problems(
 ) -> None:
     """Return detected problems and exception rules."""
     _run_problems(hass, connection, msg, lambda p: p.as_dict())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/problems/history",
+        vol.Optional("ci_id"): str,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_problem_history(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return when problems opened and closed, newest first."""
+    _run_problems(
+        hass,
+        connection,
+        msg,
+        lambda p: {
+            "enabled": p.history.enabled,
+            "days": p.history.days,
+            "entries": p.history.as_list(msg.get("ci_id")),
+        },
+    )
 
 
 @websocket_api.websocket_command(
