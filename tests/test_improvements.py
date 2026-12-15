@@ -238,6 +238,48 @@ def test_version_matching() -> None:
     assert cve_mod.cpe_base("nonsense") is None
 
 
+def test_cpe_picking() -> None:
+    """Product search words and scoring are generic, not per brand."""
+    assert cve_mod.vendor_name("Signify Netherlands B.V.") == "philips"
+    assert cve_mod.vendor_name("TP-Link Systems Inc.") == "tp-link"
+    assert cve_mod.vendor_name("B.V.") is None
+    assert cve_mod.search_terms("Deciso B.V.", "OPNsense") == [
+        "deciso opnsense",
+        "opnsense",
+    ]
+    assert cve_mod.search_terms("OPNsense", "OPNsense") == ["opnsense"]
+    assert cve_mod.search_terms("Acme", None) == []
+    bases = {
+        "cpe:2.3:o:tp-link:deco_m5_firmware": "TP-Link Deco M5 Firmware",
+        "cpe:2.3:h:tp-link:deco_m5": "TP-Link Deco M5",
+        "cpe:2.3:o:tp-link:deco_m4_firmware": "TP-Link Deco M4 Firmware",
+    }
+    chosen, cands = cve_mod.pick_cpe(bases, "TP-Link", "Deco M5")
+    assert chosen == "cpe:2.3:o:tp-link:deco_m5_firmware" and cands == []
+    # Maker unknown to the NVD, model is the product: still found.
+    chosen, _ = cve_mod.pick_cpe(
+        {"cpe:2.3:a:opnsense:opnsense": "OPNsense"}, "Deciso B.V.", "OPNsense"
+    )
+    assert chosen == "cpe:2.3:a:opnsense:opnsense"
+    # Two products fit about as well: the user picks.
+    chosen, cands = cve_mod.pick_cpe(
+        {
+            "cpe:2.3:o:acme:hub_firmware": "Acme Hub",
+            "cpe:2.3:o:other:hub_firmware": "Other Hub",
+        },
+        "Unknown Maker",
+        "Hub",
+    )
+    assert chosen is None and len(cands) == 2
+    assert cve_mod.version_matches(
+        {"criteria": "cpe:2.3:o:acme:fw:*:*:*:*:*:*:*:*"}, cve_mod.ALL_VERSIONS
+    )
+    assert not cve_mod.version_matches(
+        {"criteria": "cpe:2.3:o:acme:fw:*:*:*:*:*:*:*:*", "versionEndExcluding": "2"},
+        cve_mod.ALL_VERSIONS,
+    )
+
+
 async def test_cve_check(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, monkeypatch
 ) -> None:
@@ -249,16 +291,25 @@ async def test_cve_check(
         config_entry_id=other.entry_id,
         identifiers={("x", "cam")},
         name="Camera",
-        manufacturer="Acme",
+        manufacturer="Acme Technologies Co., Ltd.",
         model="Cam 1",
         sw_version="2.0.1",
+    )
+    # No firmware version: only CVEs for all versions count.
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=other.entry_id,
+        identifiers={("x", "cam2")},
+        name="Camera 2",
+        manufacturer="Acme",
+        model="Cam 1",
     )
     aioclient_mock.get(
         cve_mod.NVD_CPES,
         json={
             "products": [
                 {"cpe": {"cpeName": "cpe:2.3:o:acme:cam_1_firmware:2.0:*:*:*:*:*:*:*"}},
-                {"cpe": {"cpeName": "cpe:2.3:h:acme:cam_1_firmware:-:*:*:*:*:*:*:*"}},
+                {"cpe": {"cpeName": "cpe:2.3:h:acme:cam_1:-:*:*:*:*:*:*:*"}},
+                {"cpe": {"cpeName": "cpe:2.3:h:acme:cam_10:-:*:*:*:*:*:*:*"}},
             ]
         },
     )
@@ -280,7 +331,7 @@ async def test_cve_check(
     aioclient_mock.get(
         cve_mod.NVD_CVES,
         json={
-            "totalResults": 3,
+            "totalResults": 4,
             "vulnerabilities": [
                 vuln(
                     "CVE-1",
@@ -290,6 +341,7 @@ async def test_cve_check(
                 ),
                 vuln("CVE-2", f"{base}:2.0.1:*:*:*:*:*:*:*", {}, 9.8),
                 vuln("CVE-3", f"{base}:1.0:*:*:*:*:*:*:*", {}, 7.0),
+                vuln("CVE-4", f"{base}:*:*:*:*:*:*:*:*", {}, 4.0),
             ],
         },
     )
@@ -305,8 +357,14 @@ async def test_cve_check(
     ci = next(c for c in manager.cis.values() if c.ha_device_id == cam.id)
     found = manager.cve.findings()[ci.ci_id]
     assert found["cpe"] == f"{base}:2.0.1"
-    assert [c["id"] for c in found["cves"]] == ["CVE-1", "CVE-2"]  # KEV first
+    assert [c["id"] for c in found["cves"]] == ["CVE-1", "CVE-2", "CVE-4"]
     assert found["cves"][0]["kev"] and found["cves"][1]["epss"] == 0.12
+    cam2 = next(c for c in manager.cis.values() if c.name == "Camera 2")
+    found2 = manager.cve.findings()[cam2.ci_id]
+    assert found2["all_versions_only"] and found2["cpe"] == base
+    assert [c["id"] for c in found2["cves"]] == ["CVE-4"]
+    item = manager.cve.status()["items"][ci.ci_id]
+    assert item["state"] == "auto" and item["searched"] == ["acme cam 1"]
     problem = manager.problems.problems[f"vulnerability:{ci.ci_id}"]
     assert problem.severity == "error"
     # Only product words and CVE ids went out: no names or addresses.
@@ -343,3 +401,27 @@ async def test_options_cleanup_and_modules(hass: HomeAssistant) -> None:
     assert entry.options["cve_enabled"] is True
     await hass.async_block_till_done()
     assert entry.runtime_data.cve is not None
+
+
+async def test_cve_bad_api_key(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, monkeypatch
+) -> None:
+    """A key the NVD refuses (404) is reported, not taken as 'no product'."""
+    monkeypatch.setattr(cve_mod, "DELAY_WITH_KEY", 0)
+    other = MockConfigEntry(domain="some_cloud")
+    other.add_to_hass(hass)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=other.entry_id,
+        identifiers={("x", "hub")},
+        name="Hub",
+        manufacturer="Acme",
+        model="Hub",
+    )
+    aioclient_mock.get(cve_mod.NVD_CPES, status=404)
+    entry = await _setup(hass, {"cve_enabled": True, "nvd_api_key": "wrong"})
+    manager = entry.runtime_data
+    await manager.cve.async_run()
+    status = manager.cve.status()
+    assert status["last_error"] == cve_mod.ERROR_API_KEY
+    hub = next(c for c in manager.cis.values() if c.name == "Hub")
+    assert status["items"][hub.ci_id]["state"] == "pending"

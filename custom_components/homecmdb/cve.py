@@ -2,12 +2,16 @@
 
 Off by default. When switched on, once a day:
 
-1. Each CI with a manufacturer, model and firmware version gets a CPE
-   (Common Platform Enumeration) product name: one set by hand, or found in
-   the NVD CPE dictionary by "manufacturer model". Ambiguous hits are not
-   used; they are offered as candidates to pick from in the panel.
+1. Each CI with a model gets a CPE (Common Platform Enumeration) product
+   name: one set by hand, or found in the NVD CPE dictionary. The search
+   uses the model (and the manufacturer, without legal suffixes such as
+   "B.V." or "Inc."), and every hit is scored on how well its vendor and
+   product name fit. A clear winner is used; otherwise the best hits are
+   offered as candidates to pick from in the panel.
 2. The CVEs of that product are fetched from the NVD (API 2.0) and checked
    locally against the firmware version (exact versions and ranges).
+   Without a known version, only CVEs that the NVD lists for all versions
+   of the product are reported.
 3. CVEs are ranked with CISA KEV (known to be exploited) and FIRST EPSS
    (chance of exploitation in the next 30 days).
 
@@ -54,7 +58,59 @@ CVE_CACHE = timedelta(hours=20)
 DELAY_NO_KEY = 6.5
 DELAY_WITH_KEY = 0.7
 TIMEOUT = aiohttp.ClientTimeout(total=60)
+NOT_FOUND_CACHE_DAYS = 7  # retry sooner when nothing was found
 MAX_CANDIDATES = 8
+LOOKUP_VERSION = 2  # bump to redo cached product lookups after a change
+ALL_VERSIONS = "*"  # stands for "version unknown": all-version CVEs only
+
+# Error codes in last_error that the panel translates.
+ERROR_API_KEY = "nvd_api_key"
+ERROR_RATE_LIMIT = "nvd_rate_limit"
+
+# Words in a manufacturer name that are no part of the brand.
+_LEGAL_WORDS = {
+    "ab",
+    "ag",
+    "as",
+    "b",
+    "bv",
+    "co",
+    "company",
+    "corp",
+    "corporation",
+    "de",
+    "electronics",
+    "gmbh",
+    "group",
+    "holding",
+    "holdings",
+    "inc",
+    "incorporated",
+    "international",
+    "kg",
+    "limited",
+    "llc",
+    "ltd",
+    "nv",
+    "oy",
+    "plc",
+    "s",
+    "sa",
+    "sas",
+    "spa",
+    "srl",
+    "systems",
+    "technologies",
+    "technology",
+    "the",
+    "v",
+    "netherlands",
+    "china",
+    "usa",
+    "europe",
+}
+# Brands that the NVD files under another (older or parent) vendor name.
+VENDOR_ALIASES = {"signify": "philips"}
 
 _VERSION_RE = re.compile(r"v?(\d[\w.\-+]*)", re.IGNORECASE)
 _CPE_ESCAPE = re.compile(r"[^a-z0-9_.\-]")
@@ -66,6 +122,107 @@ def normalize_version(firmware: str | None) -> str | None:
         return None
     match = _VERSION_RE.search(firmware.strip())
     return match.group(1).lower().rstrip(".-") if match else None
+
+
+class NvdError(Exception):
+    """The NVD refused a request (code in str())."""
+
+
+def words(text: str | None) -> list[str]:
+    """Lower-case words of a name ("Deco M5" -> ["deco", "m5"])."""
+    return re.findall(r"[a-z0-9]+", (text or "").lower())
+
+
+def vendor_name(manufacturer: str | None) -> str | None:
+    """The brand of a manufacturer ("Signify Netherlands B.V." -> philips).
+
+    Keeps a hyphenated brand together ("TP-Link" -> "tp-link")."""
+    kept = [
+        w
+        for w in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", (manufacturer or "").lower())
+        if w not in _LEGAL_WORDS
+    ]
+    if not kept:
+        return None
+    return VENDOR_ALIASES.get(kept[0], kept[0])
+
+
+def search_terms(manufacturer: str | None, model: str | None) -> list[str]:
+    """NVD keyword searches to try, most specific first."""
+    model_words = words(model)
+    if not model_words:
+        return []
+    terms: list[str] = []
+    vendor = vendor_name(manufacturer)
+    if vendor and not set(words(vendor)) <= set(model_words):
+        terms.append(" ".join([vendor, *model_words]))
+    terms.append(" ".join(model_words))
+    return terms
+
+
+def _compact(parts: list[str]) -> str:
+    return "".join(parts)
+
+
+def _family(base: str) -> tuple[str, str]:
+    """Firmware, hardware and application of one product share a family."""
+    _, _, _, vendor, product = base.split(":")
+    for suffix in ("_firmware", "-firmware"):
+        product = product.removesuffix(suffix)
+    return vendor, product
+
+
+def score_cpe(base: str, manufacturer: str | None, model: str | None) -> float:
+    """How well a CPE product fits a manufacturer + model (0 = not at all)."""
+    vendor, product = _family(base)
+    model_words = words(model)
+    if not model_words:
+        return 0.0
+    product_words = words(product)
+    mine, theirs = _compact(model_words), _compact(product_words)
+    if mine == theirs:
+        score = 1.0
+    elif len(mine) >= 3 and len(theirs) >= 3 and (mine in theirs or theirs in mine):
+        score = 0.7
+    else:
+        common = len(set(model_words) & set(product_words))
+        score = 0.6 * common / len(model_words)
+    if score == 0:
+        return 0.0
+    brand = vendor_name(manufacturer)
+    if brand and _compact(words(brand)) == _compact(words(vendor)):
+        score += 0.3
+    return round(score, 2)
+
+
+def pick_cpe(
+    bases: dict[str, str], manufacturer: str | None, model: str | None
+) -> tuple[str | None, list[dict[str, Any]]]:
+    """The best fitting CPE product, or None plus candidates to choose from.
+
+    A product wins when it fits well (score >= 0.9) and clearly better
+    than any other product (by 0.2). Of one family the firmware ("o") is
+    preferred, then the application ("a"), then the hardware ("h")."""
+    families: dict[tuple[str, str], list[str]] = {}
+    for base in bases:
+        families.setdefault(_family(base), []).append(base)
+    order = {"o": 0, "a": 1, "h": 2}
+    ranked: list[tuple[float, str]] = []
+    for members in families.values():
+        members.sort(key=lambda b: order.get(b.split(":")[2], 3))
+        score = max(score_cpe(b, manufacturer, model) for b in members)
+        if score > 0:
+            ranked.append((score, members[0]))
+    ranked.sort(key=lambda r: (-r[0], r[1]))
+    if (
+        ranked
+        and ranked[0][0] >= 0.9
+        and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= 0.2)
+    ):
+        return ranked[0][1], []
+    return None, [
+        {"cpe": b, "title": bases[b], "score": s} for s, b in ranked[:MAX_CANDIDATES]
+    ]
 
 
 def cpe_parts(cpe: str) -> list[str]:
@@ -93,7 +250,9 @@ def _version_key(version: str) -> tuple:
 
 
 def version_matches(match: dict[str, Any], version: str) -> bool:
-    """Whether an NVD cpeMatch criterion covers this version."""
+    """Whether an NVD cpeMatch criterion covers this version.
+
+    ALL_VERSIONS (version unknown) only matches criteria for all versions."""
     crit_version = cpe_parts(match.get("criteria", ""))[5].replace("\\", "")
     has_range = any(
         k in match
@@ -104,6 +263,8 @@ def version_matches(match: dict[str, Any], version: str) -> bool:
             "versionEndExcluding",
         )
     )
+    if version == ALL_VERSIONS:
+        return crit_version == "*" and not has_range
     mine = _version_key(version)
     if crit_version not in ("*", "-", "") and not has_range:
         return _version_key(crit_version) == mine
@@ -189,6 +350,7 @@ class CveChecker:
         self._unsubs: list[Callable[[], None]] = []
         self._task: asyncio.Task | None = None
         self._last_request = 0.0
+        self._retry_not_found = False
         self.last_run: str | None = None
         self.last_error: str | None = None
 
@@ -231,9 +393,13 @@ class CveChecker:
         return self._task is not None and not self._task.done()
 
     @callback
-    def async_start(self) -> None:
-        """Start a check in the background (no-op when one is running)."""
+    def async_start(self, retry_not_found: bool = False) -> None:
+        """Start a check in the background (no-op when one is running).
+
+        retry_not_found: search again for products not found before (a
+        check started by hand), instead of waiting for the cache to expire."""
         if not self.running:
+            self._retry_not_found = retry_not_found
             self._task = self.hass.async_create_background_task(
                 self.async_run(), f"{DOMAIN}_cve_check"
             )
@@ -255,22 +421,38 @@ class CveChecker:
 
     # --- Results ---------------------------------------------------------------
 
-    def _candidates(self) -> dict[str, tuple[str | None, str | None, str]]:
-        """CI id -> (CPE base or None, version, lookup key) for checkable CIs."""
-        result: dict[str, tuple[str | None, str | None, str]] = {}
-        for ci in self.inventory.cis.values():
-            if ci.disabled or ci.stale or ci.ci_class == CLASS_SERVICE:
-                continue
-            version = normalize_version(ci.firmware)
+    def _checkable(self) -> list[Any]:
+        return [
+            ci
+            for ci in self.inventory.cis.values()
+            if not (ci.disabled or ci.stale or ci.ci_class == CLASS_SERVICE)
+        ]
+
+    @staticmethod
+    def _lookup_key(ci: Any) -> str | None:
+        """Cache key of the product search for a CI (None: no model)."""
+        if not words(ci.model):
+            return None
+        return f"{ci.manufacturer or ''}|{ci.model}".strip().lower()
+
+    def _entry(self, key: str) -> dict[str, Any]:
+        entry = self._data["cpes"].get(key) or {}
+        return entry if entry.get("v") == LOOKUP_VERSION else {}
+
+    def _candidates(self) -> dict[str, tuple[str | None, str, str]]:
+        """CI id -> (CPE base or None, version, lookup key) for checkable CIs.
+
+        The version is ALL_VERSIONS when the firmware version is unknown."""
+        result: dict[str, tuple[str | None, str, str]] = {}
+        for ci in self._checkable():
+            version = normalize_version(ci.firmware) or ALL_VERSIONS
             manual = self._data["manual"].get(ci.ci_id)
             if manual:
                 result[ci.ci_id] = (manual, version, "")
                 continue
-            if not (ci.manufacturer and ci.model and version):
+            if (key := self._lookup_key(ci)) is None:
                 continue
-            key = f"{ci.manufacturer} {ci.model}".strip().lower()
-            entry = self._data["cpes"].get(key) or {}
-            result[ci.ci_id] = (entry.get("cpe"), version, key)
+            result[ci.ci_id] = (self._entry(key).get("cpe"), version, key)
         return result
 
     def findings(self) -> dict[str, dict[str, Any]]:
@@ -279,7 +461,7 @@ class CveChecker:
         kev = set(self._data["kev"].get("ids", []))
         epss = self._data["epss"]
         for ci_id, (base, version, _key) in self._candidates().items():
-            if not base or not version:
+            if not base:
                 continue
             product = self._data["products"].get(base)
             if not product:
@@ -290,7 +472,7 @@ class CveChecker:
                     "kev": c["id"] in kev,
                     "epss": epss.get(c["id"]),
                 }
-                for c in product["cves"]
+                for c in product.get("cves", [])
                 if version in c.get("versions", {}).get("hit", [])
             ]
             if not cves:
@@ -300,8 +482,9 @@ class CveChecker:
                 for c in sorted(cves, key=_rank)
             ]
             out[ci_id] = {
-                "cpe": f"{base}:{version}",
-                "version": version,
+                "cpe": base if version == ALL_VERSIONS else f"{base}:{version}",
+                "version": None if version == ALL_VERSIONS else version,
+                "all_versions_only": version == ALL_VERSIONS,
                 "cves": cves,
                 "severity": problem_severity(cves),
                 "since": self._data["since"].get(ci_id) or dt_util.utcnow().isoformat(),
@@ -309,16 +492,37 @@ class CveChecker:
         return out
 
     def status(self) -> dict[str, Any]:
-        """Per CI: CPE (and where it came from), candidates, CVE count."""
+        """Per CI: CPE (and where it came from), why none, candidates, CVEs.
+
+        state: manual | auto | ambiguous (pick a candidate) | not_found |
+        pending (not searched yet) | no_model (nothing to search with)."""
         found = self.findings()
+        candidates = self._candidates()
         items: dict[str, Any] = {}
-        for ci_id, (base, version, key) in self._candidates().items():
-            entry = self._data["cpes"].get(key, {}) if key else {}
+        for ci in self._checkable():
+            ci_id = ci.ci_id
+            if ci_id not in candidates:
+                items[ci_id] = {"cpe": None, "source": None, "state": "no_model"}
+                continue
+            base, version, key = candidates[ci_id]
+            entry = self._entry(key) if key else {}
+            if not key:
+                state = "manual"
+            elif base:
+                state = "auto"
+            elif not entry:
+                state = "pending"
+            elif entry.get("candidates"):
+                state = "ambiguous"
+            else:
+                state = "not_found"
             items[ci_id] = {
                 "cpe": base,
                 "source": "manual" if not key else ("auto" if base else None),
-                "candidates": entry.get("candidates", []),
-                "version": version,
+                "state": state,
+                "searched": entry.get("terms", []),
+                "candidates": entry.get("candidates", []) if not base else [],
+                "version": None if version == ALL_VERSIONS else version,
                 "count": len(found.get(ci_id, {}).get("cves", [])),
                 "cves": found.get(ci_id, {}).get("cves", [])[:20],
             }
@@ -372,6 +576,12 @@ class CveChecker:
         async with session.get(
             url, params=params, headers=headers, timeout=TIMEOUT
         ) as resp:
+            nvd = url.startswith("https://services.nvd.nist.gov")
+            if nvd and resp.status in (401, 404) and self.api_key:
+                # The NVD answers an unknown or not yet activated key with 404.
+                raise NvdError(ERROR_API_KEY)
+            if nvd and resp.status in (403, 429, 503):
+                raise NvdError(ERROR_RATE_LIMIT)
             if resp.status == 404:
                 return {}
             resp.raise_for_status()
@@ -380,48 +590,56 @@ class CveChecker:
     async def _lookup_products(
         self, session: aiohttp.ClientSession, now: datetime
     ) -> None:
-        """Find the CPE product for each manufacturer + model (cached)."""
-        keys = {key for _b, _v, key in self._candidates().values() if key}
-        for key in sorted(keys):
-            entry = self._data["cpes"].get(key)
-            if entry and now - dt_util.parse_datetime(entry["at"]) < timedelta(
-                days=CPE_CACHE_DAYS
-            ):
+        """Find the CPE product for each manufacturer + model (cached).
+
+        Only the search words (brand and model) are sent to the NVD."""
+        wanted: dict[str, Any] = {}
+        for ci in self._checkable():
+            if ci.ci_id in self._data["manual"]:
                 continue
-            data = await self._get(
-                session, NVD_CPES, {"keywordSearch": key, "resultsPerPage": 100}
-            )
-            bases: dict[str, str] = {}
-            for product in data.get("products", []):
-                cpe = product.get("cpe", {})
-                if cpe.get("deprecated"):
+            if (key := self._lookup_key(ci)) is not None:
+                wanted.setdefault(key, ci)
+        for key in sorted(wanted):
+            entry = self._entry(key)
+            if entry:
+                age = now - dt_util.parse_datetime(entry["at"])
+                days = CPE_CACHE_DAYS if entry.get("cpe") else NOT_FOUND_CACHE_DAYS
+                retry = self._retry_not_found and not entry.get("cpe")
+                if age < timedelta(days=days) and not retry:
                     continue
-                base = cpe_base(cpe.get("cpeName", ""))
-                if base:
-                    title = next(
-                        (
-                            t["title"]
-                            for t in cpe.get("titles", [])
-                            if t.get("lang") == "en"
-                        ),
-                        base,
-                    )
-                    bases.setdefault(base, title)
-            # Firmware ("o") and hardware ("h") of one product count as one.
-            products = {b.split(":", 3)[3] for b in bases}
-            chosen = None
-            if len(products) == 1:
-                chosen = next(
-                    (b for b in bases if b.split(":")[2] == "o"), next(iter(bases))
+            ci = wanted[key]
+            bases: dict[str, str] = {}
+            terms: list[str] = []
+            chosen, candidates = None, []
+            for term in search_terms(ci.manufacturer, ci.model):
+                terms.append(term)
+                data = await self._get(
+                    session, NVD_CPES, {"keywordSearch": term, "resultsPerPage": 200}
                 )
+                for product in data.get("products", []):
+                    cpe = product.get("cpe", {})
+                    if cpe.get("deprecated"):
+                        continue
+                    base = cpe_base(cpe.get("cpeName", ""))
+                    if base and base not in bases:
+                        title = next(
+                            (
+                                t["title"]
+                                for t in cpe.get("titles", [])
+                                if t.get("lang") == "en"
+                            ),
+                            base,
+                        )
+                        # Titles name a version; the product is what counts.
+                        bases[base] = re.sub(r"\s+v?\d+(\.\d+)+.*$", "", title)
+                chosen, candidates = pick_cpe(bases, ci.manufacturer, ci.model)
+                if chosen:
+                    break
             self._data["cpes"][key] = {
+                "v": LOOKUP_VERSION,
                 "cpe": chosen,
-                "candidates": [
-                    {"cpe": b, "title": t}
-                    for b, t in list(bases.items())[:MAX_CANDIDATES]
-                ]
-                if chosen is None
-                else [],
+                "candidates": candidates,
+                "terms": terms,
                 "at": now.isoformat(),
             }
             self._store.async_delay_save(lambda: self._data, 30)
@@ -430,7 +648,7 @@ class CveChecker:
         """CVEs per product (cached); matched against the versions in use."""
         versions: dict[str, set[str]] = {}
         for base, version, _key in self._candidates().values():
-            if base and version:
+            if base:
                 versions.setdefault(base, set()).add(version)
         for base, wanted in versions.items():
             product = self._data["products"].get(base)

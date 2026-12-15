@@ -471,5 +471,5 @@ def ws_cve_check(
     """Run the vulnerability check now (in the background)."""
     if (checker := _cve(hass, connection, msg)) is None:
         return
-    checker.async_start()
+    checker.async_start(retry_not_found=True)
     connection.send_result(msg["id"])

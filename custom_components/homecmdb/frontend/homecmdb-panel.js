@@ -221,7 +221,16 @@ const TEXT = {
     reason_random_mac: "private (random) MAC address",
     section_cve: "Vulnerabilities (CVE)",
     cve_product: "Product (CPE)",
-    cve_none: "No product found yet; needs manufacturer, model and firmware version.",
+    cve_none: "No product found yet.",
+    cve_state_no_model: "Home Assistant knows no model for this device, so there is nothing to search with. Enter the product (CPE) by hand.",
+    cve_state_pending: "Not searched yet. The search runs a few minutes after start and daily, or now with “Check now”.",
+    cve_state_not_found: "The NVD product list has no product that fits this manufacturer and model.",
+    cve_searched: "Searched for: {terms}",
+    cve_no_version: "Firmware version unknown: only vulnerabilities that apply to all versions are reported.",
+    cve_found_all: "{count} known vulnerabilities that apply to all versions",
+    cve_clean_all: "No known vulnerabilities that apply to all versions.",
+    cve_err_nvd_api_key: "The NVD does not accept the API key. Check the key, or open the activation link in the NVD e-mail.",
+    cve_err_nvd_rate_limit: "The NVD is busy or limits the number of requests. Try again later.",
     cve_auto: "found automatically",
     cve_manual: "set by hand",
     cve_pick: "Several products match. Pick one:",
@@ -468,7 +477,16 @@ const TEXT = {
     reason_random_mac: "privé (willekeurig) MAC-adres",
     section_cve: "Kwetsbaarheden (CVE)",
     cve_product: "Product (CPE)",
-    cve_none: "Nog geen product gevonden; daarvoor zijn fabrikant, model en firmwareversie nodig.",
+    cve_none: "Nog geen product gevonden.",
+    cve_state_no_model: "Home Assistant kent geen model voor dit apparaat, dus er valt niets te zoeken. Vul het product (CPE) zelf in.",
+    cve_state_pending: "Nog niet gezocht. Het zoeken loopt een paar minuten na de start en dagelijks, of nu met “Nu controleren”.",
+    cve_state_not_found: "De productlijst van NVD heeft geen product dat bij deze fabrikant en dit model past.",
+    cve_searched: "Gezocht op: {terms}",
+    cve_no_version: "Firmwareversie onbekend: alleen kwetsbaarheden die voor alle versies gelden worden gemeld.",
+    cve_found_all: "{count} bekende kwetsbaarheden die voor alle versies gelden",
+    cve_clean_all: "Geen bekende kwetsbaarheden die voor alle versies gelden.",
+    cve_err_nvd_api_key: "NVD accepteert de API-sleutel niet. Controleer de sleutel, of open de activeringslink in de e-mail van NVD.",
+    cve_err_nvd_rate_limit: "NVD is druk of beperkt het aantal verzoeken. Probeer het later opnieuw.",
     cve_auto: "automatisch gevonden",
     cve_manual: "handmatig ingesteld",
     cve_pick: "Meerdere producten passen. Kies er een:",
@@ -1604,37 +1622,46 @@ class HomeCMDBPanel extends HTMLElement {
       ? `<p class="sub">${esc(this._t("cve_running"))}</p>`
       : `<p class="sub">${cve.last_run ? esc(this._t("cve_last", { when: this._relative(cve.last_run) })) : ""}
           <button class="link" data-action="cve-check">${esc(this._t("cve_check"))}</button>
-          ${cve.last_error ? `<span class="error">${esc(cve.last_error)}</span>` : ""}</p>`;
+          ${cve.last_error ? `<span class="error">${esc(this._t(`cve_err_${cve.last_error}`, {}) === `cve_err_${cve.last_error}` ? cve.last_error : this._t(`cve_err_${cve.last_error}`))}</span>` : ""}</p>`;
     const input = `<div class="merge">
         <input id="cve-cpe" placeholder="${esc(this._t("cve_placeholder"))}" value="${esc(item?.source === "manual" ? item.cpe : "")}">
         <button class="action" data-action="cve-set">${esc(this._t("cve_set"))}</button>
         ${item?.source === "manual" ? `<button class="action secondary" data-action="cve-clear">${esc(this._t("cve_clear"))}</button>` : ""}
       </div>`;
+    const searched = item?.searched?.length
+      ? `<p class="sub">${esc(this._t("cve_searched", { terms: item.searched.map((t) => `“${t}”`).join(", ") }))}</p>`
+      : "";
+    const why = item && !item.cpe && ["no_model", "pending", "not_found"].includes(item.state)
+      ? `<p class="sub">${esc(this._t(`cve_state_${item.state}`))}</p>`
+      : "";
     if (!item) return `${head}<p class="sub">${esc(this._t("cve_none"))}</p>${input}${status}`;
     const product = item.cpe
       ? `<dl><dt>${esc(this._t("cve_product"))}</dt><dd>${esc(item.cpe)} <span class="sub">(${esc(this._t(item.source === "manual" ? "cve_manual" : "cve_auto"))})</span></dd></dl>`
-      : `<p class="sub">${esc(this._t("cve_none"))}</p>`;
+      : `<p class="sub">${esc(this._t("cve_none"))}</p>${why}`;
     const pick = !item.cpe && item.candidates?.length
       ? `<p class="sub">${esc(this._t("cve_pick"))}</p><ul class="members">${item.candidates
           .map((c) => `<li><button class="link" data-action="cve-set" data-value="${esc(c.cpe)}">${esc(c.title)}</button> <span class="sub">${esc(c.cpe)}</span></li>`)
           .join("")}</ul>`
       : "";
     let list = "";
-    if (item.cpe && item.version && cve.last_run) {
+    if (item.cpe && cve.last_run) {
+      const v = item.version;
+      const items = item.cves
+        .map((c) => {
+          const tags = [
+            c.kev ? `<span class="sev error">${esc(this._t("cve_kev"))}</span>` : "",
+            c.cvss != null ? `<span class="badge">CVSS ${esc(c.cvss)}</span>` : "",
+            c.epss != null ? `<span class="sub">${esc(this._t("cve_epss", { pct: (c.epss * 100).toFixed(1) }))}</span>` : "",
+          ].join(" ");
+          return `<li><div><a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(c.id)}" target="_blank" rel="noreferrer">${esc(c.id)}</a> ${tags}</div><div class="sub">${esc(c.summary)}</div></li>`;
+        })
+        .join("");
+      const note = v ? "" : `<p class="sub">${esc(this._t("cve_no_version"))}</p>`;
       list = item.count
-        ? `<p>${esc(this._t("cve_found", { count: item.count, version: item.version }))}</p><ul class="members">${item.cves
-            .map((c) => {
-              const tags = [
-                c.kev ? `<span class="sev error">${esc(this._t("cve_kev"))}</span>` : "",
-                c.cvss != null ? `<span class="badge">CVSS ${esc(c.cvss)}</span>` : "",
-                c.epss != null ? `<span class="sub">${esc(this._t("cve_epss", { pct: (c.epss * 100).toFixed(1) }))}</span>` : "",
-              ].join(" ");
-              return `<li><div><a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(c.id)}" target="_blank" rel="noreferrer">${esc(c.id)}</a> ${tags}</div><div class="sub">${esc(c.summary)}</div></li>`;
-            })
-            .join("")}</ul>`
-        : `<p class="sub">${esc(this._t("cve_clean", { version: item.version }))}</p>`;
+        ? `${note}<p>${esc(v ? this._t("cve_found", { count: item.count, version: v }) : this._t("cve_found_all", { count: item.count }))}</p><ul class="members">${items}</ul>`
+        : `${note}<p class="sub">${esc(v ? this._t("cve_clean", { version: v }) : this._t("cve_clean_all"))}</p>`;
     }
-    return `${head}${product}${pick}${list}${input}${status}`;
+    return `${head}${product}${searched}${pick}${list}${input}${status}`;
   }
 
   _navigate(path) {
