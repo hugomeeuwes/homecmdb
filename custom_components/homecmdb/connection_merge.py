@@ -39,6 +39,7 @@ from .const import (
     SOURCE_MANUAL,
     SOURCE_ROUTER,
 )
+from .cve import is_generic_model
 from .models import ConfigurationItem, Interface, Relationship
 from .proxmox import DOMAIN_PROXMOX, host_matches, same_name, url_host
 
@@ -282,6 +283,11 @@ class ConnectionMergeMixin:
                 },
                 now,
             )
+            if ci.sources.get("model") != SOURCE_MANUAL and (
+                not ci.model or is_generic_model(ci.model)
+            ):
+                ci.model, ci.manufacturer = data.model, data.manufacturer
+                ci.sources["model"] = ci.sources["manufacturer"] = SOURCE_CONNECTION
             if data.firmware and ci.sources.get("firmware") != SOURCE_MANUAL:
                 ci.firmware = data.firmware
                 ci.sources["firmware"] = SOURCE_CONNECTION

@@ -74,6 +74,7 @@ RULE_ROUTER_PRIVILEGES = "router_privileges"
 RULE_VULNERABILITY = "vulnerability"
 RULE_CONNECT = "connect_suggestion"
 RULE_CONNECTION_PRIVILEGES = "connection_privileges"
+RULE_CONNECTION_FAILED = "connection_failed"
 #: Rules that are advice, not problems (not counted, not on the card).
 ADVICE_RULES = frozenset({RULE_CONNECT})
 RULES = (
@@ -85,6 +86,7 @@ RULES = (
     RULE_VULNERABILITY,
     RULE_CONNECT,
     RULE_CONNECTION_PRIVILEGES,
+    RULE_CONNECTION_FAILED,
 )
 
 SEVERITY_INFO = "info"
@@ -199,6 +201,7 @@ class ProblemManager:
             *self._check_router_privileges(),
             *self._check_vulnerabilities(cis),
             *self._check_connection_privileges(),
+            *self._check_connections_failed(),
             *self._check_suggestions(cis),
         ):
             old = self.problems.get(problem.key)
@@ -466,6 +469,38 @@ class ProblemManager:
                     details={
                         "adapter": coordinator.adapter.adapter_type,
                         "privileges": list(data.excess_privileges)[:10],
+                    },
+                )
+            )
+        return problems
+
+    def _check_connections_failed(self) -> list[Problem]:
+        """A connection could not be read at its last poll."""
+        problems: list[Problem] = []
+        for conn_id, coordinator in self.inventory.connections.items():
+            if coordinator.last_update_success:
+                continue
+            adapter = coordinator.adapter
+            ci_ids = [
+                ci.ci_id
+                for ci in self.inventory.cis.values()
+                if ci.connection == adapter.adapter_type
+                and (adapter.host in ci.ip_addresses or ci.ci_class == "hypervisor")
+            ][:1]
+            err = coordinator.last_exception
+            cause = getattr(err, "__cause__", None) or err
+            problems.append(
+                Problem(
+                    key=f"{RULE_CONNECTION_FAILED}:{conn_id}",
+                    rule=RULE_CONNECTION_FAILED,
+                    severity=SEVERITY_WARNING,
+                    ci_ids=ci_ids,
+                    since=self._baseline,
+                    details={
+                        "adapter": adapter.adapter_type,
+                        "name": adapter.name,
+                        "host": adapter.host,
+                        "error": str(cause or "")[:300],
                     },
                 )
             )
