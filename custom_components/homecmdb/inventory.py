@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -41,7 +43,8 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
-from .models import ConfigurationItem, Interface, Relationship
+from .models import ConfigurationItem, Interface, Member, Relationship, Suggestion
+from .reconcile import Fragment, pair, reconcile
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -113,6 +116,21 @@ def capabilities(entries: list[er.RegistryEntry]) -> list[str]:
     return sorted(caps)
 
 
+@dataclass(slots=True)
+class _Part:
+    """One HA device and what was read for it during a rebuild."""
+
+    device: dr.DeviceEntry
+    record: dict[str, Any]
+    domains: list[str]
+    entities: list[er.RegistryEntry]
+    area: str | None
+    floor: str | None
+    labels: list[str]
+    interfaces: list[Interface]
+    fragment: Fragment
+
+
 class InventoryManager:
     """Keeps the CI inventory in sync with the HA registries."""
 
@@ -125,6 +143,12 @@ class InventoryManager:
         self._records: dict[str, dict[str, Any]] = {}
         self.cis: dict[str, ConfigurationItem] = {}
         self.relationships: list[Relationship] = []
+        self.suggestions: list[Suggestion] = []
+        # Manual identification decisions, as pairs of record ids.
+        self._links: set[tuple[str, str]] = set()
+        self._splits: set[tuple[str, str]] = set()
+        self._member_of: dict[str, str] = {}  # record id -> CI id
+        self._group_members: dict[str, list[str]] = {}  # CI id -> record ids
         # Latest snapshot from the router adapter, if one is configured.
         self.network: NetworkSnapshot | None = None
         self._dirty = False
@@ -142,6 +166,8 @@ class InventoryManager:
         """Load stored data, build the inventory and start listening."""
         stored = await self._store.async_load()
         self._records = (stored or {}).get("records", {})
+        self._links = {pair(*p) for p in (stored or {}).get("links", [])}
+        self._splits = {pair(*p) for p in (stored or {}).get("splits", [])}
         self.async_rebuild()
         for event in (
             dr.EVENT_DEVICE_REGISTRY_UPDATED,
@@ -214,6 +240,7 @@ class InventoryManager:
             rec["mac"]: ci_id for ci_id, rec in self._records.items() if "mac" in rec
         }
         cis: dict[str, ConfigurationItem] = {}
+        parts: dict[str, _Part] = {}
 
         for device in dev_reg.devices.values():
             domains = self._device_domains(device)
@@ -240,50 +267,88 @@ class InventoryManager:
                 if area and area.floor_id
                 else None
             )
-            values: dict[str, Any] = {
-                "name": device.name_by_user or device.name or device.id,
-                "ci_class": classify(
-                    domains,
-                    device.entry_type,
-                    device.identifiers,
-                    {e.domain for e in entities},
-                ),
-                "manufacturer": device.manufacturer,
-                "model": device.model,
-                "firmware": device.sw_version,
-                "hardware_version": device.hw_version,
-                "serial_number": device.serial_number,
-                "area": area.name if area else None,
-                "configuration_url": device.configuration_url,
-            }
-            sources = {key: SOURCE_HA for key, val in values.items() if val}
-            self._apply_overrides(record, values, sources)
-
-            cis[ci_id] = ConfigurationItem(
-                ci_id=ci_id,
-                first_seen=record["first_seen"],
-                ha_device_id=device.id,
+            interfaces = [
+                Interface(_CONNECTION_KINDS.get(kind, kind), address)
+                for kind, address in sorted(device.connections)
+            ]
+            service = device.entry_type is dr.DeviceEntryType.SERVICE or any(
+                d == "hassio" for d, _ in device.identifiers
+            )
+            parts[ci_id] = _Part(
+                device=device,
+                record=record,
+                domains=domains,
+                entities=entities,
+                area=area.name if area else None,
                 floor=floor.name if floor else None,
-                labels=sorted(
+                labels=[
                     label.name
                     for label_id in device.labels
                     if (label := label_reg.async_get_label(label_id))
-                ),
-                integrations=domains,
-                interfaces=[
-                    Interface(_CONNECTION_KINDS.get(kind, kind), address)
-                    for kind, address in sorted(device.connections)
                 ],
-                capabilities=capabilities(entities),
-                disabled=device.disabled_by is not None,
-                sources=sources,
-                **values,
+                interfaces=interfaces,
+                fragment=Fragment(
+                    ci_id=ci_id,
+                    name=device.name_by_user or device.name or "",
+                    domains=domains,
+                    manufacturer=device.manufacturer,
+                    connections={(i.kind, i.address) for i in interfaces},
+                    identifiers=set(device.identifiers),
+                    serial_number=device.serial_number,
+                    auto=not service,
+                ),
             )
+
+        # Network-only records take part too (manual merges, name suggestions).
+        fragments = [p.fragment for p in parts.values()]
+        for ci_id, record in self._records.items():
+            if "mac" in record:
+                fragments.append(
+                    Fragment(
+                        ci_id=ci_id,
+                        name=record.get("hostname") or "",
+                        manufacturer=record.get("vendor"),
+                        network_only=True,
+                    )
+                )
+        result = reconcile(fragments, self._links, self._splits)
+        self._member_of = {}
+        self._group_members = {}
+        self.suggestions = []
+        used: set[str] = set()
+        groups = sorted(result.groups, key=len)  # singletons claim their id first
+        for members in groups:
+            device_members = [m for m in members if m in parts]
+            if not device_members:
+                continue  # network-only records stay network CIs
+            gid = self._group_id(members, parts, used)
+            used.add(gid)
+            for member in members:
+                self._member_of[member] = gid
+                record = self._records[member]
+                if len(members) > 1 and record.get("group") != gid:
+                    record["group"] = gid
+                    self._dirty = True
+                elif len(members) == 1 and "group" in record and member == gid:
+                    record.pop("group")
+                    self._dirty = True
+            self._group_members[gid] = members
+            for member in device_members:
+                ci_by_device[parts[member].device.id] = gid
+            cis[gid] = self._build_ci(
+                gid, [parts[m] for m in device_members], members, result.reasons
+            )
+        for a, b, reason in result.suggestions:
+            ga, gb = self._member_of.get(a, a), self._member_of.get(b, b)
+            if ga != gb:
+                self.suggestions.append(Suggestion(ga, gb, reason))
 
         # CIs whose HA device disappeared are kept (it is a CMDB), but flagged.
         for ci_id, record in self._records.items():
             if ci_id in cis or "mac" in record or "router" in record:
                 continue
+            if ci_id in self._member_of:
+                continue  # part of a merged CI
             old = self.cis.get(ci_id)
             if old is not None:
                 old.present_in_ha = False
@@ -300,6 +365,204 @@ class InventoryManager:
             # similar volatile data is written on shutdown (storage-friendly).
             self._dirty = False
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    def _group_id(
+        self, members: list[str], parts: dict[str, _Part], used: set[str]
+    ) -> str:
+        """Pick a stable CI id for a group of records.
+
+        The id stored in the members ("group") is kept, also when the device
+        it came from has gone, so links and overrides keep pointing at it.
+        """
+        stored = Counter(
+            gid
+            for m in members
+            if (gid := self._records[m].get("group"))
+            and gid in self._records
+            and "mac" not in self._records[gid]
+            and gid not in used
+            and (gid in members or gid not in parts)
+        )
+        if stored:
+            return stored.most_common(1)[0][0]
+        candidates = [m for m in members if m in parts and m not in used]
+        candidates.sort(key=lambda m: (self._records[m]["first_seen"], m))
+        return candidates[0] if candidates else members[0]
+
+    def _build_ci(
+        self,
+        gid: str,
+        parts: list[_Part],
+        members: list[str],
+        reasons: dict[str, set[str]],
+    ) -> ConfigurationItem:
+        """Combine one or more HA devices into one CI."""
+
+        def richness(part: _Part) -> tuple:
+            dev = part.device
+            filled = sum(
+                1
+                for v in (
+                    dev.manufacturer,
+                    dev.model,
+                    dev.sw_version,
+                    dev.serial_number,
+                )
+                if v
+            )
+            return (
+                dev.name_by_user is None,
+                dev.disabled_by is not None,
+                -filled,
+                part.record["first_seen"],
+            )
+
+        parts = sorted(parts, key=richness)
+        first = parts[0]
+
+        def pick(getter: Callable[[_Part], Any]) -> Any:
+            return next((v for p in parts if (v := getter(p))), None)
+
+        domains: list[str] = []
+        identifiers: set[tuple[str, str]] = set()
+        entity_domains: set[str] = set()
+        entities: list[er.RegistryEntry] = []
+        interfaces: list[Interface] = []
+        labels: set[str] = set()
+        for part in parts:
+            domains += [d for d in part.domains if d not in domains]
+            identifiers |= part.device.identifiers
+            entities += part.entities
+            entity_domains |= {e.domain for e in part.entities}
+            labels.update(part.labels)
+            interfaces += [i for i in part.interfaces if i not in interfaces]
+        # Network-only records merged in by the user add their MAC.
+        for member in members:
+            mac = self._records[member].get("mac")
+            if mac and Interface("mac", mac) not in interfaces:
+                interfaces.append(Interface("mac", mac))
+        all_service = all(
+            p.device.entry_type is dr.DeviceEntryType.SERVICE for p in parts
+        )
+        values: dict[str, Any] = {
+            "name": pick(lambda p: p.device.name_by_user)
+            or pick(lambda p: p.device.name)
+            or first.device.id,
+            "ci_class": classify(
+                domains,
+                dr.DeviceEntryType.SERVICE if all_service else None,
+                identifiers,
+                entity_domains,
+            ),
+            "manufacturer": pick(lambda p: p.device.manufacturer),
+            "model": pick(lambda p: p.device.model),
+            "firmware": pick(lambda p: p.device.sw_version),
+            "hardware_version": pick(lambda p: p.device.hw_version),
+            "serial_number": pick(lambda p: p.device.serial_number),
+            "area": pick(lambda p: p.area),
+            "configuration_url": pick(lambda p: p.device.configuration_url),
+        }
+        sources = {key: SOURCE_HA for key, val in values.items() if val}
+        # Overrides of the CI record win; those of other members fill gaps.
+        overrides: dict[str, Any] = {}
+        for member in [gid, *members]:
+            for key, val in self._records[member].get("overrides", {}).items():
+                overrides.setdefault(key, val)
+        self._apply_overrides({"overrides": overrides}, values, sources)
+
+        member_info: list[Member] = []
+        if len(members) > 1:
+            by_record = {p.fragment.ci_id: p for p in parts}
+            for member in members:
+                part = by_record.get(member)
+                rec = self._records[member]
+                member_info.append(
+                    Member(
+                        record_id=member,
+                        ha_device_id=part.device.id if part else None,
+                        name=(
+                            part.device.name_by_user or part.device.name or ""
+                            if part
+                            else rec.get("hostname") or rec.get("mac", "")
+                        ),
+                        integrations=part.domains if part else [SOURCE_ROUTER],
+                        manufacturer=part.device.manufacturer
+                        if part
+                        else rec.get("vendor"),
+                        model=part.device.model if part else None,
+                        match=sorted(reasons.get(member, ())),
+                    )
+                )
+
+        return ConfigurationItem(
+            ci_id=gid,
+            first_seen=min(self._records[m]["first_seen"] for m in members + [gid]),
+            ha_device_id=first.device.id,
+            ha_device_ids=[p.device.id for p in parts],
+            floor=pick(lambda p: p.floor),
+            labels=sorted(labels),
+            integrations=domains,
+            interfaces=interfaces,
+            capabilities=capabilities(entities),
+            disabled=all(p.device.disabled_by is not None for p in parts),
+            sources=sources,
+            members=member_info,
+            **values,
+        )
+
+    # --- Manual identification ---------------------------------------------
+
+    def _members(self, ci_id: str) -> list[str]:
+        if ci_id not in self.cis:
+            raise ValueError(f"Unknown CI {ci_id}")
+        return self._group_members.get(ci_id, [ci_id])
+
+    @callback
+    def async_merge(self, ci_ids: list[str]) -> str:
+        """Merge CIs into one; returns the id of the merged CI."""
+        groups = [self._members(ci_id) for ci_id in dict.fromkeys(ci_ids)]
+        if len(groups) < 2:
+            raise ValueError("Select at least two CIs")
+        if not any(m in self._member_of for g in groups for m in g):
+            raise ValueError("At least one CI must be a Home Assistant device")
+        for i, group in enumerate(groups):
+            for other in groups[i + 1 :]:
+                self._links.add(pair(group[0], other[0]))
+                for a in group:
+                    for b in other:
+                        self._splits.discard(pair(a, b))
+        self._dirty = True
+        self.async_rebuild()
+        return self._member_of.get(groups[0][0], groups[0][0])
+
+    @callback
+    def async_split(self, ci_id: str, record_id: str) -> None:
+        """Take one source device out of a merged CI, and keep it out."""
+        members = self._members(ci_id)
+        if record_id not in members or len(members) < 2:
+            raise ValueError(f"{record_id} is not part of {ci_id}")
+        for other in members:
+            if other != record_id:
+                self._links.discard(pair(record_id, other))
+                self._splits.add(pair(record_id, other))
+        for member in members:
+            self._records[member].pop("group", None)
+        if ci_id != record_id:
+            self._records[record_id].pop("group", None)
+            for member in members:
+                if member != record_id:
+                    self._records[member]["group"] = ci_id
+        self._dirty = True
+        self.async_rebuild()
+
+    @callback
+    def async_dismiss(self, ci_a: str, ci_b: str) -> None:
+        """Mark two CIs as different devices (hides the suggestion)."""
+        for a in self._members(ci_a):
+            for b in self._members(ci_b):
+                self._splits.add(pair(a, b))
+        self._dirty = True
+        self.async_rebuild()
 
     def _new_record(self, now: str, **data: Any) -> str:
         ci_id = f"ci_{uuid.uuid4().hex[:12]}"
@@ -364,6 +627,8 @@ class InventoryManager:
                 ci_by_record_mac[mac] = self._new_record(now, mac=mac)
 
         for mac, ci_id in ci_by_record_mac.items():
+            if self._member_of.get(ci_id, ci_id) != ci_id:
+                continue  # merged into a HA device CI by the user
             record = self._records[ci_id]
             client = clients.get(mac)
             if client is not None:
@@ -467,19 +732,31 @@ class InventoryManager:
         for ci in self.cis.values():
             if not ci.ha_device_id or not ci.present_in_ha:
                 continue
-            device = dev_reg.async_get(ci.ha_device_id)
-            if device is None or device.via_device_id is None:
-                continue
-            parent_ci = ci_by_device.get(device.via_device_id)
-            if parent_ci and parent_ci in self.cis:
-                relationships.append(
-                    Relationship(ci.ci_id, parent_ci, REL_CONNECTED_TO, SOURCE_HA)
-                )
+            parents: list[str] = []
+            for device_id in ci.ha_device_ids or [ci.ha_device_id]:
+                device = dev_reg.async_get(device_id)
+                if device is None or device.via_device_id is None:
+                    continue
+                parent_ci = ci_by_device.get(device.via_device_id)
+                if (
+                    parent_ci
+                    and parent_ci in self.cis
+                    and parent_ci != ci.ci_id
+                    and parent_ci not in parents
+                ):
+                    parents.append(parent_ci)
+                    relationships.append(
+                        Relationship(ci.ci_id, parent_ci, REL_CONNECTED_TO, SOURCE_HA)
+                    )
         return relationships
 
     @callback
     def _data_to_save(self) -> dict[str, Any]:
-        return {"records": self._records}
+        return {
+            "records": self._records,
+            "links": sorted(self._links),
+            "splits": sorted(self._splits),
+        }
 
     async def async_flush(self) -> None:
         """Write pending changes to disk now."""
