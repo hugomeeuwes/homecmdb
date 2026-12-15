@@ -63,6 +63,19 @@ def guest_macs(config: dict[str, Any]) -> list[str]:
     return macs
 
 
+def guest_bridges(config: dict[str, Any]) -> list[str]:
+    """Host bridges the virtual network cards of a VM or CT are attached to."""
+    bridges: list[str] = []
+    for key, value in config.items():
+        if not _NET_KEY.match(key) or not isinstance(value, str):
+            continue
+        for part in value.split(","):
+            name, _, val = part.partition("=")
+            if name == "bridge" and val and val not in bridges:
+                bridges.append(val)
+    return bridges
+
+
 def pci_ids(value: str) -> list[str]:
     """PCI ids in a hostpci option ("0000:01:00.0,pcie=1", "01:00", ...).
 
@@ -225,6 +238,7 @@ class ProxmoxApiAdapter(DeviceAdapter):
         passthrough: dict[str, list[tuple[Guest, str]]] = {}
         for (guest, _), config in zip(configs, results, strict=True):
             guest.macs = guest_macs(config)
+            guest.bridges = guest_bridges(config)
             for key, value in config.items():
                 if _PCI_KEY.match(key) and isinstance(value, str):
                     for pci in pci_ids(value):

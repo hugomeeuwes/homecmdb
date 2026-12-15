@@ -282,6 +282,13 @@ async def test_connections_merge(
             i.kind == "mac_in_guest" and i.address == mac for i in nic.interfaces
         )
 
+    # The host's own card behind vmbr0 is part of the host; a VM using
+    # that bridge is connected through it. Passed-through cards are not.
+    eno1 = by_name["eno1 (pve)"]
+    assert (eno1.ci_id, "part_of", host.ci_id) in rels
+    assert (store_vm.ci_id, "connected_to", eno1.ci_id) in rels
+    assert not any(c.name.startswith("vmbr0") for c in cis.values())
+
     # The switch item is enriched, not duplicated.
     switch = by_mac["50:91:e3:00:00:01"]
     assert switch.model == "TL-SG108E" and switch.ci_class == "network_device"

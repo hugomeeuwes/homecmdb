@@ -81,7 +81,14 @@ _LOGGER = logging.getLogger(__name__)
 
 SIGNAL_INVENTORY_UPDATED = f"{DOMAIN}_inventory_updated"
 # Record keys of CIs made from a connection's data.
-CONNECTION_RECORD_KEYS = ("connection", "pve_node", "pve_host", "pve_guest", "pci")
+CONNECTION_RECORD_KEYS = (
+    "connection",
+    "pve_node",
+    "pve_host",
+    "pve_guest",
+    "pci",
+    "pve_nic",
+)
 
 # Fields a user may override manually; HA never overwrites these.
 OVERRIDABLE_FIELDS = frozenset(

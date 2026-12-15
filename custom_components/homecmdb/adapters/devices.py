@@ -61,6 +61,7 @@ class Guest:
     node: str
     running: bool | None = None
     macs: list[str] = field(default_factory=list)  # virtual network cards
+    bridges: list[str] = field(default_factory=list)  # host bridges they use
     passthrough: list[PciDevice] = field(default_factory=list)
 
 
