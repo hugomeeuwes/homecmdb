@@ -215,3 +215,45 @@ async def test_websocket_inventory(hass: HomeAssistant, hass_ws_client) -> None:
     msg = await client.receive_json()
     assert msg["success"]
     assert {"cis", "relationships"} <= msg["result"].keys()
+
+
+async def test_home_assistant_machine_links(hass: HomeAssistant) -> None:
+    """Supervisor devices stack on the host; the Zigbee stick hangs off it."""
+    from homeassistant.helpers import device_registry as dr
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.homecmdb.const import DOMAIN
+
+    dev_reg = dr.async_get(hass)
+
+    def device(domain: str, ident: str, name: str, via=None):
+        src = MockConfigEntry(domain=domain)
+        src.add_to_hass(hass)
+        return dev_reg.async_get_or_create(
+            config_entry_id=src.entry_id,
+            identifiers={(domain, ident)},
+            name=name,
+            via_device=via,
+        )
+
+    host = device("hassio", "host", "Home Assistant Host")
+    os_dev = device("hassio", "OS", "Home Assistant Operating System")
+    app = device("hassio", "a0d7b954_vaultwarden", "Vaultwarden")
+    stick = device(
+        "homeassistant_sky_connect", "serial1", "Home Assistant Connect ZBT-1"
+    )
+    coord = device("zha", "00:11", "ZBT-1 coordinator")
+    bulb = device("zha", "00:22", "Bulb", via=("zha", "00:11"))
+
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    ci = {c.ha_device_id: c.ci_id for c in manager.cis.values()}
+    rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
+    assert (ci[os_dev.id], "runs_on", ci[host.id]) in rels
+    assert (ci[app.id], "runs_on", ci[os_dev.id]) in rels
+    assert (ci[stick.id], "connected_to", ci[host.id]) in rels
+    assert (ci[coord.id], "connected_to", ci[stick.id]) in rels
+    assert (ci[bulb.id], "connected_to", ci[coord.id]) in rels
