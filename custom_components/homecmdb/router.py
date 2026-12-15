@@ -1,0 +1,63 @@
+"""Poll the configured router adapter and feed the inventory."""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .adapters import (
+    ADAPTERS,
+    CONF_VERIFY_SSL,
+    AdapterError,
+    NetworkSnapshot,
+    RouterAdapter,
+)
+from .const import ADAPTER_NONE, CONF_ADAPTER, CONF_ROUTER, ROUTER_SCAN_INTERVAL
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def create_adapter(hass: HomeAssistant, config: dict[str, Any]) -> RouterAdapter:
+    """Instantiate the adapter described by a router options dict."""
+    adapter_cls = ADAPTERS[config[CONF_ADAPTER]]
+    session = async_get_clientsession(
+        hass, verify_ssl=config.get(CONF_VERIFY_SSL, True)
+    )
+    return adapter_cls(session, config)
+
+
+def router_config(entry: ConfigEntry) -> dict[str, Any] | None:
+    """The router options of an entry, or None when no adapter is set."""
+    config = entry.options.get(CONF_ROUTER)
+    if not config or config.get(CONF_ADAPTER, ADAPTER_NONE) not in ADAPTERS:
+        return None
+    return config
+
+
+class RouterCoordinator(DataUpdateCoordinator[NetworkSnapshot]):
+    """Fetches a network snapshot from the router at a fixed interval."""
+
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, adapter: RouterAdapter
+    ) -> None:
+        """Initialise the coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=f"HomeCMDB {adapter.name}",
+            update_interval=timedelta(seconds=ROUTER_SCAN_INTERVAL),
+        )
+        self.adapter = adapter
+
+    async def _async_update_data(self) -> NetworkSnapshot:
+        try:
+            return await self.adapter.async_get_snapshot()
+        except AdapterError as err:
+            raise UpdateFailed(f"{self.adapter.name}: {err}") from err

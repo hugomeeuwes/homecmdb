@@ -19,13 +19,16 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .adapters import NetworkSnapshot
 from .const import (
     CLASS_APPLICATION,
     CLASS_CLIENT,
     CLASS_HARDWARE,
     CLASS_IOT_DEVICE,
     CLASS_MEDIA_DEVICE,
+    CLASS_NETWORK_DEVICE,
     CLASS_SERVICE,
+    CLASS_UNKNOWN,
     CONF_EXCLUDED_INTEGRATIONS,
     DOMAIN,
     HASSIO_SPECIAL,
@@ -34,6 +37,7 @@ from .const import (
     SAVE_DELAY,
     SOURCE_HA,
     SOURCE_MANUAL,
+    SOURCE_ROUTER,
     STORAGE_KEY,
     STORAGE_VERSION,
 )
@@ -121,6 +125,10 @@ class InventoryManager:
         self._records: dict[str, dict[str, Any]] = {}
         self.cis: dict[str, ConfigurationItem] = {}
         self.relationships: list[Relationship] = []
+        # Latest snapshot from the router adapter, if one is configured.
+        self.network: NetworkSnapshot | None = None
+        self._dirty = False
+        self.router: Any = None  # RouterCoordinator when a router is set up
         self._unsubs: list[Callable[[], None]] = []
         self._debouncer = Debouncer(
             hass,
@@ -160,6 +168,13 @@ class InventoryManager:
         self.async_rebuild()
         async_dispatcher_send(self.hass, SIGNAL_INVENTORY_UPDATED)
 
+    @callback
+    def async_set_network(self, snapshot: NetworkSnapshot | None) -> None:
+        """Merge a new router snapshot into the inventory."""
+        self.network = snapshot
+        self.async_rebuild()
+        async_dispatcher_send(self.hass, SIGNAL_INVENTORY_UPDATED)
+
     @property
     def excluded_integrations(self) -> set[str]:
         """Integrations the user chose not to include."""
@@ -176,6 +191,7 @@ class InventoryManager:
             overrides.pop(field, None)
         else:
             overrides[field] = value
+        self._dirty = True
         self.async_rebuild()
 
     @callback
@@ -194,6 +210,9 @@ class InventoryManager:
             for ci_id, rec in self._records.items()
             if rec.get("ha_device_id")
         }
+        ci_by_net_mac = {
+            rec["mac"]: ci_id for ci_id, rec in self._records.items() if "mac" in rec
+        }
         cis: dict[str, ConfigurationItem] = {}
 
         for device in dev_reg.devices.values():
@@ -205,8 +224,14 @@ class InventoryManager:
             if ci_id is None:
                 ci_id = f"ci_{uuid.uuid4().hex[:12]}"
                 self._records[ci_id] = {"ha_device_id": device.id, "first_seen": now}
+                self._dirty = True
                 ci_by_device[device.id] = ci_id
             record = self._records[ci_id]
+            for kind, address in device.connections:
+                if kind == dr.CONNECTION_NETWORK_MAC:
+                    net_ci_id = ci_by_net_mac.pop(address.lower(), None)
+                    if net_ci_id is not None:
+                        self._absorb_record(record, self._records.pop(net_ci_id))
 
             entities = er.async_entries_for_device(ent_reg, device.id)
             area = area_reg.async_get_area(device.area_id) if device.area_id else None
@@ -232,9 +257,7 @@ class InventoryManager:
                 "configuration_url": device.configuration_url,
             }
             sources = {key: SOURCE_HA for key, val in values.items() if val}
-            for key, val in record.get("overrides", {}).items():
-                values[key] = val
-                sources[key] = SOURCE_MANUAL
+            self._apply_overrides(record, values, sources)
 
             cis[ci_id] = ConfigurationItem(
                 ci_id=ci_id,
@@ -259,16 +282,170 @@ class InventoryManager:
 
         # CIs whose HA device disappeared are kept (it is a CMDB), but flagged.
         for ci_id, record in self._records.items():
-            if ci_id in cis:
+            if ci_id in cis or "mac" in record or "router" in record:
                 continue
             old = self.cis.get(ci_id)
             if old is not None:
                 old.present_in_ha = False
+                old.present_in_network = False
+                old.online = None
+                old.ip_addresses = []
                 cis[ci_id] = old
 
         self.cis = cis
         self.relationships = self._build_relationships(dev_reg, ci_by_device)
-        self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+        self._merge_network(now)
+        if self._dirty:
+            # Only structural changes are saved right away; last_seen and
+            # similar volatile data is written on shutdown (storage-friendly).
+            self._dirty = False
+            self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    def _new_record(self, now: str, **data: Any) -> str:
+        ci_id = f"ci_{uuid.uuid4().hex[:12]}"
+        self._records[ci_id] = {"first_seen": now, **data}
+        self._dirty = True
+        return ci_id
+
+    def _merge_network(self, now: str) -> None:
+        """Add router data: enrich known CIs, add devices only the router sees.
+
+        Network-only devices are stored by MAC so they survive restarts. When
+        a HA device later shows up with the same MAC, the HA CI takes over and
+        manual overrides are carried across.
+        """
+        snapshot = self.network
+        clients = snapshot.clients if snapshot else {}
+
+        ci_by_mac: dict[str, str] = {}
+        # Present HA devices first, so they win over removed ones.
+        for ci in sorted(self.cis.values(), key=lambda c: not c.present_in_ha):
+            if not ci.ha_device_id:
+                continue
+            for iface in ci.interfaces:
+                if iface.kind == "mac":
+                    ci_by_mac.setdefault(iface.address.lower(), ci.ci_id)
+
+        # The router itself.
+        router_ci_id: str | None = None
+        if snapshot is not None:
+            info = snapshot.router
+            router_ci_id = next(
+                (i for i, r in self._records.items() if r.get("router")), None
+            ) or self._new_record(now, router=True)
+            record = self._records[router_ci_id]
+            values: dict[str, Any] = {
+                "name": info.name,
+                "ci_class": CLASS_NETWORK_DEVICE,
+                "manufacturer": info.manufacturer,
+                "model": info.model,
+                "firmware": info.firmware,
+                "configuration_url": info.configuration_url,
+            }
+            sources = {key: SOURCE_ROUTER for key, val in values.items() if val}
+            self._apply_overrides(record, values, sources)
+            self.cis[router_ci_id] = ConfigurationItem(
+                ci_id=router_ci_id,
+                first_seen=record["first_seen"],
+                present_in_ha=False,
+                present_in_network=True,
+                online=True,
+                last_seen=now,
+                sources=sources,
+                **values,
+            )
+
+        # Network-only devices, from the snapshot and from earlier runs.
+        ci_by_record_mac = {
+            rec["mac"]: ci_id for ci_id, rec in self._records.items() if "mac" in rec
+        }
+        for mac in clients.keys() - ci_by_mac.keys():
+            if mac not in ci_by_record_mac:
+                ci_by_record_mac[mac] = self._new_record(now, mac=mac)
+
+        for mac, ci_id in ci_by_record_mac.items():
+            record = self._records[ci_id]
+            client = clients.get(mac)
+            if client is not None:
+                for key in ("hostname", "vendor"):
+                    val = getattr(client, key)
+                    if val and record.get(key) != val:
+                        record[key] = val
+                        self._dirty = True
+            values = {
+                "name": record.get("hostname")
+                or (f"{record['vendor']} {mac}" if record.get("vendor") else mac),
+                "ci_class": CLASS_UNKNOWN,
+                "manufacturer": record.get("vendor"),
+            }
+            sources = {key: SOURCE_ROUTER for key, val in values.items() if val}
+            self._apply_overrides(record, values, sources)
+            self.cis[ci_id] = ConfigurationItem(
+                ci_id=ci_id,
+                first_seen=record["first_seen"],
+                present_in_ha=False,
+                interfaces=[Interface("mac", mac)],
+                hostname=record.get("hostname"),
+                last_seen=record.get("last_seen"),
+                online=False if snapshot is not None else None,
+                sources=sources,
+                **values,
+            )
+            ci_by_mac[mac] = ci_id
+
+        if snapshot is None:
+            return
+
+        # Enrich every CI the router knows with network data.
+        has_parent = {r.from_ci for r in self.relationships}
+        for mac, client in clients.items():
+            ci = self.cis[ci_by_mac[mac]]
+            ci.present_in_network = True
+            for ip in client.ips:
+                if ip not in ci.ip_addresses:
+                    ci.ip_addresses.append(ip)
+            ci.hostname = ci.hostname or client.hostname
+            if client.ips:
+                ci.sources.setdefault("ip_addresses", SOURCE_ROUTER)
+            if client.online:
+                ci.online = True
+                ci.last_seen = now
+                self._records[ci.ci_id]["last_seen"] = now
+            elif ci.online is not True:
+                ci.online = False
+                ci.last_seen = self._records[ci.ci_id].get("last_seen")
+            if router_ci_id and ci.ci_id not in has_parent:
+                self.relationships.append(
+                    Relationship(
+                        ci.ci_id, router_ci_id, REL_CONNECTED_TO, SOURCE_ROUTER
+                    )
+                )
+                has_parent.add(ci.ci_id)
+        # HA devices with a MAC that the router does not list are offline.
+        for ci in self.cis.values():
+            if ci.online is None and any(i.kind == "mac" for i in ci.interfaces):
+                ci.online = False
+                ci.last_seen = self._records.get(ci.ci_id, {}).get("last_seen")
+
+    def _absorb_record(self, target: dict[str, Any], record: dict[str, Any]) -> None:
+        """Move a network-only record into the record of a HA device.
+
+        Happens when HA learns a MAC that only the router knew before.
+        """
+        for key, val in record.get("overrides", {}).items():
+            target.setdefault("overrides", {}).setdefault(key, val)
+        target["first_seen"] = min(target["first_seen"], record["first_seen"])
+        if "last_seen" in record:
+            target.setdefault("last_seen", record["last_seen"])
+        self._dirty = True
+
+    @staticmethod
+    def _apply_overrides(
+        record: dict[str, Any], values: dict[str, Any], sources: dict[str, str]
+    ) -> None:
+        for key, val in record.get("overrides", {}).items():
+            values[key] = val
+            sources[key] = SOURCE_MANUAL
 
     def _device_domains(self, device: dr.DeviceEntry) -> list[str]:
         """Integration domains of a device, primary first."""

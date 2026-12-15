@@ -18,7 +18,15 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import CONF_EXCLUDED_INTEGRATIONS, DOMAIN
+from .adapters import ADAPTERS, AdapterAuthError, AdapterError
+from .const import (
+    ADAPTER_NONE,
+    CONF_ADAPTER,
+    CONF_EXCLUDED_INTEGRATIONS,
+    CONF_ROUTER,
+    DOMAIN,
+)
+from .router import create_adapter
 
 
 class HomeCMDBConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -42,36 +50,105 @@ class HomeCMDBConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class HomeCMDBOptionsFlow(OptionsFlow):
-    """Choose which integrations count towards the inventory."""
+    """Choose inventory sources and an optional router adapter."""
+
+    def __init__(self) -> None:
+        """Initialise the flow."""
+        self._adapter_type: str | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage the options."""
-        if user_input is not None:
-            return self.async_create_entry(data=user_input)
+        """Show the options menu."""
+        return self.async_show_menu(step_id="init", menu_options=["sources", "router"])
 
-        domains = sorted(
-            {
-                entry.domain
-                for entry in self.hass.config_entries.async_entries()
-                if entry.domain != DOMAIN
-            }
-        )
+    def _save(self, **changes: Any) -> ConfigFlowResult:
+        return self.async_create_entry(data={**self.config_entry.options, **changes})
+
+    async def async_step_sources(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose which integrations count towards the inventory."""
+        if user_input is not None:
+            return self._save(**user_input)
+
+        domains = {
+            entry.domain
+            for entry in self.hass.config_entries.async_entries()
+            if entry.domain != DOMAIN
+        }
         current = self.config_entry.options.get(CONF_EXCLUDED_INTEGRATIONS, [])
         return self.async_show_form(
-            step_id="init",
+            step_id="sources",
             data_schema=vol.Schema(
                 {
                     vol.Optional(
                         CONF_EXCLUDED_INTEGRATIONS, default=current
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=sorted(set(domains) | set(current)),
+                            options=sorted(domains | set(current)),
                             multiple=True,
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     )
                 }
             ),
+        )
+
+    async def async_step_router(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick a router adapter (or none)."""
+        current = self.config_entry.options.get(CONF_ROUTER) or {}
+        if user_input is not None:
+            adapter_type = user_input[CONF_ADAPTER]
+            if adapter_type == ADAPTER_NONE:
+                return self._save(**{CONF_ROUTER: None})
+            self._adapter_type = adapter_type
+            return await self.async_step_router_settings()
+
+        return self.async_show_form(
+            step_id="router",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_ADAPTER, default=current.get(CONF_ADAPTER, ADAPTER_NONE)
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[ADAPTER_NONE, *ADAPTERS],
+                            translation_key=CONF_ADAPTER,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_router_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Connection settings of the chosen adapter; tested before saving."""
+        assert self._adapter_type is not None
+        adapter_cls = ADAPTERS[self._adapter_type]
+        current = self.config_entry.options.get(CONF_ROUTER) or {}
+        defaults = current if current.get(CONF_ADAPTER) == self._adapter_type else {}
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            config = {CONF_ADAPTER: self._adapter_type, **user_input}
+            try:
+                await create_adapter(self.hass, config).async_get_router_info()
+            except AdapterAuthError:
+                errors["base"] = "invalid_auth"
+            except AdapterError:
+                errors["base"] = "cannot_connect"
+            else:
+                return self._save(**{CONF_ROUTER: config})
+            defaults = user_input
+
+        return self.async_show_form(
+            step_id="router_settings",
+            data_schema=adapter_cls.options_schema(defaults),
+            description_placeholders={"adapter": adapter_cls.name},
+            errors=errors,
         )

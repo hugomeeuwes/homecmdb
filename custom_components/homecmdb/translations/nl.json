@@ -13,6 +13,13 @@
   "options": {
     "step": {
       "init": {
+        "title": "HomeCMDB",
+        "menu_options": {
+          "sources": "Bronnen voor de inventaris",
+          "router": "Router"
+        }
+      },
+      "sources": {
         "title": "Bronnen voor de inventaris",
         "data": {
           "excluded_integrations": "Integraties die niet meetellen"
@@ -20,13 +27,46 @@
         "data_description": {
           "excluded_integrations": "Apparaten die alleen uit deze integraties komen, worden niet aan de inventaris toegevoegd."
         }
+      },
+      "router": {
+        "title": "Router",
+        "description": "Optioneel: lees de ARP-tabel en DHCP-leases van je router uit om apparaten te vinden die Home Assistant niet kent, met IP-adres en online-status. HomeCMDB werkt ook zonder router.",
+        "data": {
+          "adapter": "Router type"
+        }
+      },
+      "router_settings": {
+        "title": "{adapter}",
+        "description": "Gebruik een API-sleutel van een aparte gebruiker met alleen-lezen rechten. Nodige rechten: 'Lobby: Dashboard', 'Diagnostics: ARP Table' en de leases-pagina van je DHCP-server.",
+        "data": {
+          "url": "URL",
+          "api_key": "API-sleutel",
+          "api_secret": "API-geheim",
+          "verify_ssl": "SSL-certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld https://192.168.1.1",
+          "verify_ssl": "Laat uit bij het standaard zelfondertekende certificaat van de router."
+        }
       }
+    },
+    "error": {
+      "cannot_connect": "Kan geen verbinding maken met de router.",
+      "invalid_auth": "De router weigert de API-sleutel of de gebruiker mist rechten."
     }
   },
   "entity": {
     "sensor": {
       "configuration_items": {
         "name": "Configuratie-items"
+      }
+    }
+  },
+  "selector": {
+    "adapter": {
+      "options": {
+        "none": "Geen router",
+        "opnsense": "OPNsense"
       }
     }
   }
