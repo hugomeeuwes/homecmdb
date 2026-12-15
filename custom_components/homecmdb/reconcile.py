@@ -208,18 +208,40 @@ def reconcile(
         for other in ids[1:]:
             join(ids[0], other, key_reason[key])
 
-    # 3. Weak signals become suggestions between different groups.
-    suggestions: dict[tuple[str, str], tuple[str, str, str]] = {}
+    # 3. Weak signals become suggestions between different groups. Comparing
+    # every pair is O(n^2) and took over a second per rebuild on a Raspberry
+    # Pi, so only pairs that share a normalised name or a manufacturer are
+    # looked at; the outcome is the same as checking every pair.
     candidates = [f for f in fragments if f.auto]
-    for i, a in enumerate(candidates):
-        for b in candidates[i + 1 :]:
-            if pair(a.ci_id, b.ci_id) in splits:
-                continue
-            ga, gb = groups.find(a.ci_id), groups.find(b.ci_id)
-            if ga == gb or pair(ga, gb) in suggestions:
-                continue
-            if reason := weak_reason(a, b):
-                suggestions[pair(ga, gb)] = (a.ci_id, b.ci_id, reason)
+    names = [norm_name(f.name) for f in candidates]
+    by_name: dict[str, list[int]] = defaultdict(list)
+    by_maker: dict[str, list[int]] = defaultdict(list)
+    for i, frag in enumerate(candidates):
+        if len(names[i]) < 4:
+            continue
+        by_name[names[i]].append(i)
+        if len(names[i]) >= 6 and (maker := _norm_maker(frag.manufacturer)):
+            by_maker[maker].append(i)
+    pairs: set[tuple[int, int]] = set()
+    for bucket in by_name.values():
+        pairs.update((a, b) for n, a in enumerate(bucket) for b in bucket[n + 1 :])
+    for bucket in by_maker.values():
+        for n, a in enumerate(bucket):
+            for b in bucket[n + 1 :]:
+                short, long_ = sorted((names[a], names[b]), key=len)
+                if short in long_:
+                    pairs.add((a, b))
+
+    suggestions: dict[tuple[str, str], tuple[str, str, str]] = {}
+    for i, j in sorted(pairs):
+        a, b = candidates[i], candidates[j]
+        if pair(a.ci_id, b.ci_id) in splits:
+            continue
+        ga, gb = groups.find(a.ci_id), groups.find(b.ci_id)
+        if ga == gb or pair(ga, gb) in suggestions:
+            continue
+        if reason := weak_reason(a, b):
+            suggestions[pair(ga, gb)] = (a.ci_id, b.ci_id, reason)
 
     result = [sorted(m) for m in groups.members.values()]
     result.sort()
