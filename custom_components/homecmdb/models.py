@@ -76,6 +76,11 @@ class ConfigurationItem:
     online: bool | None = None
     last_seen: str | None = None
     present_in_network: bool = False
+    # Wifi data from an access point system (TP-Link Deco, ...).
+    connection_type: str | None = None  # wired / wireless
+    access_point: str | None = None  # CI id of the access point / mesh node
+    wifi_band: str | None = None
+    wifi_network: str | None = None  # main / guest / iot / ...
     # Which source supplied each field; manual values always win.
     sources: dict[str, str] = field(default_factory=dict)
     # Source devices when several HA devices were merged into this CI.

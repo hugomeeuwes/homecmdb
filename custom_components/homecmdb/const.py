@@ -19,6 +19,8 @@ ROUTER_SCAN_INTERVAL: Final = 60  # seconds
 SOURCE_HA: Final = "home_assistant"
 SOURCE_MANUAL: Final = "manual"
 SOURCE_ROUTER: Final = "router"
+SOURCE_WIFI: Final = "wifi"
+WIFI_SCAN_INTERVAL: Final = 60  # seconds; reads HA states, no network traffic
 
 # CI classes (layered model: hardware, platforms, software, services).
 CLASS_HARDWARE: Final = "hardware"

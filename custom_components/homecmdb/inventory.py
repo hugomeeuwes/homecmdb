@@ -6,7 +6,8 @@ import logging
 import uuid
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -18,10 +19,11 @@ from homeassistant.helpers import floor_registry as fr
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .adapters import NetworkSnapshot
+from .adapters import NetworkClient, NetworkSnapshot
 from .const import (
     CLASS_APPLICATION,
     CLASS_CLIENT,
@@ -40,11 +42,14 @@ from .const import (
     SOURCE_HA,
     SOURCE_MANUAL,
     SOURCE_ROUTER,
+    SOURCE_WIFI,
     STORAGE_KEY,
     STORAGE_VERSION,
+    WIFI_SCAN_INTERVAL,
 )
 from .models import ConfigurationItem, Interface, Member, Relationship, Suggestion
 from .reconcile import Fragment, pair, reconcile
+from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -151,6 +156,8 @@ class InventoryManager:
         self._group_members: dict[str, list[str]] = {}  # CI id -> record ids
         # Latest snapshot from the router adapter, if one is configured.
         self.network: NetworkSnapshot | None = None
+        # What access point systems (TP-Link Deco, ...) report, if any.
+        self.wifi: WifiSnapshot | None = None
         self._dirty = False
         self.router: Any = None  # RouterCoordinator when a router is set up
         self._unsubs: list[Callable[[], None]] = []
@@ -177,6 +184,11 @@ class InventoryManager:
             lr.EVENT_LABEL_REGISTRY_UPDATED,
         ):
             self._unsubs.append(self.hass.bus.async_listen(event, self._on_change))
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._on_wifi_tick, timedelta(seconds=WIFI_SCAN_INTERVAL)
+            )
+        )
 
     @callback
     def async_shutdown(self) -> None:
@@ -189,6 +201,18 @@ class InventoryManager:
     @callback
     def _on_change(self, _event: Event) -> None:
         self._debouncer.async_schedule_call()
+
+    @callback
+    def _on_wifi_tick(self, _now: Any) -> None:
+        """Pick up roaming clients; the router poll already rebuilds."""
+        if self.router is not None:
+            return
+        excluded = self.excluded_integrations
+        if any(
+            domain not in excluded and self.hass.config_entries.async_entries(domain)
+            for domain in WIFI_SOURCES
+        ):
+            self._debouncer.async_schedule_call()
 
     async def _async_rebuild_and_notify(self) -> None:
         self.async_rebuild()
@@ -359,6 +383,7 @@ class InventoryManager:
 
         self.cis = cis
         self.relationships = self._build_relationships(dev_reg, ci_by_device)
+        self.wifi = read_wifi(self.hass, excluded)
         self._merge_network(now)
         if self._dirty:
             # Only structural changes are saved right away; last_seen and
@@ -578,7 +603,9 @@ class InventoryManager:
         manual overrides are carried across.
         """
         snapshot = self.network
-        clients = snapshot.clients if snapshot else {}
+        wifi = self.wifi
+        active = snapshot is not None or wifi is not None
+        clients = self._network_clients(snapshot, wifi)
 
         ci_by_mac: dict[str, str] = {}
         # Present HA devices first, so they win over removed ones.
@@ -588,6 +615,20 @@ class InventoryManager:
             for iface in ci.interfaces:
                 if iface.kind == "mac":
                     ci_by_mac.setdefault(iface.address.lower(), ci.ci_id)
+        if wifi is not None:
+            # Access points are HA devices that may not list their own MAC.
+            ci_by_ha_device = {
+                device_id: ci.ci_id
+                for ci in self.cis.values()
+                if ci.present_in_ha
+                for device_id in ci.ha_device_ids
+            }
+            for mac, ap in wifi.access_points.items():
+                ap_ci_id = ci_by_ha_device.get(ap.ha_device_id or "")
+                if ap_ci_id is None or mac in ci_by_mac:
+                    continue
+                ci_by_mac[mac] = ap_ci_id
+                self.cis[ap_ci_id].interfaces.append(Interface("mac", mac))
 
         # The router itself.
         router_ci_id: str | None = None
@@ -652,14 +693,16 @@ class InventoryManager:
                 interfaces=[Interface("mac", mac)],
                 hostname=record.get("hostname"),
                 last_seen=record.get("last_seen"),
-                online=False if snapshot is not None else None,
+                online=False if active else None,
                 sources=sources,
                 **values,
             )
             ci_by_mac[mac] = ci_id
 
-        if snapshot is None:
+        if not active:
             return
+        if wifi is not None:
+            self._merge_wifi(wifi, ci_by_mac)
 
         # Enrich every CI the router knows with network data.
         has_parent = {r.from_ci for r in self.relationships}
@@ -671,7 +714,10 @@ class InventoryManager:
                     ci.ip_addresses.append(ip)
             ci.hostname = ci.hostname or client.hostname
             if client.ips:
-                ci.sources.setdefault("ip_addresses", SOURCE_ROUTER)
+                ci.sources.setdefault(
+                    "ip_addresses",
+                    SOURCE_ROUTER if snapshot is not None else SOURCE_WIFI,
+                )
             if client.online:
                 ci.online = True
                 ci.last_seen = now
@@ -691,6 +737,62 @@ class InventoryManager:
             if ci.online is None and any(i.kind == "mac" for i in ci.interfaces):
                 ci.online = False
                 ci.last_seen = self._records.get(ci.ci_id, {}).get("last_seen")
+
+    @staticmethod
+    def _network_clients(
+        snapshot: NetworkSnapshot | None, wifi: WifiSnapshot | None
+    ) -> dict[str, NetworkClient]:
+        """Router clients plus wifi clients, per MAC (router data first)."""
+        clients = {
+            mac: replace(c, ips=list(c.ips), seen_in=list(c.seen_in))
+            for mac, c in (snapshot.clients if snapshot else {}).items()
+        }
+        for mac, wc in (wifi.clients if wifi else {}).items():
+            client = clients.setdefault(mac, NetworkClient(mac=mac))
+            client.merge(ip=wc.ip, hostname=wc.name, online=wc.online, seen_in="wifi")
+        return clients
+
+    def _merge_wifi(self, wifi: WifiSnapshot, ci_by_mac: dict[str, str]) -> None:
+        """Add access point, band and network to CIs; link them to their AP.
+
+        The access point system knows the current uplink better than HA's
+        static via_device or the router, so its relation replaces those.
+        """
+        ap_ci = {mac: ci_by_mac[mac] for mac in wifi.access_points if mac in ci_by_mac}
+        parent: dict[str, str] = {}
+        for mac, ap in wifi.access_points.items():
+            if (ci_id := ap_ci.get(mac)) is None:
+                continue
+            ci = self.cis[ci_id]
+            if "wifi_access_point" not in ci.capabilities:
+                ci.capabilities = sorted([*ci.capabilities, "wifi_access_point"])
+            uplink = None if ap.main else ap_ci.get(ap.uplink_mac or "")
+            if uplink and uplink != ci_id:
+                parent[ci_id] = uplink
+                ci.access_point = uplink
+        for mac, client in wifi.clients.items():
+            if (ci_id := ci_by_mac.get(mac)) is None or ci_id not in self.cis:
+                continue
+            ci = self.cis[ci_id]
+            ci.connection_type = client.connection_type
+            ci.wifi_band = client.band
+            ci.wifi_network = client.network
+            ap_id = ap_ci.get(client.access_point_mac or "")
+            if ap_id and ap_id != ci_id:
+                ci.access_point = ap_id
+                ci.sources["access_point"] = SOURCE_WIFI
+                parent[ci_id] = ap_id
+        if not parent:
+            return
+        self.relationships = [
+            r
+            for r in self.relationships
+            if not (r.type == REL_CONNECTED_TO and r.from_ci in parent)
+        ]
+        self.relationships += [
+            Relationship(child, ap_id, REL_CONNECTED_TO, SOURCE_WIFI)
+            for child, ap_id in parent.items()
+        ]
 
     def _absorb_record(self, target: dict[str, Any], record: dict[str, Any]) -> None:
         """Move a network-only record into the record of a HA device.
