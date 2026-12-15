@@ -59,6 +59,9 @@
     "sensor": {
       "configuration_items": {
         "name": "Configuration items"
+      },
+      "open_problems": {
+        "name": "Open problems"
       }
     }
   },
