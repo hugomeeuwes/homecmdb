@@ -10,6 +10,17 @@ const loadMap = async () =>
 
 // Rules that are advice, not problems (not counted, shown apart).
 const ADVICE_RULES = new Set(["connect_suggestion"]);
+const LIFE_RULES = new Set(["warranty_expiring", "end_of_life"]);
+// Life cycle fields in the edit form: [field, label, input type].
+const LIFE_FIELDS = [
+  ["purchase_date", "f_purchase_date", "date"],
+  ["purchased_from", "f_purchased_from", "text"],
+  ["purchase_price", "f_purchase_price", "number"],
+  ["warranty_until", "f_warranty_until", "date"],
+  ["end_of_life", "f_end_of_life", "date"],
+  ["manual_url", "f_manual_url", "url"],
+  ["notes", "f_notes", "textarea"],
+];
 
 const TEXT = {
   en: {
@@ -61,6 +72,32 @@ const TEXT = {
     mode_list: "List",
     mode_map: "Map",
     mode_batteries: "Batteries",
+    mode_lifecycle: "Warranty",
+    section_lifecycle: "Purchase, warranty and manual",
+    f_purchase_date: "Purchase date",
+    f_purchased_from: "Bought at",
+    f_purchase_price: "Price",
+    f_warranty_until: "Warranty until",
+    f_end_of_life: "Expected end of life",
+    f_manual: "Manual",
+    f_manual_url: "Manual (link)",
+    f_notes: "Notes",
+    life_hint: "Entered by hand; nothing overwrites these. A warning appears {days} days before the warranty ends (Settings → HomeCMDB → Configure → Problem rules).",
+    life_none: "No purchase or warranty data yet.",
+    life_empty: "No devices with purchase or warranty data in this selection. Open a device and choose Edit under “Purchase, warranty and manual”.",
+    manual_upload: "Upload file",
+    manual_remove: "Remove file",
+    manual_open: "Open file",
+    manual_link: "Open link",
+    manual_types: "PDF, image or text, at most 15 MB. Stored in /config/homecmdb/manuals.",
+    manual_uploading: "Uploading…",
+    warranty_left: "{days} days left",
+    warranty_ended: "ended",
+    eol_reached: "reached",
+    rule_warranty_expiring: "Warranty ends soon",
+    rule_end_of_life: "End of life",
+    desc_warranty_expiring: "Warranty until {date}",
+    desc_end_of_life: "Expected end of life {date}",
     bat_level: "Battery",
     bat_type: "Type",
     bat_changed: "Changed",
@@ -370,6 +407,32 @@ const TEXT = {
     mode_list: "Lijst",
     mode_map: "Kaart",
     mode_batteries: "Batterijen",
+    mode_lifecycle: "Garantie",
+    section_lifecycle: "Aankoop, garantie en handleiding",
+    f_purchase_date: "Aankoopdatum",
+    f_purchased_from: "Gekocht bij",
+    f_purchase_price: "Prijs",
+    f_warranty_until: "Garantie tot",
+    f_end_of_life: "Verwacht einde levensduur",
+    f_manual: "Handleiding",
+    f_manual_url: "Handleiding (link)",
+    f_notes: "Notities",
+    life_hint: "Vul je zelf in; niets overschrijft dit. {days} dagen voor het einde van de garantie komt er een waarschuwing (Instellingen → HomeCMDB → Configureren → Probleemregels).",
+    life_none: "Nog geen aankoop- of garantiegegevens.",
+    life_empty: "Geen apparaten met aankoop- of garantiegegevens in deze selectie. Open een apparaat en kies Bewerken bij “Aankoop, garantie en handleiding”.",
+    manual_upload: "Bestand uploaden",
+    manual_remove: "Bestand verwijderen",
+    manual_open: "Bestand openen",
+    manual_link: "Link openen",
+    manual_types: "PDF, afbeelding of tekst, hoogstens 15 MB. Opgeslagen in /config/homecmdb/manuals.",
+    manual_uploading: "Bezig met uploaden…",
+    warranty_left: "nog {days} dagen",
+    warranty_ended: "verlopen",
+    eol_reached: "bereikt",
+    rule_warranty_expiring: "Garantie verloopt binnenkort",
+    rule_end_of_life: "Einde levensduur",
+    desc_warranty_expiring: "Garantie tot {date}",
+    desc_end_of_life: "Verwacht einde levensduur {date}",
     bat_level: "Batterij",
     bat_type: "Type",
     bat_changed: "Gewijzigd",
@@ -847,6 +910,7 @@ class HomeCMDBPanel extends HTMLElement {
       this._exceptions = problems?.exceptions || [];
       this._batteries = problems?.batteries || [];
       this._batteryThreshold = problems?.battery_threshold ?? 20;
+      this._warrantyDays = problems?.warranty_days ?? 30;
       this._cis = data.cis;
       this._byId = new Map(data.cis.map((ci) => [ci.ci_id, ci]));
       this._relations = data.relationships;
@@ -971,7 +1035,9 @@ class HomeCMDBPanel extends HTMLElement {
     const since = this._relative(p.since);
     const descKey = p.rule === "offline" ? `desc_offline_${p.details.source}` : `desc_${p.rule}`;
     const d = p.details;
-    const desc = p.rule === "connect_suggestion"
+    const desc = LIFE_RULES.has(p.rule)
+      ? `${this._t(descKey, { date: this._day(d.date) })} · ${this._lifeState(d.date, p.rule === "end_of_life")}`
+      : p.rule === "connect_suggestion"
       ? (TEXT.en[`connect_${p.details.target}`] ? this._t(`connect_${p.details.target}`) : p.details.target)
       : TEXT.en[descKey]
       ? this._t(descKey, {
@@ -1314,6 +1380,8 @@ class HomeCMDBPanel extends HTMLElement {
           ci.area,
           ci.hostname,
           ci.serial_number,
+          ci.purchased_from,
+          ci.notes,
           ci.wifi_network,
           this._byId.get(ci.access_point)?.name,
           this._className(ci.ci_class),
@@ -1371,6 +1439,7 @@ class HomeCMDBPanel extends HTMLElement {
           <button data-mode="list" class="${f.mode === "list" ? "on" : ""}">${esc(this._t("mode_list"))}</button>
           <button data-mode="map" class="${f.mode === "map" ? "on" : ""}">${esc(this._t("mode_map"))}</button>
           <button data-mode="batteries" class="${f.mode === "batteries" ? "on" : ""}">${esc(this._t("mode_batteries"))}</button>
+          <button data-mode="lifecycle" class="${f.mode === "lifecycle" ? "on" : ""}">${esc(this._t("mode_lifecycle"))}</button>
         </div>
         <input id="search" type="search" placeholder="${esc(this._t("search"))}" value="${esc(f.search)}">
         <label>${esc(this._t("view"))}
@@ -1563,6 +1632,9 @@ class HomeCMDBPanel extends HTMLElement {
       else this._onProblemClick(ev);
     });
     root.getElementById("problems").addEventListener("submit", (ev) => this._onIgnoreSubmit(ev));
+    root.getElementById("detail").addEventListener("change", (ev) => {
+      if (ev.target.id === "manual-file" && ev.target.files?.length) this._uploadManual(ev.target.files[0]);
+    });
     root.getElementById("detail").addEventListener("submit", (ev) => {
       if (ev.target.closest("form.edit-form")) this._onEditSubmit(ev);
       else this._onIgnoreSubmit(ev);
@@ -1586,6 +1658,13 @@ class HomeCMDBPanel extends HTMLElement {
       else if (action === "edit") {
         this._editing = this._selected;
         this._renderDetail();
+      } else if (action === "edit-life") {
+        this._editing = `life:${this._selected}`;
+        this._renderDetail();
+      } else if (action === "manual-open") {
+        this._openManual(this._byId.get(this._selected));
+      } else if (action === "manual-remove") {
+        this._action({ type: "homecmdb/set_overrides", ci_id: this._selected, values: { manual_file: null } });
       } else if (action === "edit-cancel") {
         this._editing = null;
         this._renderDetail();
@@ -1704,6 +1783,10 @@ class HomeCMDBPanel extends HTMLElement {
     }
     if (f.mode === "batteries") {
       this._renderBatteries(rows);
+      return;
+    }
+    if (f.mode === "lifecycle") {
+      this._renderLifecycle(rows);
       return;
     }
     if (!rows.length) {
@@ -2013,6 +2096,175 @@ class HomeCMDBPanel extends HTMLElement {
     return true;
   }
 
+  _day(iso) {
+    if (!iso) return "";
+    const [y, m, d] = iso.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(this._hass?.locale?.language || this._lang);
+  }
+
+  _daysUntil(iso) {
+    const [y, m, d] = iso.split("-").map(Number);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((new Date(y, m - 1, d) - today) / 86400000);
+  }
+
+  // "nog 12 dagen" / "verlopen" (warranty) or "bereikt" (end of life).
+  _lifeState(iso, eol = false) {
+    if (!iso) return "";
+    const days = this._daysUntil(iso);
+    if (days > 0) return this._t("warranty_left", { days });
+    return this._t(eol ? "eol_reached" : "warranty_ended");
+  }
+
+  _lifeClass(iso) {
+    if (!iso) return "";
+    const days = this._daysUntil(iso);
+    return days <= 0 ? "error" : days <= (this._warrantyDays ?? 30) ? "warn" : "ok";
+  }
+
+  _lifeSection(ci) {
+    if (SOFTWARE_CLASSES.has(ci.ci_class) && !LIFE_FIELDS.some(([k]) => ci[k])) return "";
+    const editing = this._editing === `life:${ci.ci_id}`;
+    const head = `<h3>${esc(this._t("section_lifecycle"))}${editing ? "" : ` <button class="link" data-action="edit-life">${esc(this._t("edit"))}</button>`}</h3>`;
+    if (editing) {
+      const rows = LIFE_FIELDS.map(([key, label, type]) => {
+        const value = ci[key] ?? "";
+        const input =
+          type === "textarea"
+            ? `<textarea data-field="${key}" rows="3">${esc(value)}</textarea>`
+            : `<input type="${type}" data-field="${key}" value="${esc(value)}"${type === "number" ? ' step="0.01" min="0"' : ""}>`;
+        return `<label><span>${esc(this._t(label))}</span>${input}</label>`;
+      });
+      return `${head}<form class="edit-form" data-key="${esc(ci.ci_id)}">
+        <p class="sub">${esc(this._t("life_hint", { days: this._warrantyDays ?? 30 }))}</p>
+        ${rows.join("")}
+        <div class="buttons">
+          <button type="submit" class="action">${esc(this._t("save"))}</button>
+          <button type="button" class="action secondary" data-action="edit-cancel">${esc(this._t("cancel"))}</button>
+        </div>
+      </form>`;
+    }
+    const dd = (label, html) => (html ? `<dt>${esc(this._t(label))}</dt><dd>${html}</dd>` : "");
+    const dated = (iso, eol) =>
+      iso ? `${esc(this._day(iso))} <span class="bat-text ${this._lifeClass(iso)}">(${esc(this._lifeState(iso, eol))})</span>` : "";
+    const price =
+      ci.purchase_price != null
+        ? esc(new Intl.NumberFormat(this._hass?.locale?.language || this._lang, { minimumFractionDigits: 2 }).format(ci.purchase_price))
+        : "";
+    const manual = [
+      ci.manual_url && /^https?:\/\//.test(ci.manual_url)
+        ? `<a href="${esc(ci.manual_url)}" target="_blank" rel="noreferrer">${esc(this._t("manual_link"))}</a>`
+        : "",
+      ci.manual_file
+        ? `<button class="link" data-action="manual-open">${esc(ci.manual_file)}</button> <button class="link" data-action="manual-remove">${esc(this._t("manual_remove"))}</button>`
+        : "",
+    ].filter(Boolean).join(" · ");
+    const any = LIFE_FIELDS.some(([k]) => ci[k] != null && ci[k] !== "") || ci.manual_file;
+    return `${head}
+      ${any ? "" : `<p class="sub">${esc(this._t("life_none"))}</p>`}
+      <dl>
+        ${dd("f_purchase_date", ci.purchase_date ? esc(this._day(ci.purchase_date)) : "")}
+        ${dd("f_purchased_from", ci.purchased_from ? esc(ci.purchased_from) : "")}
+        ${dd("f_purchase_price", price)}
+        ${dd("f_warranty_until", dated(ci.warranty_until, false))}
+        ${dd("f_end_of_life", dated(ci.end_of_life, true))}
+        ${dd("f_manual", manual)}
+        ${dd("f_notes", ci.notes ? `<span class="pre">${esc(ci.notes)}</span>` : "")}
+      </dl>
+      <div class="merge">
+        <label class="action secondary file-pick">${esc(this._t("manual_upload"))}
+          <input type="file" id="manual-file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" hidden></label>
+        <span class="sub" id="manual-status">${esc(this._t("manual_types"))}</span>
+      </div>`;
+  }
+
+  async _uploadManual(file) {
+    const ciId = this._selected;
+    const status = this.shadowRoot.getElementById("manual-status");
+    const notice = this.shadowRoot.getElementById("notice");
+    if (status) status.textContent = this._t("manual_uploading");
+    try {
+      const resp = await this._hass.fetchWithAuth(
+        `/api/homecmdb/manual/${encodeURIComponent(ciId)}?name=${encodeURIComponent(file.name)}`,
+        { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } },
+      );
+      if (!resp.ok) {
+        let message = resp.statusText;
+        try {
+          message = (await resp.json()).message || message;
+        } catch (_e) {
+          /* not json */
+        }
+        throw new Error(message);
+      }
+      notice.hidden = true;
+      await this._fetch();
+    } catch (err) {
+      notice.textContent = this._t("action_failed", { error: errorText(err) });
+      notice.hidden = false;
+      if (status) status.textContent = this._t("manual_types");
+    }
+  }
+
+  async _openManual(ci) {
+    if (!ci?.manual_file) return;
+    // Open the window first (popup blockers), then point it at a signed link.
+    const win = window.open("", "_blank");
+    try {
+      const { path } = await this._hass.callWS({
+        type: "auth/sign_path",
+        path: `/api/homecmdb/manual/${encodeURIComponent(ci.ci_id)}/${encodeURIComponent(ci.manual_file)}`,
+        expires: 300,
+      });
+      if (win) win.location = path;
+      else window.location = path;
+    } catch (err) {
+      win?.close();
+      const notice = this.shadowRoot.getElementById("notice");
+      notice.textContent = this._t("action_failed", { error: errorText(err) });
+      notice.hidden = false;
+    }
+  }
+
+  // Overview of purchase / warranty data for the CIs the filters show.
+  _renderLifecycle(rows) {
+    const root = this.shadowRoot;
+    const items = rows
+      .filter((ci) => LIFE_FIELDS.some(([k]) => ci[k] != null && ci[k] !== "") || ci.manual_file)
+      .sort((a, b) => (a.warranty_until || "9999").localeCompare(b.warranty_until || "9999") || a.name.localeCompare(b.name));
+    root.getElementById("head").innerHTML = [
+      ["col_name", ""],
+      ["f_warranty_until", ""],
+      ["f_end_of_life", "wide"],
+      ["f_purchase_date", "wide"],
+      ["f_purchased_from", "wide"],
+      ["f_manual", "wide"],
+    ]
+      .map(([label, cls]) => `<th class="${cls}">${esc(this._t(label))}</th>`)
+      .join("");
+    root.getElementById("count").textContent = this._t("count", { shown: items.length, total: this._cis.length });
+    const body = root.getElementById("rows");
+    if (!items.length) {
+      body.innerHTML = `<tr><td class="empty" colspan="6">${esc(this._t("life_empty"))}</td></tr>`;
+      return;
+    }
+    const dated = (iso, eol) =>
+      iso ? `${esc(this._day(iso))}<div class="sub bat-text ${this._lifeClass(iso)}">${esc(this._lifeState(iso, eol))}</div>` : "";
+    body.innerHTML = items
+      .map(
+        (ci) => `<tr data-ci="${esc(ci.ci_id)}" class="${ci.ci_id === this._selected ? "selected" : ""}">
+          <td class="name">${esc(ci.name)}</td>
+          <td class="nowrap">${dated(ci.warranty_until, false)}</td>
+          <td class="wide nowrap">${dated(ci.end_of_life, true)}</td>
+          <td class="wide">${esc(this._day(ci.purchase_date))}</td>
+          <td class="wide">${esc(ci.purchased_from || "")}</td>
+          <td class="wide">${ci.manual_file || ci.manual_url ? "📄" : ""}</td>
+        </tr>`,
+      )
+      .join("");
+  }
+
   _cveSection(ci) {
     const cve = this._cve;
     if (!cve?.enabled || ci.ci_class === "service") return "";
@@ -2218,6 +2470,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_connection_source", ci.connection)}
         ${field("col_last_seen", this._absolute(ci.last_seen))}
       </dl>
+      ${this._lifeSection(ci)}
       ${this._cveSection(ci)}
       <h3>${esc(this._t("section_ha"))}</h3>
       <dl>
@@ -2369,6 +2622,9 @@ const STYLE = `
   .bat-fill.error { background: var(--error-color, #db4437); }
   .bat-text.warn { color: var(--warning-color, #ffa600); }
   .bat-text.error { color: var(--error-color, #db4437); }
+  .pre { white-space: pre-wrap; }
+  .file-pick { cursor: pointer; display: inline-flex; align-items: center; }
+  .edit-form textarea { flex: 1; font: inherit; }
   .dot.unknown { background: var(--disabled-text-color, #9e9e9e); }
   .badge {
     display: inline-block;

@@ -9,7 +9,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -69,6 +69,7 @@ from .const import (
 )
 from .cve import is_generic_model
 from .guess import guess_class
+from .manuals import async_remove_manual
 from .mesh import (
     NeighborEntry,
     Zigbee2MqttMesh,
@@ -119,6 +120,19 @@ CONNECTION_RECORD_KEYS = (
     "pve_nic",
 )
 
+# Life cycle fields: only ever entered by hand (no source supplies them).
+DATE_FIELDS = frozenset({"purchase_date", "warranty_until", "end_of_life"})
+LIFECYCLE_FIELDS = frozenset(
+    {
+        *DATE_FIELDS,
+        "purchased_from",
+        "purchase_price",
+        "manual_url",
+        "manual_file",
+        "notes",
+    }
+)
+
 # Fields a user may override manually; HA never overwrites these.
 OVERRIDABLE_FIELDS = frozenset(
     {
@@ -131,8 +145,34 @@ OVERRIDABLE_FIELDS = frozenset(
         "serial_number",
         "area",
         "configuration_url",
+        *LIFECYCLE_FIELDS,
     }
 )
+
+
+def validate_lifecycle(field: str, value: Any) -> Any:
+    """Check and normalise a life cycle value; other fields pass unchanged."""
+    if field not in LIFECYCLE_FIELDS or value in (None, ""):
+        return value
+    if field in DATE_FIELDS:
+        try:
+            return date.fromisoformat(str(value).strip()).isoformat()
+        except ValueError as err:
+            raise ValueError(f"{field}: use a date like 2026-12-31") from err
+    if field == "purchase_price":
+        try:
+            price = float(str(value).replace(",", ".").strip())
+        except ValueError as err:
+            raise ValueError("purchase_price: not a number") from err
+        if price < 0:
+            raise ValueError("purchase_price: not a number")
+        return round(price, 2)
+    if field == "manual_url" and not re.match(r"^https?://", str(value).strip()):
+        raise ValueError("manual_url: use a link starting with http:// or https://")
+    if field == "notes":
+        return str(value)[:2000]
+    return value
+
 
 _CONNECTION_KINDS = {
     dr.CONNECTION_NETWORK_MAC: "mac",
@@ -466,7 +506,13 @@ class InventoryManager(ConnectionMergeMixin):
                 raise ValueError(f"Field {field} cannot be overridden")
             if field == "ci_class" and value and value not in CI_CLASSES:
                 raise ValueError(f"Unknown class {value}")
+        values = {f: validate_lifecycle(f, v) for f, v in values.items()}
+        if "manual_file" in values and values["manual_file"] is not None:
+            raise ValueError("Upload a manual instead")
         record = self._records[ci_id]
+        old_file = self.cis[ci_id].manual_file
+        if "manual_file" in values and old_file:
+            async_remove_manual(self.hass, ci_id)
         for field, value in values.items():
             if isinstance(value, str):
                 value = value.strip()
@@ -480,6 +526,19 @@ class InventoryManager(ConnectionMergeMixin):
                 overrides[field] = value
             if not overrides:
                 record.pop("overrides", None)
+        self._dirty = True
+        self.async_rebuild()
+
+    @callback
+    def async_set_manual_file(self, ci_id: str, name: str | None) -> None:
+        """Record (or clear) the uploaded manual of a CI (see manuals.py)."""
+        members = self._members(ci_id)
+        for member in members:
+            self._records[member].get("overrides", {}).pop("manual_file", None)
+            if not self._records[member].get("overrides", True):
+                self._records[member].pop("overrides", None)
+        if name:
+            self._records[ci_id].setdefault("overrides", {})["manual_file"] = name
         self._dirty = True
         self.async_rebuild()
 

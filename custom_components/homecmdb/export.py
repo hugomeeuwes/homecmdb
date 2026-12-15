@@ -50,6 +50,14 @@ CI_COLUMNS = [
     "stale",
     "ha_device_id",
     "configuration_url",
+    "purchase_date",
+    "purchased_from",
+    "purchase_price",
+    "warranty_until",
+    "end_of_life",
+    "manual_url",
+    "manual_file",
+    "notes",
 ]
 
 

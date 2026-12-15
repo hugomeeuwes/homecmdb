@@ -98,6 +98,15 @@ class ConfigurationItem:
     mesh_neighbors: list[dict[str, Any]] = field(default_factory=list)
     # Not seen for longer than the clean-up setting allows (hidden by default).
     stale: bool = False
+    # Life cycle (entered by hand): purchase, warranty, end of life, manual.
+    purchase_date: str | None = None  # YYYY-MM-DD
+    purchased_from: str | None = None  # shop / supplier
+    purchase_price: float | None = None
+    warranty_until: str | None = None  # YYYY-MM-DD
+    end_of_life: str | None = None  # YYYY-MM-DD (expected end of life / support)
+    manual_url: str | None = None
+    manual_file: str | None = None  # uploaded file, see manuals.py
+    notes: str | None = None
     # Which source supplied each field; manual values always win.
     sources: dict[str, str] = field(default_factory=dict)
     # Source devices when several HA devices were merged into this CI.
