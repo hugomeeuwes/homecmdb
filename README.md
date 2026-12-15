@@ -63,7 +63,7 @@ HomeCMDB works without a router adapter. Configure one under the integration's o
 
 | Device | Notes |
 | --- | --- |
-| Proxmox VE | API token (`user@pve!token`). Make a user `homecmdb@pve`, an API token for it (privilege separation on), and give the token the role *PVEAuditor* on `/`. Only `.Audit` rights: it can read, never change. |
+| Proxmox VE | API token (`user@pve!token`). Make a user `homecmdb@pve`, an API token for it (privilege separation on), and give both the user and the token the role *PVEAuditor* on `/` (with privilege separation a token only gets what both may do). Only `.Audit` rights: it can read, never change. |
 | TP-Link Easy Smart switch | Web interface login (admin; these switches have no read-only user). HomeCMDB logs out after each read. Plain HTTP: use on a trusted network only. |
 
 To add another device, subclass `DeviceAdapter` in `adapters/devices.py` (return `DeviceData` with ports, nodes or guests) and register it in `CONNECTION_ADAPTERS`.

@@ -63,6 +63,19 @@ def guest_macs(config: dict[str, Any]) -> list[str]:
     return macs
 
 
+def guest_bridges(config: dict[str, Any]) -> list[str]:
+    """Host bridges the virtual network cards of a VM or CT are attached to."""
+    bridges: list[str] = []
+    for key, value in config.items():
+        if not _NET_KEY.match(key) or not isinstance(value, str):
+            continue
+        for part in value.split(","):
+            name, _, val = part.partition("=")
+            if name == "bridge" and val and val not in bridges:
+                bridges.append(val)
+    return bridges
+
+
 def pci_ids(value: str) -> list[str]:
     """PCI ids in a hostpci option ("0000:01:00.0,pcie=1", "01:00", ...).
 
@@ -155,15 +168,27 @@ class ProxmoxApiAdapter(DeviceAdapter):
             version = await self._get("/version") or {}
         except _NotAvailable as err:
             raise AdapterAuthError("The token may not read the version") from err
+        # Proxmox hides what a token may not see instead of refusing. With
+        # privilege separation a token's rights are those of the token AND
+        # its user, so both need the role; check what it really may do.
+        perms = await self._get_or("/access/permissions", {})
+        rights = {
+            p
+            for privs in (perms.values() if isinstance(perms, dict) else [])
+            if isinstance(privs, dict)
+            for p, on in privs.items()
+            if on
+        }
+        if not {"VM.Audit", "Sys.Audit"} <= rights:
+            raise AdapterAuthError(
+                "The token may not read VMs (VM.Audit) and the host (Sys.Audit). "
+                "With privilege separation both the token and its user need the "
+                "role PVEAuditor on path / (Datacenter > Permissions > Add > "
+                "User Permission and API Token Permission)"
+            )
         nodes_raw = await self._get_or("/nodes", [])
         if not nodes_raw:
-            # Proxmox filters what a token may not see instead of refusing:
-            # with privilege separation the token needs its own permission.
-            raise AdapterAuthError(
-                "The token sees no nodes: give the API token itself the role "
-                "PVEAuditor on path / (Datacenter > Permissions > Add > "
-                "API Token Permission)"
-            )
+            raise AdapterAuthError("The token sees no Proxmox VE nodes")
         resources = await self._get_or("/cluster/resources?type=vm", [])
         nodes: list[Node] = []
         for row in nodes_raw:
@@ -213,6 +238,7 @@ class ProxmoxApiAdapter(DeviceAdapter):
         passthrough: dict[str, list[tuple[Guest, str]]] = {}
         for (guest, _), config in zip(configs, results, strict=True):
             guest.macs = guest_macs(config)
+            guest.bridges = guest_bridges(config)
             for key, value in config.items():
                 if _PCI_KEY.match(key) and isinstance(value, str):
                     for pci in pci_ids(value):

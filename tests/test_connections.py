@@ -282,6 +282,13 @@ async def test_connections_merge(
             i.kind == "mac_in_guest" and i.address == mac for i in nic.interfaces
         )
 
+    # The host's own card behind vmbr0 is part of the host; a VM using
+    # that bridge is connected through it. Passed-through cards are not.
+    eno1 = by_name["eno1 (pve)"]
+    assert (eno1.ci_id, "part_of", host.ci_id) in rels
+    assert (store_vm.ci_id, "connected_to", eno1.ci_id) in rels
+    assert not any(c.name.startswith("vmbr0") for c in cis.values())
+
     # The switch item is enriched, not duplicated.
     switch = by_mac["50:91:e3:00:00:01"]
     assert switch.model == "TL-SG108E" and switch.ci_class == "network_device"
@@ -459,7 +466,9 @@ async def test_proxmox_token_without_access(
     )
 
     aioclient_mock.get(f"{PVE}/version", json={"data": {"version": "8.4.1"}})
-    aioclient_mock.get(f"{PVE}/nodes", json={"data": []})
+    # The user has no rights: the token's own role does not help then.
+    aioclient_mock.get(f"{PVE}/access/permissions", json={"data": {}})
+    aioclient_mock.get(f"{PVE}/nodes", json={"data": [{"node": "pve"}]})
     aioclient_mock.get(f"{PVE}/cluster/resources?type=vm", json={"data": []})
     entry = MockConfigEntry(domain=DOMAIN, options={"connections": [PROXMOX]})
     entry.add_to_hass(hass)

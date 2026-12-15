@@ -22,7 +22,7 @@ import ipaddress
 from dataclasses import asdict
 from typing import Any
 
-from .adapters.devices import KIND_HYPERVISOR, KIND_SWITCH, DeviceData, Guest
+from .adapters.devices import KIND_HYPERVISOR, KIND_SWITCH, DeviceData, Guest, Node
 from .const import (
     CLASS_CONTAINER,
     CLASS_HARDWARE,
@@ -264,6 +264,8 @@ class ConnectionMergeMixin:
         ]
         node_ci: dict[str, ConfigurationItem] = {}
         host_ci: dict[str, ConfigurationItem] = {}
+        # (node, bridge) -> CI of the physical card behind that bridge.
+        nic_by_bridge: dict[tuple[str, str], ConfigurationItem] = {}
         for node in data.nodes:
             ci = next(
                 (
@@ -323,6 +325,14 @@ class ConnectionMergeMixin:
             host_ci[node.name] = host
             if runs_on.get(ci.ci_id) != host.ci_id:
                 self._set_runs_on(ci.ci_id, host.ci_id, runs_on)
+            nic_by_bridge.update(
+                {
+                    (node.name, bridge): nic_ci
+                    for bridge, nic_ci in self._merge_host_nics(
+                        conn_id, node, host, now
+                    ).items()
+                }
+            )
 
         guest_ci: dict[str, ConfigurationItem] = {}
         ha_guests = [
@@ -349,6 +359,17 @@ class ConnectionMergeMixin:
             if node is not None and runs_on.get(ci.ci_id) != node.ci_id:
                 self._set_runs_on(ci.ci_id, node.ci_id, runs_on)
             self._link_guest_macs(guest, ci, runs_on)
+            # The guest's virtual cards reach the network through the
+            # host's physical card behind their bridge.
+            for bridge in guest.bridges:
+                nic = nic_by_bridge.get((guest.node, bridge))
+                if nic is not None:
+                    self.relationships.append(
+                        Relationship(
+                            ci.ci_id, nic.ci_id, REL_CONNECTED_TO, SOURCE_CONNECTION
+                        )
+                    )
+                    break
 
         # What the network or HA knows under a guest's name runs on it
         # (when the Proxmox VE integration in HA did not link it already).
@@ -372,6 +393,47 @@ class ConnectionMergeMixin:
                 self._merge_passthrough(
                     conn_id, guest, guest_ci[guest.guest_id], host, runs_on, now
                 )
+
+    def _merge_host_nics(
+        self, conn_id: str, node: Node, host: ConfigurationItem, now: str
+    ) -> dict[str, ConfigurationItem]:
+        """The host's own physical network cards that are in use.
+
+        A card is in use when it is up or a member of a bridge or bond.
+        Cards passed through to a guest are not up on the host; they come
+        from the guest's passthrough list instead. Returns bridge -> card.
+        """
+        members = {port: nic for nic in node.nics for port in nic.ports}
+        cards: dict[str, ConfigurationItem] = {}
+        for nic in node.nics:
+            if nic.kind != "eth" or not (nic.active or nic.name in members):
+                continue
+            ci = self._record_ci(
+                "pve_nic",
+                f"{conn_id}/{node.name}/{nic.name}",
+                {"name": f"{nic.name} ({node.name})", "ci_class": CLASS_HARDWARE},
+                now,
+                interfaces=[Interface("nic", nic.name)],
+                area=host.area,
+                floor=host.floor,
+            )
+            ci.connection = self.connections[conn_id].adapter.adapter_type
+            self.relationships.append(
+                Relationship(ci.ci_id, host.ci_id, REL_PART_OF, SOURCE_CONNECTION)
+            )
+            cards[nic.name] = ci
+        by_bridge: dict[str, ConfigurationItem] = {}
+        for nic in node.nics:
+            if nic.kind in ("bridge", "OVSBridge", "bond"):
+                card = next((cards[p] for p in nic.ports if p in cards), None)
+                if card is None:
+                    # A bridge on a bond: follow the bond to its first card.
+                    ports_of = {n.name: n.ports for n in node.nics}
+                    bond = [q for p in nic.ports for q in ports_of.get(p, [])]
+                    card = next((cards[p] for p in bond if p in cards), None)
+                if card is not None:
+                    by_bridge[nic.name] = card
+        return by_bridge
 
     def _set_runs_on(self, from_ci: str, to_ci: str, runs_on: dict[str, str]) -> None:
         """Make ``from_ci`` run on ``to_ci`` (replacing a guessed parent)."""

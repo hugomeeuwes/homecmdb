@@ -111,7 +111,7 @@
       },
       "connection_proxmox": {
         "title": "Proxmox VE",
-        "description": "Gebruik een API-token met alleen leesrechten:\n1. Datacenter > Permissions > Users > Add: gebruiker 'homecmdb', realm 'Proxmox VE authentication server' (pve). Wachtwoord is niet nodig.\n2. Datacenter > Permissions > API Tokens > Add: gebruiker homecmdb@pve, token-id bijv. 'homecmdb'. Laat 'Privilege Separation' aan. Kopieer het secret (wordt één keer getoond).\n3. Datacenter > Permissions > Add > API Token Permission: pad '/', token homecmdb@pve!homecmdb, rol 'PVEAuditor', Propagate aan.\n\nPVEAuditor kan alleen lezen (.Audit-rechten). Kan het token meer, dan meldt HomeCMDB dat.",
+        "description": "Gebruik een API-token met alleen leesrechten:\n1. Datacenter > Permissions > Users > Add: gebruiker 'homecmdb', realm 'Proxmox VE authentication server' (pve). Wachtwoord is niet nodig.\n2. Datacenter > Permissions > API Tokens > Add: gebruiker homecmdb@pve, token-id bijv. 'homecmdb'. Laat 'Privilege Separation' aan. Kopieer het secret (wordt één keer getoond).\n3. Datacenter > Permissions > Add > User Permission: pad '/', gebruiker homecmdb@pve, rol 'PVEAuditor', Propagate aan.\n4. Datacenter > Permissions > Add > API Token Permission: pad '/', token homecmdb@pve!homecmdb, rol 'PVEAuditor', Propagate aan. (Met privilege separation krijgt het token alleen wat gebruiker én token mogen, dus beide regels zijn nodig.)\n\nPVEAuditor kan alleen lezen (.Audit-rechten). Kan het token meer, dan meldt HomeCMDB dat.",
         "data": {
           "url": "Adres",
           "token_id": "Token-ID",
