@@ -63,6 +63,7 @@ from .proxmox import (
     host_matches,
     proxmox_kind,
     same_name,
+    url_host,
 )
 from .reconcile import Fragment, pair, reconcile
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
@@ -821,26 +822,45 @@ class InventoryManager:
             )
 
         # What runs inside a VM or container: CIs with the same name, e.g. the
-        # router's "openmediavault" and the OMV integration's
-        # "openmediavault.lan" both run on the VM "openmediavault". Any class
+        # OMV integration's "OMV (openmediavault.lan)" runs on the VM "OMV",
+        # and the router's "openmediavault" with the IP of that system's web
+        # interface runs on it too. Any class
         # counts (integrations often report a server as hardware), except
         # the physical host itself.
         guests = [p for p in found if p.kind != KIND_NODE and p.ci_id in guest_rel]
         if not guests:
             return
         has_parent = {r.from_ci for r in self.relationships if r.type == REL_RUNS_ON}
-        for ci in self.cis.values():
-            if ci.ci_id in proxmox_cis or ci.ci_id in host_cis:
-                continue
-            if ci.ci_id in has_parent:
-                continue
+        candidates = [
+            ci
+            for ci in self.cis.values()
+            if ci.ci_id not in proxmox_cis
+            and ci.ci_id not in host_cis
+            and ci.ci_id not in has_parent
+        ]
+        vm_by_ip: dict[str, str] = {}
+        for ci in candidates:
             for p in guests:
                 guest = self.cis[p.ci_id]
                 if same_name(guest.name, ci.name) or same_name(guest.name, ci.hostname):
                     self.relationships.append(
                         Relationship(ci.ci_id, p.ci_id, REL_RUNS_ON, SOURCE_PROXMOX)
                     )
+                    has_parent.add(ci.ci_id)
+                    # Its web interface address tells which network device
+                    # is this VM (the router may know it by another name).
+                    for ip in [*ci.ip_addresses, url_host(ci.configuration_url)]:
+                        if ip:
+                            vm_by_ip.setdefault(ip, p.ci_id)
                     break
+        for ci in candidates:
+            if ci.ci_id in has_parent:
+                continue
+            vm = next((vm_by_ip[ip] for ip in ci.ip_addresses if ip in vm_by_ip), None)
+            if vm is not None:
+                self.relationships.append(
+                    Relationship(ci.ci_id, vm, REL_RUNS_ON, SOURCE_PROXMOX)
+                )
 
     @callback
     def async_add_relation(self, from_ci: str, rel_type: str, to_ci: str) -> None:
@@ -906,12 +926,23 @@ class InventoryManager:
                 if ci.present_in_ha
                 for device_id in ci.ha_device_ids
             }
+            net_records = {
+                rec["mac"]: rid for rid, rec in self._records.items() if "mac" in rec
+            }
             for mac, ap in wifi.access_points.items():
                 ap_ci_id = ci_by_ha_device.get(ap.ha_device_id or "")
                 if ap_ci_id is None or mac in ci_by_mac:
                     continue
                 ci_by_mac[mac] = ap_ci_id
                 self.cis[ap_ci_id].interfaces.append(Interface("mac", mac))
+                # The router saw this access point under the same MAC: fold
+                # that network-only item into it (exact MAC only, so several
+                # access points of the same model stay apart).
+                net_id = net_records.get(mac)
+                target = self._records.get(ap_ci_id)
+                if net_id and net_id != ap_ci_id and target is not None:
+                    self._absorb_record(target, self._records.pop(net_id))
+                    self.cis.pop(net_id, None)
 
         # The router itself.
         router_ci_id: str | None = None

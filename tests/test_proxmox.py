@@ -8,6 +8,18 @@ from custom_components.homecmdb.const import DOMAIN
 from custom_components.homecmdb.proxmox import host_matches, proxmox_kind
 
 
+def test_name_variants() -> None:
+    """ "A (b.lan)" matches both "A" and "b"; plain names ignore case and domain."""
+    from custom_components.homecmdb.proxmox import same_name, url_host
+
+    assert same_name("NAS (storage.lan)", "nas")
+    assert same_name("NAS (storage.lan)", "STORAGE")
+    assert same_name("box.lan", "Box")
+    assert not same_name("NAS (storage.lan)", "other")
+    assert url_host("http://10.0.0.5:80") == "10.0.0.5"
+    assert url_host(None) is None
+
+
 def test_kind_and_host() -> None:
     """Core and custom integration identifiers are recognised."""
     assert proxmox_kind({("proxmoxve", "abc_node_node/pve")}, "Node") == "node"
@@ -111,14 +123,15 @@ async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
     vm = dev_reg.async_get_or_create(
         config_entry_id=pve.entry_id,
         identifiers={("proxmoxve", f"{pve.entry_id}_vm_101")},
-        name="openmediavault",
+        name="NAS",
         model="VM",
         via_device=("proxmoxve", f"{pve.entry_id}_node_node/pve"),
     )
     server = dev_reg.async_get_or_create(
         config_entry_id=omv.entry_id,
         identifiers={("openmediavault", "srv")},
-        name="openmediavault.lan",
+        name="NAS (storage.lan)",
+        configuration_url="http://10.0.0.5:80",
     )
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
@@ -129,3 +142,20 @@ async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
     assert manager.cis[by_device[server.id]].ci_class == "hardware"
     rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
     assert (by_device[server.id], "runs_on", by_device[vm.id]) in rels
+
+    # The router knows the VM by another name, at the web interface's IP.
+    from custom_components.homecmdb.adapters import (
+        NetworkClient,
+        NetworkSnapshot,
+        RouterInfo,
+    )
+
+    client = NetworkClient(
+        "bc:24:11:00:00:01", ["10.0.0.5"], hostname="other-name", online=True
+    )
+    manager.async_set_network(
+        NetworkSnapshot(router=RouterInfo(name="router"), clients={client.mac: client})
+    )
+    net_ci = next(c for c in manager.cis.values() if c.hostname == "other-name")
+    rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
+    assert (net_ci.ci_id, "runs_on", by_device[vm.id]) in rels
