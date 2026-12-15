@@ -90,6 +90,12 @@ class ConfigurationItem:
     connection: str | None = None  # adapter type of that connection
     ports: list[dict[str, Any]] = field(default_factory=list)  # switch ports
     switch_port: str | None = None  # "<switch> port 3" (switches with a MAC table)
+    # Zigbee mesh (ZHA, Zigbee2MQTT): uplink router/coordinator and neighbours.
+    mesh_parent: str | None = None  # CI id
+    mesh_lqi: int | None = None
+    mesh_role: str | None = None  # coordinator / router / end_device
+    # [{"ci_id", "relationship", "lqi"}], best link first
+    mesh_neighbors: list[dict[str, Any]] = field(default_factory=list)
     # Not seen for longer than the clean-up setting allows (hidden by default).
     stale: bool = False
     # Which source supplied each field; manual values always win.

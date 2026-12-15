@@ -87,6 +87,18 @@ const TEXT = {
     map_failed: "The map could not be loaded: {error}",
     map_help: "Faded items are shown for context (on the way to the router or host). Border: green online, dashed offline, orange/red problem.",
     legend_wifi: "wifi",
+    legend_zigbee: "Zigbee mesh",
+    legend_zigbee_weak: "weak Zigbee link (LQI < 80)",
+    f_mesh_parent: "Zigbee via",
+    f_mesh_role: "Zigbee role",
+    f_mesh_neighbors: "Zigbee neighbours",
+    mesh_coordinator: "coordinator",
+    mesh_router: "router",
+    mesh_end_device: "end device",
+    mesh_rel_parent: "parent",
+    mesh_rel_child: "child",
+    mesh_rel_sibling: "neighbour",
+    mesh_rel_other: "other",
     legend_runs_on: "runs on",
     legend_depends_on: "depends on",
     col_name: "Name",
@@ -372,6 +384,18 @@ const TEXT = {
     map_failed: "De kaart kon niet worden geladen: {error}",
     map_help: "Vervaagde items staan er voor de context (op weg naar router of host). Rand: groen online, gestreept offline, oranje/rood probleem.",
     legend_wifi: "wifi",
+    legend_zigbee: "Zigbee-mesh",
+    legend_zigbee_weak: "zwakke Zigbee-verbinding (LQI < 80)",
+    f_mesh_parent: "Zigbee via",
+    f_mesh_role: "Zigbee-rol",
+    f_mesh_neighbors: "Zigbee-buren",
+    mesh_coordinator: "coördinator",
+    mesh_router: "router",
+    mesh_end_device: "eindapparaat",
+    mesh_rel_parent: "ouder",
+    mesh_rel_child: "kind",
+    mesh_rel_sibling: "buur",
+    mesh_rel_other: "anders",
     legend_runs_on: "draait op",
     legend_depends_on: "is afhankelijk van",
     col_name: "Naam",
@@ -1619,6 +1643,30 @@ class HomeCMDBPanel extends HTMLElement {
       .join("");
   }
 
+  // Zigbee mesh: uplink (clickable), role and the best neighbours.
+  _meshFields(ci) {
+    if (!ci.mesh_role && !ci.mesh_parent) return "";
+    const link = (id, extra) => {
+      const other = this._byId.get(id);
+      return `<button class="link" data-action="ci" data-value="${esc(id)}">${esc(other?.name || id)}</button>${extra ? ` ${esc(extra)}` : ""}`;
+    };
+    const lqi = (v) => (v != null ? `LQI ${v}` : "");
+    let html = "";
+    if (ci.mesh_parent) {
+      html += `<dt>${esc(this._t("f_mesh_parent"))}</dt><dd>${link(ci.mesh_parent, lqi(ci.mesh_lqi))}</dd>`;
+    }
+    if (ci.mesh_role) {
+      html += `<dt>${esc(this._t("f_mesh_role"))}</dt><dd>${esc(this._t(`mesh_${ci.mesh_role}`))}</dd>`;
+    }
+    const neighbors = (ci.mesh_neighbors || []).slice(0, 8);
+    if (neighbors.length) {
+      html += `<dt>${esc(this._t("f_mesh_neighbors"))}</dt><dd>${neighbors
+        .map((n) => link(n.ci_id, [this._t(`mesh_rel_${n.relationship}`), lqi(n.lqi)].filter(Boolean).join(", ")))
+        .join("<br>")}</dd>`;
+    }
+    return html;
+  }
+
   _batteryText(ciId) {
     const b = (this._batteries || []).find((x) => x.ci_id === ciId);
     if (!b) return null;
@@ -1720,6 +1768,8 @@ class HomeCMDBPanel extends HTMLElement {
     return [
       ...LEGEND_CLASSES.filter((c) => !["application", "service"].includes(c)).map(swatch),
       line("dashed", "#42a5f5", "legend_wifi"),
+      line("dashed", "#43a047", "legend_zigbee"),
+      line("dashed", "#e53935", "legend_zigbee_weak"),
       line("solid", "#8d6e63", "legend_runs_on"),
       line("dotted", "#fb8c00", "legend_depends_on"),
     ].join("");
@@ -2071,6 +2121,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${ap ? `<dt>${esc(this._t("f_access_point"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(ap.ci_id)}">${esc(ap.name)}</button></dd>` : ""}
         ${field("f_interfaces", ci.interfaces.map((i) => `${i.kind}: ${i.address}`))}
         ${field("f_switch_port", ci.switch_port)}
+        ${this._meshFields(ci)}
         ${field(
           "f_ports",
           (ci.ports || []).map(

@@ -32,7 +32,7 @@ export const LAYERS = ["network", "devices", "hosting", "depends"];
 export const layerOf = (r) => {
   if (r.type === "depends_on") return "depends";
   if (r.type !== "connected_to") return "hosting";
-  return r.source === "router" || r.source === "wifi" ? "network" : "devices";
+  return ["router", "wifi", "zigbee_mesh"].includes(r.source) ? "network" : "devices";
 };
 
 // Column order when items are grouped per transport.
@@ -106,7 +106,10 @@ export class NetworkMap {
       edges.push({
         group: "edges",
         data: { id: `${r.from_ci}|${r.type}|${r.to_ci}`, source: r.to_ci, target: r.from_ci },
-        classes: `t-${r.type} s-${r.source}`,
+        // Zigbee mesh: weak links (low LQI) stand out.
+        classes: `t-${r.type} s-${r.source}${
+          r.source === "zigbee_mesh" && (byId.get(r.from_ci)?.mesh_lqi ?? 255) < 80 ? " weak" : ""
+        }`,
       });
       linked.add(r.from_ci);
       linked.add(r.to_ci);
@@ -326,6 +329,8 @@ export class NetworkMap {
           style: { width: 1.2, "line-color": "#9e9e9e", "curve-style": "straight", opacity: 0.8 },
         },
         { selector: "edge.s-wifi", style: { "line-style": "dashed", "line-color": "#42a5f5" } },
+        { selector: "edge.s-zigbee_mesh", style: { "line-style": "dashed", "line-color": "#43a047" } },
+        { selector: "edge.s-zigbee_mesh.weak", style: { "line-color": "#e53935", width: 2 } },
         { selector: "edge.t-runs_on", style: { "line-color": "#8d6e63", width: 2 } },
         { selector: "edge.t-passthrough_to", style: { "line-style": "dashed", "line-color": "#8e24aa" } },
         {

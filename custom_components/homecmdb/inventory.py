@@ -40,6 +40,7 @@ from .const import (
     CLASS_UNKNOWN,
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
+    CONF_MESH_ENABLED,
     CONF_STALE_ACTION,
     CONF_WIFI_ENABLED,
     DOMAIN,
@@ -54,6 +55,7 @@ from .const import (
     SOURCE_GUESS,
     SOURCE_HA,
     SOURCE_MANUAL,
+    SOURCE_MESH,
     SOURCE_ROUTER,
     SOURCE_WIFI,
     STALE_REMOVE,
@@ -64,6 +66,14 @@ from .const import (
 )
 from .cve import is_generic_model
 from .guess import guess_class
+from .mesh import (
+    NeighborEntry,
+    Zigbee2MqttMesh,
+    build_tree,
+    normalize_ieee,
+    read_zha,
+    z2m_ieee,
+)
 from .models import ConfigurationItem, Interface, Member, Relationship, Suggestion
 from .proxmox import (
     DOMAIN_PROXMOX,
@@ -93,6 +103,7 @@ def _ip_sort_key(ip: str) -> tuple[int, int]:
     if addr.version == 4:
         return (0, 0)
     return (2, 0) if addr.is_link_local else (1, 0)
+
 
 SIGNAL_INVENTORY_UPDATED = f"{DOMAIN}_inventory_updated"
 # Record keys of CIs made from a connection's data.
@@ -323,6 +334,8 @@ class InventoryManager(ConnectionMergeMixin):
         self.router_ci_id: str | None = None
         # Connection id -> ConnectionCoordinator (Proxmox VE, switches, ...).
         self.connections: dict[str, Any] = {}
+        # Zigbee2MQTT network maps (ZHA's topology is read on each rebuild).
+        self.z2m_mesh: Zigbee2MqttMesh | None = None
         self.cve: Any = None  # CveChecker when the vulnerability module is on
         # CI id -> entity with the name of the Thread network it is in.
         self._thread_entities: dict[str, str] = {}
@@ -374,6 +387,9 @@ class InventoryManager(ConnectionMergeMixin):
     @callback
     def _on_wifi_tick(self, _now: Any) -> None:
         """Pick up roaming clients; the router poll already rebuilds."""
+        if self._mesh_entries_available():
+            self._debouncer.async_schedule_call()
+            return
         if self.router is not None:
             return
         excluded = self.excluded_integrations
@@ -619,6 +635,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._merge_proxmox(dev_reg, now)
         self._merge_connections(now)
         self._link_home_assistant(dev_reg)
+        self._merge_mesh(dev_reg)
         self._link_extra_interfaces()
         self._link_thread(now)
         self._merge_manual()
@@ -1374,11 +1391,7 @@ class InventoryManager(ConnectionMergeMixin):
             elif ci.online is not True:
                 ci.online = False
                 ci.last_seen = self._records[ci.ci_id].get("last_seen")
-            if (
-                router_ci_id
-                and ci.ci_id not in has_parent
-                and ci.ci_id != router_ci_id
-            ):
+            if router_ci_id and ci.ci_id not in has_parent and ci.ci_id != router_ci_id:
                 self.relationships.append(
                     Relationship(
                         ci.ci_id, router_ci_id, REL_CONNECTED_TO, SOURCE_ROUTER
@@ -1725,6 +1738,81 @@ class InventoryManager(ConnectionMergeMixin):
                     REL_CONNECTED_TO,
                 )
         self.relationships += new
+
+    @callback
+    def async_schedule_rebuild(self) -> None:
+        """Rebuild soon (debounced), e.g. after a new Zigbee network map."""
+        self._debouncer.async_schedule_call()
+
+    def _mesh_entries_available(self) -> bool:
+        return bool(
+            self.entry.options.get(CONF_MESH_ENABLED, True)
+            and "zha" in self.hass.config.components
+            and "zha" not in self.excluded_integrations
+        )
+
+    def _mesh_entries(self) -> list[NeighborEntry]:
+        if not self.entry.options.get(CONF_MESH_ENABLED, True):
+            return []
+        entries: list[NeighborEntry] = []
+        if "zha" not in self.excluded_integrations:
+            entries += read_zha(self.hass)
+        if self.z2m_mesh is not None and "mqtt" not in self.excluded_integrations:
+            entries += self.z2m_mesh.all_entries()
+        return entries
+
+    def _merge_mesh(self, dev_reg: dr.DeviceRegistry) -> None:
+        """Link Zigbee devices to the router or coordinator they talk through.
+
+        The mesh knows the real uplink better than HA's via_device (always
+        the coordinator or bridge), so its relation replaces that one.
+        """
+        entries = self._mesh_entries()
+        if not entries:
+            return
+        ci_by_ieee: dict[str, str] = {}
+        for ci in self.cis.values():
+            for iface in ci.interfaces:
+                if iface.kind == "zigbee" and (ieee := normalize_ieee(iface.address)):
+                    ci_by_ieee.setdefault(ieee, ci.ci_id)
+            for device_id in ci.ha_device_ids or [ci.ha_device_id]:
+                device = dev_reg.async_get(device_id) if device_id else None
+                for identifier in device.identifiers if device else ():
+                    if ieee := z2m_ieee(identifier):
+                        ci_by_ieee.setdefault(ieee, ci.ci_id)
+        tree = build_tree(entries)
+        parent: dict[str, str] = {}
+        for ieee, node in tree.items():
+            ci_id = ci_by_ieee.get(ieee)
+            if ci_id is None:
+                continue
+            ci = self.cis[ci_id]
+            ci.mesh_role = node.device_type
+            if ci.transport is None:
+                ci.transport = "zigbee"
+            ci.mesh_neighbors = sorted(
+                (
+                    {"ci_id": ci_by_ieee[other], "relationship": rel, "lqi": lqi}
+                    for other, (rel, lqi) in (node.neighbors or {}).items()
+                    if other in ci_by_ieee and ci_by_ieee[other] != ci_id
+                ),
+                key=lambda n: -(n["lqi"] or 0),
+            )
+            up = ci_by_ieee.get(node.parent or "")
+            if up and up != ci_id:
+                ci.mesh_parent, ci.mesh_lqi = up, node.lqi
+                parent[ci_id] = up
+        if not parent:
+            return
+        self.relationships = [
+            r
+            for r in self.relationships
+            if not (r.type == REL_CONNECTED_TO and r.from_ci in parent)
+        ]
+        self.relationships += [
+            Relationship(child, up, REL_CONNECTED_TO, SOURCE_MESH)
+            for child, up in parent.items()
+        ]
 
     def _absorb_record(self, target: dict[str, Any], record: dict[str, Any]) -> None:
         """Move a network-only record into the record of a HA device.
