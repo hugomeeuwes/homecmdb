@@ -46,6 +46,7 @@ from .const import (
     CLASS_UNKNOWN,
     CONF_CHECK_INTERVAL,
     DOMAIN,
+    SOURCE_GUESS,
     scan_interval,
 )
 from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
@@ -62,7 +63,16 @@ RULE_OFFLINE = "offline"
 RULE_NEW_DEVICE = "new_device"
 RULE_IP_CONFLICT = "ip_conflict"
 RULE_UPDATE = "update_available"
-RULES = (RULE_OFFLINE, RULE_NEW_DEVICE, RULE_IP_CONFLICT, RULE_UPDATE)
+RULE_ROUTER_PRIVILEGES = "router_privileges"
+RULE_VULNERABILITY = "vulnerability"
+RULES = (
+    RULE_OFFLINE,
+    RULE_NEW_DEVICE,
+    RULE_IP_CONFLICT,
+    RULE_UPDATE,
+    RULE_ROUTER_PRIVILEGES,
+    RULE_VULNERABILITY,
+)
 
 SEVERITY_INFO = "info"
 SEVERITY_WARNING = "warning"
@@ -173,6 +183,8 @@ class ProblemManager:
             *self._check_new_devices(cis),
             *self._check_ip_conflicts(cis, now),
             *self._check_updates(cis),
+            *self._check_router_privileges(),
+            *self._check_vulnerabilities(cis),
         ):
             old = self.problems.get(problem.key)
             if old is not None:
@@ -219,8 +231,10 @@ class ProblemManager:
         problems: list[Problem] = []
         unavailable = self._unavailable_devices(cis, now)
         for ci in cis.values():
-            if ci.disabled or ci.ci_class in OFFLINE_SKIP_CLASSES:
+            if ci.disabled or ci.stale or ci.ci_class in OFFLINE_SKIP_CLASSES:
                 continue
+            if not ci.ha_device_id and ci.sources.get("ci_class") == SOURCE_GUESS:
+                continue  # a guessed network-only device: as unknown as before
             if not (ci.present_in_ha or ci.present_in_network):
                 continue
             since: datetime | None = None
@@ -279,7 +293,10 @@ class ProblemManager:
             for ci in cis.values()
             if not ci.ha_device_id
             and ci.present_in_network
-            and ci.ci_class == CLASS_UNKNOWN
+            and (
+                ci.ci_class == CLASS_UNKNOWN
+                or ci.sources.get("ci_class") == SOURCE_GUESS
+            )
             and ci.first_seen > self._baseline
         ]
 
@@ -376,6 +393,56 @@ class ProblemManager:
                         "installed_version": attrs.get("installed_version"),
                         "latest_version": attrs.get("latest_version"),
                         "release_url": attrs.get("release_url"),
+                    },
+                )
+            )
+        return problems
+
+    def _check_router_privileges(self) -> list[Problem]:
+        """The router API key has more rights than HomeCMDB needs."""
+        router = self.inventory.router
+        ci_id = self.inventory.router_ci_id
+        extra = getattr(router, "excess_privileges", None)
+        if not extra or not ci_id:
+            return []
+        return [
+            Problem(
+                key=f"{RULE_ROUTER_PRIVILEGES}:{ci_id}",
+                rule=RULE_ROUTER_PRIVILEGES,
+                severity=SEVERITY_INFO,
+                ci_ids=[ci_id],
+                since=self._baseline,
+                details={
+                    "adapter": router.adapter.adapter_type,
+                    "privileges": list(extra),
+                },
+            )
+        ]
+
+    def _check_vulnerabilities(
+        self, cis: dict[str, ConfigurationItem]
+    ) -> list[Problem]:
+        """Known vulnerabilities (CVEs) from the optional CVE module."""
+        cve = getattr(self.inventory, "cve", None)
+        if cve is None:
+            return []
+        problems: list[Problem] = []
+        for ci_id, found in cve.findings().items():
+            ci = cis.get(ci_id)
+            if ci is None or ci.disabled or ci.stale or not found["cves"]:
+                continue
+            problems.append(
+                Problem(
+                    key=f"{RULE_VULNERABILITY}:{ci_id}",
+                    rule=RULE_VULNERABILITY,
+                    severity=found["severity"],
+                    ci_ids=[ci_id],
+                    since=found["since"],
+                    details={
+                        "cpe": found["cpe"],
+                        "version": found["version"],
+                        "count": len(found["cves"]),
+                        "cves": found["cves"][:10],
                     },
                 )
             )

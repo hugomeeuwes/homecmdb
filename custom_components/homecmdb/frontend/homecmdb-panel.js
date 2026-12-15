@@ -173,6 +173,44 @@ const TEXT = {
     desc_new_device: "First seen {since}. Not known in Home Assistant.",
     desc_ip_conflict: "{ip} is used by more than one device.",
     rule_update_available: "Update available",
+    rule_router_privileges: "Router key has more rights than needed",
+    desc_router_privileges: "The API key can also read: {privileges}. HomeCMDB only reads; use a separate read-only user (Settings → HomeCMDB → Configure → Router shows how).",
+    rule_vulnerability: "Known vulnerabilities",
+    desc_vulnerability: "{count} known vulnerabilities for {cpe}.",
+    transport: "Connection",
+    all_transports: "All connections",
+    tr_wifi: "Wifi",
+    tr_ethernet: "Ethernet",
+    tr_thread: "Thread",
+    tr_zigbee: "Zigbee",
+    tr_zwave: "Z-Wave",
+    tr_bluetooth: "Bluetooth",
+    f_transport: "Connects via",
+    show_stale: "Show old items",
+    stale: "old",
+    stale_title: "Gone longer than the clean-up setting; hidden unless 'Show old items' is on.",
+    class_reason: "guessed from {reason}",
+    reason_hostname: "host name",
+    reason_name: "device name",
+    reason_vendor: "MAC manufacturer",
+    reason_model: "model",
+    reason_random_mac: "private (random) MAC address",
+    section_cve: "Vulnerabilities (CVE)",
+    cve_product: "Product (CPE)",
+    cve_none: "No product found yet; needs manufacturer, model and firmware version.",
+    cve_auto: "found automatically",
+    cve_manual: "set by hand",
+    cve_pick: "Several products match. Pick one:",
+    cve_set: "Save",
+    cve_clear: "Automatic",
+    cve_placeholder: "cpe:2.3:o:vendor:product",
+    cve_found: "{count} known vulnerabilities for version {version}",
+    cve_clean: "No known vulnerabilities for version {version}.",
+    cve_check: "Check now",
+    cve_running: "Checking…",
+    cve_last: "Last check {when}",
+    cve_kev: "actively exploited",
+    cve_epss: "{pct}% chance of exploitation",
     desc_update_available: "{title}: {installed} → {latest}",
     release_notes: "Release notes",
     ignore_version: "Until the next version",
@@ -361,6 +399,44 @@ const TEXT = {
     desc_new_device: "Voor het eerst gezien {since}. Onbekend in Home Assistant.",
     desc_ip_conflict: "{ip} wordt door meer dan één apparaat gebruikt.",
     rule_update_available: "Update beschikbaar",
+    rule_router_privileges: "Routersleutel heeft meer rechten dan nodig",
+    desc_router_privileges: "De API-sleutel kan ook lezen: {privileges}. HomeCMDB leest alleen; gebruik een aparte gebruiker met alleen leesrechten (Instellingen → HomeCMDB → Configureren → Router legt uit hoe).",
+    rule_vulnerability: "Bekende kwetsbaarheden",
+    desc_vulnerability: "{count} bekende kwetsbaarheden voor {cpe}.",
+    transport: "Verbinding",
+    all_transports: "Alle verbindingen",
+    tr_wifi: "Wifi",
+    tr_ethernet: "Kabel",
+    tr_thread: "Thread",
+    tr_zigbee: "Zigbee",
+    tr_zwave: "Z-Wave",
+    tr_bluetooth: "Bluetooth",
+    f_transport: "Verbonden via",
+    show_stale: "Oude items tonen",
+    stale: "oud",
+    stale_title: "Langer weg dan de opruiminstelling; verborgen tenzij 'Oude items tonen' aan staat.",
+    class_reason: "geraden op {reason}",
+    reason_hostname: "hostnaam",
+    reason_name: "apparaatnaam",
+    reason_vendor: "MAC-fabrikant",
+    reason_model: "model",
+    reason_random_mac: "privé (willekeurig) MAC-adres",
+    section_cve: "Kwetsbaarheden (CVE)",
+    cve_product: "Product (CPE)",
+    cve_none: "Nog geen product gevonden; daarvoor zijn fabrikant, model en firmwareversie nodig.",
+    cve_auto: "automatisch gevonden",
+    cve_manual: "handmatig ingesteld",
+    cve_pick: "Meerdere producten passen. Kies er een:",
+    cve_set: "Opslaan",
+    cve_clear: "Automatisch",
+    cve_placeholder: "cpe:2.3:o:fabrikant:product",
+    cve_found: "{count} bekende kwetsbaarheden voor versie {version}",
+    cve_clean: "Geen bekende kwetsbaarheden voor versie {version}.",
+    cve_check: "Nu controleren",
+    cve_running: "Bezig met controleren…",
+    cve_last: "Laatste controle {when}",
+    cve_kev: "actief misbruikt",
+    cve_epss: "{pct}% kans op misbruik",
     desc_update_available: "{title}: {installed} → {latest}",
     release_notes: "Release-opmerkingen",
     ignore_version: "Negeren tot de volgende versie",
@@ -429,6 +505,23 @@ const CLASSES = [
 ];
 
 const STORAGE_KEY = "homecmdb-panel-filters";
+
+// Websocket errors come as {code, message}, a bare number or an Error.
+const WS_ERRORS = { 1: "connection failed", 2: "invalid login", 3: "connection lost", 4: "Home Assistant is not running" };
+const errorText = (err) => {
+  if (err == null) return "?";
+  if (typeof err === "number") return WS_ERRORS[err] || `error ${err}`;
+  if (typeof err === "string") return err;
+  if (err.message) return err.message;
+  if (err.error?.message) return err.error.message;
+  if (err.code != null) return WS_ERRORS[err.code] || String(err.code);
+  try {
+    return JSON.stringify(err);
+  } catch (e) {
+    return String(err);
+  }
+};
+const TRANSPORTS = ["wifi", "ethernet", "thread", "zigbee", "zwave", "bluetooth"];
 const DEFAULT_FILTERS = {
   search: "",
   view: "devices",
@@ -437,6 +530,8 @@ const DEFAULT_FILTERS = {
   status: "",
   showRemoved: false,
   showDisabled: false,
+  showStale: false,
+  transport: "",
   sort: "name",
   desc: false,
   mode: "list",
@@ -512,6 +607,8 @@ class HomeCMDBPanel extends HTMLElement {
   disconnectedCallback() {
     this._unsubscribe?.then((unsub) => unsub()).catch(() => {});
     this._unsubscribe = null;
+    document.removeEventListener("visibilitychange", this._onVisible);
+    this._hass?.connection?.removeEventListener("ready", this._onReconnect);
   }
 
   connectedCallback() {
@@ -519,6 +616,22 @@ class HomeCMDBPanel extends HTMLElement {
       this._subscribe();
       this._fetch();
     }
+  }
+
+  _listenForReturn() {
+    // Back to the tab, or the connection came back: load fresh data.
+    this._onVisible ??= () => {
+      if (document.visibilityState === "visible" && this._hass) this._fetch();
+    };
+    this._onReconnect ??= () => {
+      this._unsubscribe = null;
+      this._subscribe();
+      this._fetch();
+    };
+    document.removeEventListener("visibilitychange", this._onVisible);
+    document.addEventListener("visibilitychange", this._onVisible);
+    this._hass.connection.removeEventListener("ready", this._onReconnect);
+    this._hass.connection.addEventListener("ready", this._onReconnect);
   }
 
   _t(key, vars = {}) {
@@ -552,7 +665,11 @@ class HomeCMDBPanel extends HTMLElement {
       const [data, problems] = await Promise.all([
         this._hass.callWS({ type: "homecmdb/inventory" }),
         this._hass.callWS({ type: "homecmdb/problems" }).catch(() => null),
-      ]);
+        this._hass.callWS({ type: "homecmdb/cve/status" }).catch(() => null),
+      ]).then(([inv, probs, cve]) => {
+        this._cve = cve;
+        return [inv, probs];
+      });
       this._problems = problems?.problems || [];
       this._exceptions = problems?.exceptions || [];
       this._cis = data.cis;
@@ -560,8 +677,17 @@ class HomeCMDBPanel extends HTMLElement {
       this._relations = data.relationships;
       this._suggestions = data.suggestions || [];
       this._error = null;
+      this._retries = 0;
     } catch (err) {
-      this._error = err.message || err.code || String(err);
+      // Usually the connection dropped while the tab was in the background.
+      // Retry quietly a few times; keep showing the data we had.
+      if ((this._retries || 0) < 4) {
+        this._retries = (this._retries || 0) + 1;
+        clearTimeout(this._retryTimer);
+        this._retryTimer = setTimeout(() => this._fetch(), 1500 * this._retries);
+        if (this._loaded && !this._error) return;
+      }
+      this._error = errorText(err);
     }
     this._loaded = true;
     this._renderClassOptions();
@@ -598,7 +724,7 @@ class HomeCMDBPanel extends HTMLElement {
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch (err) {
-      notice.textContent = this._t("action_failed", { error: err.message || err.code || String(err) });
+      notice.textContent = this._t("action_failed", { error: errorText(err) });
       notice.hidden = false;
     }
   }
@@ -611,7 +737,7 @@ class HomeCMDBPanel extends HTMLElement {
       await this._fetch();
       return result;
     } catch (err) {
-      notice.textContent = this._t("action_failed", { error: err.message || err.code || String(err) });
+      notice.textContent = this._t("action_failed", { error: errorText(err) });
       notice.hidden = false;
       return null;
     }
@@ -658,6 +784,9 @@ class HomeCMDBPanel extends HTMLElement {
           title: d.title || d.entity_id || "",
           installed: d.installed_version || "?",
           latest: d.latest_version || "?",
+          privileges: (d.privileges || []).join(", "),
+          count: d.count ?? "",
+          cpe: d.cpe || "",
         })
       : "";
     const isUpdate = p.rule === "update_available";
@@ -832,6 +961,7 @@ class HomeCMDBPanel extends HTMLElement {
   }
 
   _subscribe() {
+    this._listenForReturn();
     // Refetch (debounced) whenever the backend reports a change.
     this._unsubscribe = this._hass.connection
       .subscribeMessage(() => {
@@ -850,6 +980,8 @@ class HomeCMDBPanel extends HTMLElement {
       const source = sourceOf(ci);
       if (!f.showRemoved && source === "removed") return false;
       if (!f.showDisabled && ci.disabled) return false;
+      if (!f.showStale && ci.stale) return false;
+      if (f.transport && ci.transport !== f.transport) return false;
       const software = SOFTWARE_CLASSES.has(ci.ci_class);
       if (f.view === "devices" && software) return false;
       if (f.view === "software" && !software) return false;
@@ -951,7 +1083,14 @@ class HomeCMDBPanel extends HTMLElement {
           </select>
         </label>
         <label class="check"><input type="checkbox" id="showDisabled" ${f.showDisabled ? "checked" : ""}>${esc(this._t("show_disabled"))}</label>
+        <label>${esc(this._t("transport"))}
+          <select id="transport">
+            ${opt("", this._t("all_transports"), f.transport)}
+            ${TRANSPORTS.map((t) => opt(t, this._t(`tr_${t}`), f.transport)).join("")}
+          </select>
+        </label>
         <label class="check"><input type="checkbox" id="showRemoved" ${f.showRemoved ? "checked" : ""}>${esc(this._t("show_removed"))}</label>
+        <label class="check" title="${esc(this._t("stale_title"))}"><input type="checkbox" id="showStale" ${f.showStale ? "checked" : ""}>${esc(this._t("show_stale"))}</label>
       </div>
       <div class="notice error" id="notice" hidden></div>
       <form class="suggestion-box add-form" id="add-form" hidden>
@@ -1038,7 +1177,7 @@ class HomeCMDBPanel extends HTMLElement {
     root.getElementById("search").addEventListener("input", (ev) => {
       this._setFilter("search", ev.target.value);
     });
-    for (const id of ["view", "ciClass", "source", "status"]) {
+    for (const id of ["view", "ciClass", "source", "status", "transport"]) {
       root.getElementById(id).addEventListener("change", (ev) => {
         this._setFilter(id, ev.target.value);
       });
@@ -1081,7 +1220,7 @@ class HomeCMDBPanel extends HTMLElement {
       this._setFilter("layers", [...set]);
     });
     root.getElementById("map-fit").addEventListener("click", () => this._map?.fit());
-    for (const id of ["showRemoved", "showDisabled", "isolated", "focus"]) {
+    for (const id of ["showRemoved", "showDisabled", "showStale", "isolated", "focus"]) {
       root.getElementById(id).addEventListener("change", (ev) => {
         this._setFilter(id, ev.target.checked);
       });
@@ -1136,6 +1275,13 @@ class HomeCMDBPanel extends HTMLElement {
         const id = this._selected;
         this._select(null);
         this._action({ type: "homecmdb/remove_manual", ci_id: id });
+      } else if (action === "cve-set") {
+        const cpe = (value || root.getElementById("cve-cpe")?.value || "").trim();
+        if (cpe) this._action({ type: "homecmdb/cve/set_cpe", ci_id: this._selected, cpe });
+      } else if (action === "cve-clear") {
+        this._action({ type: "homecmdb/cve/set_cpe", ci_id: this._selected, cpe: null });
+      } else if (action === "cve-check") {
+        this._action({ type: "homecmdb/cve/check" });
       } else if (action === "split") {
         this._action({ type: "homecmdb/split", ci_id: this._selected, record_id: value });
       } else if (action === "merge-with") {
@@ -1311,7 +1457,7 @@ class HomeCMDBPanel extends HTMLElement {
     try {
       map = await loadMap();
     } catch (err) {
-      status.textContent = this._t("map_failed", { error: err.message || String(err) });
+      status.textContent = this._t("map_failed", { error: errorText(err) });
       status.hidden = false;
       return;
     }
@@ -1348,7 +1494,7 @@ class HomeCMDBPanel extends HTMLElement {
         accent: css.getPropertyValue("--primary-color").trim() || "#03a9f4",
       });
     } catch (err) {
-      status.textContent = this._t("map_failed", { error: err.message || String(err) });
+      status.textContent = this._t("map_failed", { error: errorText(err) });
       status.hidden = false;
     }
   }
@@ -1385,6 +1531,48 @@ class HomeCMDBPanel extends HTMLElement {
     if (this._filters.mode === "map" && this._filters.focus) this._renderTable();
     else this._map?.select(ciId);
     this._renderDetail();
+  }
+
+  _cveSection(ci) {
+    const cve = this._cve;
+    if (!cve?.enabled || ci.ci_class === "service") return "";
+    const item = cve.items?.[ci.ci_id];
+    const head = `<h3>${esc(this._t("section_cve"))}</h3>`;
+    const status = cve.running
+      ? `<p class="sub">${esc(this._t("cve_running"))}</p>`
+      : `<p class="sub">${cve.last_run ? esc(this._t("cve_last", { when: this._relative(cve.last_run) })) : ""}
+          <button class="link" data-action="cve-check">${esc(this._t("cve_check"))}</button>
+          ${cve.last_error ? `<span class="error">${esc(cve.last_error)}</span>` : ""}</p>`;
+    const input = `<div class="merge">
+        <input id="cve-cpe" placeholder="${esc(this._t("cve_placeholder"))}" value="${esc(item?.source === "manual" ? item.cpe : "")}">
+        <button class="action" data-action="cve-set">${esc(this._t("cve_set"))}</button>
+        ${item?.source === "manual" ? `<button class="action secondary" data-action="cve-clear">${esc(this._t("cve_clear"))}</button>` : ""}
+      </div>`;
+    if (!item) return `${head}<p class="sub">${esc(this._t("cve_none"))}</p>${input}${status}`;
+    const product = item.cpe
+      ? `<dl><dt>${esc(this._t("cve_product"))}</dt><dd>${esc(item.cpe)} <span class="sub">(${esc(this._t(item.source === "manual" ? "cve_manual" : "cve_auto"))})</span></dd></dl>`
+      : `<p class="sub">${esc(this._t("cve_none"))}</p>`;
+    const pick = !item.cpe && item.candidates?.length
+      ? `<p class="sub">${esc(this._t("cve_pick"))}</p><ul class="members">${item.candidates
+          .map((c) => `<li><button class="link" data-action="cve-set" data-value="${esc(c.cpe)}">${esc(c.title)}</button> <span class="sub">${esc(c.cpe)}</span></li>`)
+          .join("")}</ul>`
+      : "";
+    let list = "";
+    if (item.cpe && item.version && cve.last_run) {
+      list = item.count
+        ? `<p>${esc(this._t("cve_found", { count: item.count, version: item.version }))}</p><ul class="members">${item.cves
+            .map((c) => {
+              const tags = [
+                c.kev ? `<span class="sev error">${esc(this._t("cve_kev"))}</span>` : "",
+                c.cvss != null ? `<span class="badge">CVSS ${esc(c.cvss)}</span>` : "",
+                c.epss != null ? `<span class="sub">${esc(this._t("cve_epss", { pct: (c.epss * 100).toFixed(1) }))}</span>` : "",
+              ].join(" ");
+              return `<li><div><a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(c.id)}" target="_blank" rel="noreferrer">${esc(c.id)}</a> ${tags}</div><div class="sub">${esc(c.summary)}</div></li>`;
+            })
+            .join("")}</ul>`
+        : `<p class="sub">${esc(this._t("cve_clean", { version: item.version }))}</p>`;
+    }
+    return `${head}${product}${pick}${list}${input}${status}`;
   }
 
   _navigate(path) {
@@ -1488,7 +1676,7 @@ class HomeCMDBPanel extends HTMLElement {
       <div class="detail-head">
         <div>
           <h2>${esc(ci.name)}</h2>
-          <div class="sub">${esc(this._className(ci.ci_class))} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
+          <div class="sub">${esc(this._className(ci.ci_class))}${ci.class_reason ? ` <span class="badge" title="${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))}">?</span>` : ""}${ci.stale ? ` <span class="badge" title="${esc(this._t("stale_title"))}">${esc(this._t("stale"))}</span>` : ""} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
         </div>
         <button class="icon" data-action="close" title="${esc(this._t("close"))}">✕</button>
       </div>
@@ -1511,6 +1699,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_area", ci.area, "area")}
         ${field("f_floor", ci.floor)}
         ${field("f_labels", ci.labels)}
+        ${ci.class_reason ? `<dt>${esc(this._t("class"))}</dt><dd>${esc(this._className(ci.ci_class))} <span class="sub">(${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))})</span></dd>` : ""}
         ${field("f_first_seen", this._absolute(ci.first_seen))}
         ${field("f_ci_id", ci.ci_id)}
       </dl>
@@ -1518,12 +1707,14 @@ class HomeCMDBPanel extends HTMLElement {
       <dl>
         ${field("f_ip", ci.ip_addresses)}
         ${field("f_hostname", ci.hostname)}
+        ${field("f_transport", ci.transport ? this._t(`tr_${ci.transport}`) : null)}
         ${field("f_connection", ci.connection_type ? [this._t(`conn_${ci.connection_type}`), ci.wifi_band].filter(Boolean).join(" · ") : null)}
         ${field("f_wifi_network", ci.wifi_network ? (TEXT.en[`net_${ci.wifi_network}`] ? this._t(`net_${ci.wifi_network}`) : ci.wifi_network) : null)}
         ${ap ? `<dt>${esc(this._t("f_access_point"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(ap.ci_id)}">${esc(ap.name)}</button></dd>` : ""}
         ${field("f_interfaces", ci.interfaces.map((i) => `${i.kind}: ${i.address}`))}
         ${field("col_last_seen", this._absolute(ci.last_seen))}
       </dl>
+      ${this._cveSection(ci)}
       <h3>${esc(this._t("section_ha"))}</h3>
       <dl>
         ${field("f_present", this._t(ci.present_in_ha && ci.ha_device_id ? "yes" : "no"))}

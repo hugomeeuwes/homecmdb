@@ -2,8 +2,11 @@
 
 Uses read-only endpoints only. Needed privileges for the API user:
 "Lobby: Dashboard", "Diagnostics: ARP Table" and the leases page of the
-DHCP server in use (ISC DHCPv4, Kea DHCPv4 or Dnsmasq). DHCP servers that
-are not installed or not permitted are skipped silently.
+DHCP server in use ("Status: DHCP leases" or, from 26.1, "Services: ISC
+DHCPv4: Leases"; "Services: DHCP: Kea(v4)"; "Services: Dnsmasq DNS/DHCP:
+Settings"). DHCP servers that are not installed or not permitted are
+skipped silently. A key with more rights (root) is reported as a problem
+with advice to make a read-only user.
 """
 
 from __future__ import annotations
@@ -33,6 +36,16 @@ CONF_API_KEY = "api_key"
 CONF_API_SECRET = "api_secret"
 
 TIMEOUT = aiohttp.ClientTimeout(total=20)
+
+#: Read-only pages HomeCMDB does not use, with the privilege that opens them.
+#: If the key can read one, the API user has more rights than needed.
+EXCESS_PROBES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "Firewall: Rules",
+        ("/api/firewall/filter/search_rule", "/api/firewall/filter/searchRule"),
+    ),
+    ("System: Status", ("/api/core/system/status",)),
+)
 
 # Newer firmware (25.7+) uses snake_case actions, older firmware camelCase.
 SYSTEM_INFO_PATHS = (
@@ -132,6 +145,23 @@ class OPNsenseAdapter(RouterAdapter):
             firmware=firmware,
             configuration_url=self.base_url,
         )
+
+    async def async_excess_privileges(self) -> list[str]:
+        """Probe a few harmless read-only pages that HomeCMDB never needs.
+
+        A key that can read them belongs to a user with more rights than
+        needed (often root, or a user with "All pages").
+        """
+        found: list[str] = []
+        for privilege, paths in EXCESS_PROBES:
+            try:
+                await self._get_first(paths)
+            except _NotAvailable:
+                continue
+            except AdapterError:
+                return []  # cannot tell now; try again later
+            found.append(privilege)
+        return found
 
     async def async_get_clients(self) -> dict[str, NetworkClient]:
         """Merge ARP table and DHCP leases into one client per MAC."""

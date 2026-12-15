@@ -22,6 +22,7 @@ CI_COLUMNS = [
     "ci_id",
     "name",
     "ci_class",
+    "class_reason",
     "manufacturer",
     "model",
     "firmware",
@@ -36,6 +37,7 @@ CI_COLUMNS = [
     "online",
     "last_seen",
     "first_seen",
+    "transport",
     "connection_type",
     "access_point",
     "wifi_band",
@@ -45,6 +47,7 @@ CI_COLUMNS = [
     "in_network",
     "manual",
     "disabled",
+    "stale",
     "ha_device_id",
     "configuration_url",
 ]

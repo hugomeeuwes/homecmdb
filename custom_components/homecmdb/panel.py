@@ -15,6 +15,8 @@ PANEL_URL_PATH = DOMAIN
 PANEL_ELEMENT = "homecmdb-panel"
 STATIC_URL = f"/{DOMAIN}_static"
 DATA_STATIC_REGISTERED = f"{DOMAIN}_static_registered"
+DATA_CARD_REGISTERED = f"{DOMAIN}_card_registered"
+CARD_FILE = "homecmdb-card.js"
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 
 
@@ -26,10 +28,18 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             [StaticPathConfig(STATIC_URL, str(FRONTEND_DIR), cache_headers=False)]
         )
         hass.data[DATA_STATIC_REGISTERED] = True
+    integration = await async_get_integration(hass, DOMAIN)
+    if not hass.data.get(DATA_CARD_REGISTERED) and (
+        frontend.DATA_EXTRA_MODULE_URL in hass.data
+    ):
+        # The dashboard card loads on every dashboard (like a resource).
+        frontend.add_extra_js_url(
+            hass, f"{STATIC_URL}/{CARD_FILE}?v={integration.version}"
+        )
+        hass.data[DATA_CARD_REGISTERED] = True
 
     if PANEL_URL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
         return
-    integration = await async_get_integration(hass, DOMAIN)
     await panel_custom.async_register_panel(
         hass,
         webcomponent_name=PANEL_ELEMENT,

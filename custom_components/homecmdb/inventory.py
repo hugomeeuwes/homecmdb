@@ -36,6 +36,7 @@ from .const import (
     CLASS_UNKNOWN,
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
+    CONF_STALE_ACTION,
     DOMAIN,
     HASSIO_SPECIAL,
     INTEGRATION_CLASS_MAP,
@@ -45,14 +46,18 @@ from .const import (
     REL_PART_OF,
     REL_RUNS_ON,
     SAVE_DELAY,
+    SOURCE_GUESS,
     SOURCE_HA,
     SOURCE_MANUAL,
     SOURCE_ROUTER,
     SOURCE_WIFI,
+    STALE_REMOVE,
     STORAGE_KEY,
     STORAGE_VERSION,
     scan_interval,
+    stale_days,
 )
+from .guess import guess_class
 from .models import ConfigurationItem, Interface, Member, Relationship, Suggestion
 from .proxmox import (
     DOMAIN_PROXMOX,
@@ -123,6 +128,34 @@ def classify(
     return CLASS_HARDWARE
 
 
+def classify_with_reason(
+    domains: list[str],
+    entry_type: dr.DeviceEntryType | None,
+    identifiers: set[tuple[str, str]],
+    entity_domains: set[str],
+    model: str | None = None,
+    *,
+    name: str | None = None,
+    manufacturer: str | None = None,
+    macs: list[str] | None = None,
+) -> tuple[str, str | None]:
+    """Class plus, when only a generic guess helped, the reason of the guess.
+
+    The integration and entity rules come first. Only when they fall back to
+    plain hardware do the generic hints (model, name, vendor) get a say.
+    """
+    ci_class = classify(domains, entry_type, identifiers, entity_domains, model)
+    if ci_class != CLASS_HARDWARE:
+        return ci_class, None
+    if any(d == "hassio" for d, _ in identifiers) or proxmox_kind(identifiers, model):
+        return ci_class, None
+    guess = guess_class(hostname=name, vendor=manufacturer, model=model)
+    if guess is None or guess.reason == "random_mac":
+        return ci_class, None
+    # For a Home Assistant device the "host name" is its device name.
+    return guess.ci_class, "name" if guess.reason == "hostname" else guess.reason
+
+
 def capabilities(entries: list[er.RegistryEntry]) -> list[str]:
     """Derive what can be done with a device from its entities."""
     caps: set[str] = set()
@@ -164,6 +197,43 @@ USB_STICK_DOMAINS = frozenset(
 )
 
 
+#: Integrations whose devices are Thread border routers.
+THREAD_BORDER_ROUTER_DOMAINS = frozenset({"otbr", "thread"})
+_ZIGBEE_DOMAINS = frozenset({"zha", "deconz", "zigbee2mqtt"})
+_ZWAVE_DOMAINS = frozenset({"zwave_js", "zwave_me"})
+
+
+def radio_transport(
+    domains: list[str],
+    interfaces: list[Interface],
+    entities: list[er.RegistryEntry],
+) -> tuple[str | None, str | None]:
+    """How a device talks: thread / wifi / zigbee / zwave / bluetooth.
+
+    Uses generic diagnostics: entities whose translation key names Thread or
+    wifi diagnostics (Matter reports these per device), radio addresses and
+    radio integrations. Returns the transport and, for Thread, the entity
+    with the Thread network name. Wifi or ethernet from an access point
+    system is filled in later.
+    """
+    keys = {e.translation_key or "" for e in entities}
+    if any(k.startswith("thread_") for k in keys):
+        name_entity = next(
+            (e for e in entities if e.translation_key == "thread_network_name"), None
+        )
+        return "thread", name_entity.entity_id if name_entity else ""
+    if any(k.startswith("wifi_") for k in keys):
+        return "wifi", None
+    kinds = {i.kind for i in interfaces}
+    if "zigbee" in kinds or (domains and domains[0] in _ZIGBEE_DOMAINS):
+        return "zigbee", None
+    if domains and domains[0] in _ZWAVE_DOMAINS:
+        return "zwave", None
+    if kinds == {"bluetooth"}:
+        return "bluetooth", None
+    return None, None
+
+
 class InventoryManager:
     """Keeps the CI inventory in sync with the HA registries."""
 
@@ -188,6 +258,10 @@ class InventoryManager:
         self.wifi: WifiSnapshot | None = None
         self._dirty = False
         self.router: Any = None  # RouterCoordinator when a router is set up
+        self.router_ci_id: str | None = None
+        self.cve: Any = None  # CveChecker when the vulnerability module is on
+        # CI id -> entity with the name of the Thread network it is in.
+        self._thread_entities: dict[str, str] = {}
         self._unsubs: list[Callable[[], None]] = []
         self._debouncer = Debouncer(
             hass,
@@ -305,6 +379,7 @@ class InventoryManager:
         }
         cis: dict[str, ConfigurationItem] = {}
         parts: dict[str, _Part] = {}
+        self._thread_entities = {}
 
         for device in dev_reg.devices.values():
             domains = self._device_domains(device)
@@ -412,6 +487,8 @@ class InventoryManager:
         for ci_id, record in self._records.items():
             if ci_id in cis or "mac" in record or "router" in record:
                 continue
+            if "thread_network" in record:
+                continue
             if "proxmox_host" in record:
                 continue
             if record.get("manual"):
@@ -434,14 +511,87 @@ class InventoryManager:
         self._merge_proxmox(dev_reg, now)
         self._link_home_assistant(dev_reg)
         self._link_extra_interfaces()
+        self._link_thread(now)
         self._merge_manual()
         self._add_manual_relations()
         self._clean_names()
+        self._mark_stale(now)
         if self._dirty:
             # Only structural changes are saved right away; last_seen and
             # similar volatile data is written on shutdown (storage-friendly).
             self._dirty = False
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    def _mark_stale(self, now: str) -> None:
+        """Hide or forget items that have been gone longer than the setting.
+
+        Gone means: a network-only item that is not online (since its last
+        sighting), or an item whose Home Assistant device was removed (since
+        that was noticed). Items that are only hidden come back by
+        themselves when they show up again. "Forget" only deletes items
+        without anything entered by hand (overrides, merges, relations);
+        those are hidden instead, so no work is lost.
+        """
+        days = stale_days(self.entry.options)
+        if not days:
+            for ci in self.cis.values():
+                ci.stale = False
+            return
+        limit = dt_util.parse_datetime(now) - timedelta(days=days)
+        forget = self.entry.options.get(CONF_STALE_ACTION) == STALE_REMOVE
+        in_manual_relation = {c for rel in self._manual_relations for c in rel[::2]}
+        removed: set[str] = set()
+        for ci_id, ci in self.cis.items():
+            record = self._records.get(ci_id)
+            if record is None or record.get("manual") or record.get("router"):
+                continue
+            if "thread_network" in record:
+                continue
+            if ci.ha_device_id:
+                gone = not ci.present_in_ha
+                if not gone:
+                    if record.pop("gone_since", None):
+                        self._dirty = True
+                    continue
+                if "gone_since" not in record:
+                    record["gone_since"] = now
+                    self._dirty = True
+                since = record["gone_since"]
+            elif "mac" in record:
+                if ci.online:
+                    continue
+                since = ci.last_seen or record.get("last_seen") or ci.first_seen
+            else:
+                continue
+            seen = dt_util.parse_datetime(since)
+            if seen is None or seen > limit:
+                continue
+            ci.stale = True
+            if (
+                forget
+                and not record.get("overrides")
+                and ci_id not in self._group_members
+                and ci_id not in in_manual_relation
+                and not any(ci_id in link for link in self._links | self._splits)
+            ):
+                removed.add(ci_id)
+        if not removed:
+            return
+        for ci_id in removed:
+            del self.cis[ci_id]
+            del self._records[ci_id]
+        self.relationships = [
+            r
+            for r in self.relationships
+            if r.from_ci not in removed and r.to_ci not in removed
+        ]
+        self.suggestions = [
+            s
+            for s in self.suggestions
+            if s.ci_a not in removed and s.ci_b not in removed
+        ]
+        self._dirty = True
+        _LOGGER.info("Forgot %d items that were gone for %d days", len(removed), days)
 
     def _clean_names(self) -> None:
         """Drop control characters and extra spaces that some devices send
@@ -532,13 +682,7 @@ class InventoryManager:
             "name": pick(lambda p: p.device.name_by_user)
             or pick(lambda p: p.device.name)
             or first.device.id,
-            "ci_class": classify(
-                domains,
-                dr.DeviceEntryType.SERVICE if all_service else None,
-                identifiers,
-                entity_domains,
-                pick(lambda p: p.device.model),
-            ),
+            "ci_class": None,  # below
             "manufacturer": pick(lambda p: p.device.manufacturer),
             "model": pick(lambda p: p.device.model),
             "firmware": pick(lambda p: p.device.sw_version),
@@ -547,7 +691,19 @@ class InventoryManager:
             "area": pick(lambda p: p.area),
             "configuration_url": pick(lambda p: p.device.configuration_url),
         }
+        ci_class, class_reason = classify_with_reason(
+            domains,
+            dr.DeviceEntryType.SERVICE if all_service else None,
+            identifiers,
+            entity_domains,
+            values["model"],
+            name=values["name"],
+            manufacturer=values["manufacturer"],
+        )
+        values["ci_class"] = ci_class
         sources = {key: SOURCE_HA for key, val in values.items() if val}
+        if class_reason:
+            sources["ci_class"] = SOURCE_GUESS
         # Overrides of the CI record win; those of other members fill gaps.
         overrides: dict[str, Any] = {}
         for member in [gid, *members]:
@@ -579,6 +735,10 @@ class InventoryManager:
                     )
                 )
 
+        transport, thread_entity = radio_transport(domains, interfaces, entities)
+        if transport == "thread":
+            self._thread_entities[gid] = thread_entity or ""
+
         return ConfigurationItem(
             ci_id=gid,
             first_seen=min(self._records[m]["first_seen"] for m in members + [gid]),
@@ -592,6 +752,8 @@ class InventoryManager:
             disabled=all(p.device.disabled_by is not None for p in parts),
             sources=sources,
             members=member_info,
+            class_reason=class_reason if sources["ci_class"] == SOURCE_GUESS else None,
+            transport=transport,
             **values,
         )
 
@@ -959,6 +1121,7 @@ class InventoryManager:
         # from the router's own integration), recognised by the same web
         # interface address, that CI is the router; otherwise a CI is made.
         router_ci_id: str | None = None
+        self.router_ci_id = None
         if snapshot is not None:
             info = snapshot.router
             values: dict[str, Any] = {
@@ -1003,6 +1166,7 @@ class InventoryManager:
                     **values,
                 )
 
+        self.router_ci_id = router_ci_id
         # Network-only devices, from the snapshot and from earlier runs.
         ci_by_record_mac = {
             rec["mac"]: ci_id for ci_id, rec in self._records.items() if "mac" in rec
@@ -1022,13 +1186,18 @@ class InventoryManager:
                     if val and record.get(key) != val:
                         record[key] = val
                         self._dirty = True
+            guess = guess_class(
+                hostname=record.get("hostname"), vendor=record.get("vendor"), mac=mac
+            )
             values = {
                 "name": record.get("hostname")
                 or (f"{record['vendor']} {mac}" if record.get("vendor") else mac),
-                "ci_class": CLASS_UNKNOWN,
+                "ci_class": guess.ci_class if guess else CLASS_UNKNOWN,
                 "manufacturer": record.get("vendor"),
             }
             sources = {key: SOURCE_ROUTER for key, val in values.items() if val}
+            if guess:
+                sources["ci_class"] = SOURCE_GUESS
             self._apply_overrides(record, values, sources)
             self.cis[ci_id] = ConfigurationItem(
                 ci_id=ci_id,
@@ -1039,6 +1208,9 @@ class InventoryManager:
                 last_seen=record.get("last_seen"),
                 online=False if active else None,
                 sources=sources,
+                class_reason=guess.reason
+                if guess and sources["ci_class"] == SOURCE_GUESS
+                else None,
                 **values,
             )
             ci_by_mac[mac] = ci_id
@@ -1195,6 +1367,71 @@ class InventoryManager:
                         self.relationships.append(
                             Relationship(b.ci_id, a.ci_id, REL_PART_OF, SOURCE_ROUTER)
                         )
+
+    def _link_thread(self, now: str) -> None:
+        """Wifi/ethernet from the access point data; Thread devices in a mesh.
+
+        Thread devices have no IP address on the LAN, so the router never
+        sees them. Each Thread network becomes a CI of its own (by network
+        name), the devices connect to it and it connects to the border
+        router(s) when Home Assistant knows them. Generic: any integration
+        that reports Thread diagnostics (Matter does) takes part.
+        """
+        for ci in self.cis.values():
+            if ci.transport is None and ci.connection_type in ("wired", "wireless"):
+                ci.transport = "ethernet" if ci.connection_type == "wired" else "wifi"
+        if not self._thread_entities:
+            return
+        border_routers = [
+            ci.ci_id
+            for ci in self.cis.values()
+            if ci.present_in_ha
+            and any(d in THREAD_BORDER_ROUTER_DOMAINS for d in ci.integrations)
+        ]
+        has_parent = {r.from_ci for r in self.relationships}
+        net_ids = {
+            rec["thread_network"]: rid
+            for rid, rec in self._records.items()
+            if "thread_network" in rec
+        }
+        for ci_id, entity_id in self._thread_entities.items():
+            ci = self.cis.get(ci_id)
+            if ci is None or ci.stale:
+                continue
+            state = self.hass.states.get(entity_id) if entity_id else None
+            name = (
+                state.state
+                if state and state.state not in ("unknown", "unavailable", "")
+                else "Thread"
+            )
+            net_id = net_ids.get(name)
+            if net_id is None:
+                net_id = net_ids[name] = self._new_record(now, thread_network=name)
+            if net_id not in self.cis:
+                record = self._records[net_id]
+                values: dict[str, Any] = {
+                    "name": f"Thread: {name}" if name != "Thread" else "Thread",
+                    "ci_class": CLASS_NETWORK_DEVICE,
+                }
+                sources: dict[str, str] = {}
+                self._apply_overrides(record, values, sources)
+                self.cis[net_id] = ConfigurationItem(
+                    ci_id=net_id,
+                    first_seen=record["first_seen"],
+                    present_in_ha=False,
+                    transport="thread",
+                    sources=sources,
+                    **values,
+                )
+                for br in border_routers:
+                    self.relationships.append(
+                        Relationship(net_id, br, REL_CONNECTED_TO, SOURCE_HA)
+                    )
+            if ci_id not in has_parent:
+                self.relationships.append(
+                    Relationship(ci_id, net_id, REL_CONNECTED_TO, SOURCE_HA)
+                )
+                has_parent.add(ci_id)
 
     def _ha_ci_for_url(self, url: str | None) -> ConfigurationItem | None:
         """The one present HA CI whose web interface has this URL's host."""

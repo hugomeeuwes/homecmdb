@@ -17,7 +17,9 @@
         "menu_options": {
           "sources": "Inventory sources",
           "router": "Router",
-          "schedule": "Scan schedule"
+          "schedule": "Scan schedule",
+          "cleanup": "Clean up old items",
+          "modules": "Extra modules (internet)"
         }
       },
       "sources": {
@@ -38,7 +40,7 @@
       },
       "router_settings": {
         "title": "{adapter}",
-        "description": "Use an API key of a dedicated read-only user. Needed privileges: 'Lobby: Dashboard', 'Diagnostics: ARP Table' and the leases page of your DHCP server.",
+        "description": "HomeCMDB only reads. So rather than the root key, use a separate user with read-only rights.\n\nFor OPNsense:\n1. System > Access > Users > +: user name e.g. 'homecmdb', turn on 'Generate a scrambled password', login shell 'None'.\n2. Effective Privileges, only: 'Lobby: Dashboard', 'Diagnostics: ARP Table' and the leases page of your DHCP server: 'Status: DHCP leases' (ISC, from 26.1 'Services: ISC DHCPv4: Leases'), 'Services: DHCP: Kea(v4)' or 'Services: Dnsmasq DNS/DHCP: Settings'.\n3. Save, then click + at API keys: a file with key and secret is downloaded. Enter them below.\n\nIf the key has more rights than needed, HomeCMDB reports it as a problem on the router.",
         "data": {
           "url": "URL",
           "api_key": "API key",
@@ -60,6 +62,29 @@
         "data_description": {
           "discovery_interval": "Reads the router's ARP table and DHCP leases and the wifi access points.",
           "check_interval": "Offline devices, new devices, IP address conflicts. Devices count as offline after 15 minutes."
+        }
+      },
+      "cleanup": {
+        "title": "Clean up old items",
+        "description": "Phones, tablets and watches often use a random (private) MAC address per network. That leaves old items that never come back. Choose what happens to items that have been gone for a while: seen only by the router and no longer online, or removed from Home Assistant.",
+        "data": {
+          "stale_days": "Gone after",
+          "stale_action": "What to do"
+        },
+        "data_description": {
+          "stale_days": "After how many days of absence an item counts as old.",
+          "stale_action": "Hiding is safe: the item is kept, comes back by itself when it shows up again and can be shown in the panel with 'Show old items'. Forgetting only deletes items you did nothing with (no own values, merges or relations); the rest is hidden."
+        }
+      },
+      "modules": {
+        "title": "Extra modules",
+        "description": "These modules use the internet and are off by default.\n\nVulnerabilities (CVE): once a day, looks up known vulnerabilities for devices with a manufacturer, model and firmware version, using the NVD (NIST), with CISA KEV (actively exploited) and FIRST EPSS (chance of exploitation). Only product names (manufacturer/model, CPE) and CVE ids leave your network; no names, IP or MAC addresses. Results are kept locally and show up as problems.",
+        "data": {
+          "cve_enabled": "Check vulnerabilities (CVE)",
+          "nvd_api_key": "NVD API key (optional)"
+        },
+        "data_description": {
+          "nvd_api_key": "Without a key the NVD allows 5 requests per 30 seconds, so the first check takes longer. Request a free key at nvd.nist.gov/developers/request-an-api-key."
         }
       }
     },
@@ -95,6 +120,24 @@
         "3600": "Every hour",
         "21600": "Every 6 hours",
         "86400": "Once a day"
+      }
+    },
+    "stale_days": {
+      "options": {
+        "0": "Never",
+        "7": "7 days",
+        "14": "14 days",
+        "30": "30 days",
+        "60": "60 days",
+        "90": "90 days",
+        "180": "180 days",
+        "365": "1 year"
+      }
+    },
+    "stale_action": {
+      "options": {
+        "hide": "Hide (recommended)",
+        "remove": "Forget (delete)"
       }
     }
   }
