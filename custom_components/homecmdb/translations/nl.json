@@ -159,6 +159,18 @@
           "offline_grace": "Hoe lang een apparaat weg moet zijn voordat het als offline telt.",
           "conflict_grace": "De router bewaart ARP-regels tot 20 minuten; korter kan valse conflicten geven."
         }
+      },
+      "connection_pihole": {
+        "title": "Pi-hole",
+        "description": "Voor Pi-hole 6 of nieuwer. HomeCMDB leest de netwerktabel (apparaten die Pi-hole om DNS vragen, met MAC, IPv4- en IPv6-adressen en hostnamen) en logt daarna weer uit. Gebruik een app-wachtwoord (Instellingen, Webinterface / API, App-wachtwoord instellen); laat leeg als je Pi-hole geen wachtwoord heeft. Pi-hole kent geen login met alleen leesrechten.\n\nMet een routerkoppeling bepaalt de router of een apparaat online is; Pi-hole vult alleen adressen aan (zoals IPv6) en apparaten die de router niet laat zien.",
+        "data": {
+          "url": "Adres",
+          "password": "App-wachtwoord",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.2 of https://pi.hole"
+        }
       }
     },
     "error": {
@@ -223,7 +235,8 @@
     "connection_adapter": {
       "options": {
         "proxmox": "Proxmox VE (API-token, alleen lezen)",
-        "tplink_easy_smart": "TP-Link Easy Smart-switch (TL-SG108E, ...)"
+        "tplink_easy_smart": "TP-Link Easy Smart-switch (TL-SG108E, ...)",
+        "pihole": "Pi-hole 6 (netwerktabel, ook IPv6)"
       }
     },
     "rules": {

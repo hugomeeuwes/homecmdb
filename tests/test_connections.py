@@ -111,6 +111,8 @@ def _mock_router(aioclient_mock: AiohttpClientMocker) -> None:
         json={"name": "fw-a.home.arpa", "versions": ["OPNsense 25.7.9-amd64"]},
     )
     aioclient_mock.get(f"{ROUTER_URL}/api/diagnostics/interface/search_arp", json=ARP)
+    aioclient_mock.get(f"{ROUTER_URL}/api/diagnostics/interface/search_ndp", status=404)
+    aioclient_mock.get(f"{ROUTER_URL}/api/diagnostics/interface/searchNdp", status=404)
     aioclient_mock.get(f"{ROUTER_URL}/api/kea/leases4/search", json={"rows": []})
 
 
@@ -366,6 +368,8 @@ async def test_router_privilege_test(
     for path in (
         "/api/diagnostics/interface/search_arp",
         "/api/diagnostics/interface/searchArp",
+        "/api/diagnostics/interface/search_ndp",
+        "/api/diagnostics/interface/searchNdp",
         "/api/firewall/filter/search_rule",
         "/api/firewall/filter/searchRule",
         "/api/core/system/status",

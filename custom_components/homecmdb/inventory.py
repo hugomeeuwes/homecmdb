@@ -26,6 +26,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .adapters import NetworkClient, NetworkSnapshot, normalize_mac
+from .adapters.devices import KIND_NEIGHBORS
 from .connection_merge import ConnectionMergeMixin
 from .const import (
     CI_CLASSES,
@@ -81,6 +82,17 @@ from .reconcile import NEAR_MAC_DISTANCE, Fragment, pair, reconcile
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _ip_sort_key(ip: str) -> tuple[int, int]:
+    """IPv4 first, then IPv6 global, then IPv6 link-local; order kept."""
+    try:
+        addr = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return (3, 0)
+    if addr.version == 4:
+        return (0, 0)
+    return (2, 0) if addr.is_link_local else (1, 0)
 
 SIGNAL_INVENTORY_UPDATED = f"{DOMAIN}_inventory_updated"
 # Record keys of CIs made from a connection's data.
@@ -1197,8 +1209,9 @@ class InventoryManager(ConnectionMergeMixin):
         """
         snapshot = self.network
         wifi = self.wifi
-        active = snapshot is not None or wifi is not None
-        clients = self._network_clients(snapshot, wifi)
+        neighbors = self._neighbor_sources()
+        active = snapshot is not None or wifi is not None or bool(neighbors)
+        clients = self._network_clients(snapshot, wifi, neighbors)
 
         ci_by_mac: dict[str, str] = {}
         # Present HA devices first, so they win over removed ones.
@@ -1432,9 +1445,16 @@ class InventoryManager(ConnectionMergeMixin):
 
     @staticmethod
     def _network_clients(
-        snapshot: NetworkSnapshot | None, wifi: WifiSnapshot | None
+        snapshot: NetworkSnapshot | None,
+        wifi: WifiSnapshot | None,
+        neighbors: list[dict[str, NetworkClient]] | None = None,
     ) -> dict[str, NetworkClient]:
-        """Router clients plus wifi clients, per MAC (router data first)."""
+        """Router, wifi and neighbour clients per MAC (router data first).
+
+        Neighbour sources (a DNS server's network table) add addresses, also
+        IPv6. Whether a device is online they only decide when there is no
+        router: the router's ARP table is the better judge.
+        """
         clients = {
             mac: replace(
                 c,
@@ -1447,7 +1467,28 @@ class InventoryManager(ConnectionMergeMixin):
         for mac, wc in (wifi.clients if wifi else {}).items():
             client = clients.setdefault(mac, NetworkClient(mac=mac))
             client.merge(ip=wc.ip, hostname=wc.name, online=wc.online, seen_in="wifi")
+        for source in neighbors or []:
+            for mac, nc in source.items():
+                client = clients.setdefault(mac, NetworkClient(mac=mac))
+                for ip in nc.ips:
+                    client.merge(
+                        ip=ip,
+                        hostname=nc.hostname,
+                        vendor=nc.vendor,
+                        online=snapshot is None and ip in (nc.active_ips or []),
+                        seen_in=nc.seen_in[0] if nc.seen_in else "neighbors",
+                    )
+        for client in clients.values():
+            client.ips.sort(key=_ip_sort_key)
         return clients
+
+    def _neighbor_sources(self) -> list[dict[str, NetworkClient]]:
+        """Clients of connections that list neighbours (e.g. Pi-hole)."""
+        return [
+            data.clients
+            for _conn_id, coordinator in sorted(self.connections.items())
+            if (data := coordinator.data) is not None and data.kind == KIND_NEIGHBORS
+        ]
 
     def _merge_wifi(self, wifi: WifiSnapshot, ci_by_mac: dict[str, str]) -> None:
         """Add access point, band and network to CIs; link them to their AP.
