@@ -42,8 +42,12 @@ class ConfigurationItemCountSensor(SensorEntity):
 
     @property
     def native_value(self) -> int:
-        """Return the number of CIs that are still present in HA."""
-        return sum(1 for ci in self._manager.cis.values() if ci.present_in_ha)
+        """Return the number of CIs present in HA or seen by the router."""
+        return sum(
+            1
+            for ci in self._manager.cis.values()
+            if ci.present_in_ha or ci.present_in_network
+        )
 
     async def async_added_to_hass(self) -> None:
         """Update when the inventory changes."""

@@ -13,6 +13,13 @@
   "options": {
     "step": {
       "init": {
+        "title": "HomeCMDB",
+        "menu_options": {
+          "sources": "Inventory sources",
+          "router": "Router"
+        }
+      },
+      "sources": {
         "title": "Inventory sources",
         "data": {
           "excluded_integrations": "Integrations to leave out"
@@ -20,13 +27,46 @@
         "data_description": {
           "excluded_integrations": "Devices that only come from these integrations are not added to the inventory."
         }
+      },
+      "router": {
+        "title": "Router",
+        "description": "Optional: read the ARP table and DHCP leases from your router to find devices Home Assistant does not know, with their IP address and online status. HomeCMDB also works without a router.",
+        "data": {
+          "adapter": "Router type"
+        }
+      },
+      "router_settings": {
+        "title": "{adapter}",
+        "description": "Use an API key of a dedicated read-only user. Needed privileges: 'Lobby: Dashboard', 'Diagnostics: ARP Table' and the leases page of your DHCP server.",
+        "data": {
+          "url": "URL",
+          "api_key": "API key",
+          "api_secret": "API secret",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example https://192.168.1.1",
+          "verify_ssl": "Leave off for the router's default self-signed certificate."
+        }
       }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the router.",
+      "invalid_auth": "The router rejected the API key or the user lacks privileges."
     }
   },
   "entity": {
     "sensor": {
       "configuration_items": {
         "name": "Configuration items"
+      }
+    }
+  },
+  "selector": {
+    "adapter": {
+      "options": {
+        "none": "No router",
+        "opnsense": "OPNsense"
       }
     }
   }

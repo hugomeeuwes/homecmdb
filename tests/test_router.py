@@ -1,0 +1,255 @@
+"""Tests for the router adapter interface, the OPNsense adapter and merging."""
+
+from unittest.mock import patch
+
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMocker,
+)
+
+from custom_components.homecmdb.adapters import (
+    NetworkClient,
+    NetworkSnapshot,
+    RouterInfo,
+    normalize_mac,
+)
+from custom_components.homecmdb.const import DOMAIN
+
+URL = "https://192.168.1.1"
+ROUTER = {
+    "adapter": "opnsense",
+    "url": URL,
+    "api_key": "key",
+    "api_secret": "secret",
+    "verify_ssl": False,
+}
+
+SYSTEM_INFO = {
+    "name": "fw.home.arpa",
+    "versions": ["OPNsense 25.7.9-amd64", "FreeBSD 14.3-RELEASE-p5"],
+}
+ARP = {
+    "rows": [
+        {
+            "mac": "AA:AA:AA:00:00:01",
+            "ip": "192.168.1.20",
+            "intf": "igb1",
+            "intf_description": "LAN",
+            "hostname": "nas.home.arpa",
+            "manufacturer": "Synology",
+            "expired": False,
+        },
+        {
+            "mac": "aa:aa:aa:00:00:02",
+            "ip": "192.168.1.30",
+            "intf_description": "LAN",
+            "hostname": "",
+            "manufacturer": "Espressif",
+            "expired": False,
+        },
+    ],
+    "total": 2,
+}
+KEA = {
+    "rows": [
+        {
+            "address": "192.168.1.40",
+            "hwaddr": "aa:aa:aa:00:00:03",
+            "hostname": "printer",
+            "if_descr": "LAN",
+        },
+        {
+            "address": "192.168.1.30",
+            "hwaddr": "aa:aa:aa:00:00:02",
+            "hostname": "tuya-plug",
+            "if_descr": "LAN",
+            "is_reserved": "1",
+        },
+    ]
+}
+
+
+def _mock_opnsense(aioclient_mock: AiohttpClientMocker) -> None:
+    aioclient_mock.get(
+        f"{URL}/api/diagnostics/system/system_information", json=SYSTEM_INFO
+    )
+    aioclient_mock.get(f"{URL}/api/diagnostics/interface/search_arp", json=ARP)
+    # Old-style ISC and dnsmasq are not installed on this router.
+    aioclient_mock.get(f"{URL}/api/dhcpv4/leases/search_lease", status=404)
+    aioclient_mock.get(f"{URL}/api/dhcpv4/leases/searchLease", status=404)
+    aioclient_mock.get(f"{URL}/api/dnsmasq/leases/search", status=403)
+    aioclient_mock.get(f"{URL}/api/kea/leases4/search", json=KEA)
+
+
+def test_normalize_mac() -> None:
+    """MACs in any notation become lower-case colon form."""
+    assert normalize_mac("AA-BB-CC-DD-EE-FF") == "aa:bb:cc:dd:ee:ff"
+    assert normalize_mac("aabb.ccdd.eeff") == "aa:bb:cc:dd:ee:ff"
+    assert normalize_mac("(incomplete)") is None
+    assert normalize_mac(None) is None
+
+
+async def test_opnsense_adapter(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """ARP and leases from whichever DHCP server exists are merged per MAC."""
+    from custom_components.homecmdb.router import create_adapter
+
+    _mock_opnsense(aioclient_mock)
+    snapshot = await create_adapter(hass, ROUTER).async_get_snapshot()
+
+    assert snapshot.router.name == "fw.home.arpa"
+    assert snapshot.router.firmware == "25.7.9"
+    clients = snapshot.clients
+    assert set(clients) == {
+        "aa:aa:aa:00:00:01",
+        "aa:aa:aa:00:00:02",
+        "aa:aa:aa:00:00:03",
+    }
+    nas = clients["aa:aa:aa:00:00:01"]
+    assert nas.online and nas.ips == ["192.168.1.20"] and nas.vendor == "Synology"
+    plug = clients["aa:aa:aa:00:00:02"]
+    assert plug.hostname == "tuya-plug"
+    assert plug.static_lease and plug.seen_in == ["arp", "dhcp"]
+    printer = clients["aa:aa:aa:00:00:03"]
+    assert not printer.online and printer.ips == ["192.168.1.40"]
+
+
+async def test_opnsense_auth_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A rejected key is reported as an auth error in the options flow."""
+    aioclient_mock.get(f"{URL}/api/diagnostics/system/system_information", status=401)
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "router"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"adapter": "opnsense"}
+    )
+    assert result["step_id"] == "router_settings"
+    settings = {k: v for k, v in ROUTER.items() if k != "adapter"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], settings
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+
+
+async def test_router_options_and_merge(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, hass_storage
+) -> None:
+    """Configuring OPNsense enriches HA devices and adds unknown devices."""
+    _mock_opnsense(aioclient_mock)
+    dev_reg = dr.async_get(hass)
+    syn = MockConfigEntry(domain="synology_dsm")
+    syn.add_to_hass(hass)
+    nas = dev_reg.async_get_or_create(
+        config_entry_id=syn.entry_id,
+        identifiers={("synology_dsm", "nas")},
+        connections={(dr.CONNECTION_NETWORK_MAC, "aa:aa:aa:00:00:01")},
+        name="NAS",
+    )
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "router"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"adapter": "opnsense"}
+    )
+    settings = {k: v for k, v in ROUTER.items() if k != "adapter"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], settings
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["router"] == ROUTER
+    await hass.async_block_till_done()  # entry reloads with the router
+
+    manager = entry.runtime_data
+    assert manager.router is not None
+    cis = list(manager.cis.values())
+    by_mac = {i.address: c for c in cis for i in c.interfaces if i.kind == "mac"}
+
+    nas_ci = by_mac["aa:aa:aa:00:00:01"]
+    assert nas_ci.ha_device_id == nas.id
+    assert nas_ci.ip_addresses == ["192.168.1.20"]
+    assert nas_ci.online is True and nas_ci.last_seen
+
+    plug_ci = by_mac["aa:aa:aa:00:00:02"]
+    assert plug_ci.ha_device_id is None
+    assert plug_ci.ci_class == "unknown"
+    assert plug_ci.name == "tuya-plug"
+    assert plug_ci.manufacturer == "Espressif"
+    assert plug_ci.present_in_network
+
+    router_ci = next(c for c in cis if c.model == "OPNsense")
+    assert router_ci.firmware == "25.7.9"
+    rels = {(r.from_ci, r.to_ci) for r in manager.relationships}
+    assert (plug_ci.ci_id, router_ci.ci_id) in rels
+    assert (nas_ci.ci_id, router_ci.ci_id) in rels
+
+    # 1 HA device + router + 2 network-only devices
+    assert hass.states.get("sensor.homecmdb_configuration_items").state == "4"
+
+    # Network-only devices survive a restart, also when the router is down.
+    plug_id = plug_ci.ci_id
+    manager.async_set_override(plug_id, "name", "Stekker keuken")
+    with patch(
+        "custom_components.homecmdb.router.RouterCoordinator._async_update_data",
+        side_effect=__import__(
+            "homeassistant.helpers.update_coordinator", fromlist=["UpdateFailed"]
+        ).UpdateFailed("down"),
+    ):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    kept = entry.runtime_data.cis[plug_id]
+    assert kept.name == "Stekker keuken"
+    assert kept.online is None  # unknown: no router data yet
+    assert hass_storage["homecmdb.inventory"]["data"]["records"][plug_id]["mac"] == (
+        "aa:aa:aa:00:00:02"
+    )
+
+
+async def test_ha_device_takes_over_network_only_device(hass: HomeAssistant) -> None:
+    """When HA learns a MAC the router found earlier, the CIs are merged."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+
+    mac = "aa:aa:aa:00:00:09"
+    snapshot = NetworkSnapshot(
+        router=RouterInfo(name="router"),
+        clients={mac: NetworkClient(mac=mac, ips=["192.168.1.9"], online=True)},
+    )
+    manager.async_set_network(snapshot)
+    found = next(c for c in manager.cis.values() if c.ci_class == "unknown")
+    manager.async_set_override(found.ci_id, "area", "Zolder")
+
+    src = MockConfigEntry(domain="esphome")
+    src.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=src.entry_id,
+        identifiers={("esphome", "x")},
+        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+        name="ESP",
+    )
+    manager.async_rebuild()
+    assert found.ci_id not in manager.cis
+    ci = next(c for c in manager.cis.values() if c.ha_device_id == device.id)
+    assert ci.area == "Zolder"
+    assert ci.ip_addresses == ["192.168.1.9"]
+    assert ci.first_seen == found.first_seen

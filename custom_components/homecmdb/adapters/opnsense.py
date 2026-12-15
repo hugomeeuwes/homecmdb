@@ -1,0 +1,196 @@
+"""OPNsense router adapter (REST API with an API key and secret).
+
+Uses read-only endpoints only. Needed privileges for the API user:
+"Lobby: Dashboard", "Diagnostics: ARP Table" and the leases page of the
+DHCP server in use (ISC DHCPv4, Kea DHCPv4 or Dnsmasq). DHCP servers that
+are not installed or not permitted are skipped silently.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from typing import Any, ClassVar
+
+import aiohttp
+import voluptuous as vol
+
+from .base import (
+    CONF_VERIFY_SSL,
+    AdapterAuthError,
+    AdapterError,
+    NetworkClient,
+    RouterAdapter,
+    RouterInfo,
+    normalize_mac,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+CONF_URL = "url"
+CONF_API_KEY = "api_key"
+CONF_API_SECRET = "api_secret"
+
+TIMEOUT = aiohttp.ClientTimeout(total=20)
+
+# Newer firmware (25.7+) uses snake_case actions, older firmware camelCase.
+SYSTEM_INFO_PATHS = (
+    "/api/diagnostics/system/system_information",
+    "/api/diagnostics/system/systemInformation",
+)
+ARP_PATHS = (
+    "/api/diagnostics/interface/search_arp",
+    "/api/diagnostics/interface/searchArp",
+)
+# One entry per DHCP server; the first path that exists is used.
+DHCP_LEASE_PATHS = (
+    ("/api/dhcpv4/leases/search_lease", "/api/dhcpv4/leases/searchLease"),
+    ("/api/kea/leases4/search",),
+    ("/api/dnsmasq/leases/search",),
+)
+
+_VERSION_RE = re.compile(r"OPNsense\s+(\S+?)(?:-\w+)?$")
+
+
+class _NotAvailable(Exception):
+    """Endpoint does not exist or the API user may not use it."""
+
+
+class OPNsenseAdapter(RouterAdapter):
+    """Read router identity, ARP table and DHCP leases from OPNsense."""
+
+    adapter_type: ClassVar[str] = "opnsense"
+    name: ClassVar[str] = "OPNsense"
+
+    @classmethod
+    def options_schema(cls, defaults: dict[str, Any]) -> vol.Schema:
+        """URL, API key/secret and certificate check."""
+        return vol.Schema(
+            {
+                vol.Required(CONF_URL, default=defaults.get(CONF_URL, "https://")): str,
+                vol.Required(CONF_API_KEY, default=defaults.get(CONF_API_KEY, "")): str,
+                vol.Required(
+                    CONF_API_SECRET, default=defaults.get(CONF_API_SECRET, "")
+                ): str,
+                vol.Required(
+                    CONF_VERIFY_SSL, default=defaults.get(CONF_VERIFY_SSL, False)
+                ): bool,
+            }
+        )
+
+    @property
+    def base_url(self) -> str:
+        """The router URL without trailing slash."""
+        return str(self.config[CONF_URL]).rstrip("/")
+
+    async def _get(self, path: str) -> Any:
+        try:
+            async with self.session.get(
+                self.base_url + path,
+                auth=aiohttp.BasicAuth(
+                    self.config[CONF_API_KEY], self.config[CONF_API_SECRET]
+                ),
+                timeout=TIMEOUT,
+            ) as resp:
+                if resp.status == 401:
+                    raise AdapterAuthError("OPNsense rejected the API key")
+                if resp.status in (403, 404):
+                    raise _NotAvailable(f"{path}: HTTP {resp.status}")
+                if resp.status != 200:
+                    raise AdapterError(f"{path}: HTTP {resp.status}")
+                return await resp.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise AdapterError(f"{path}: {err}") from err
+
+    async def _get_first(self, paths: tuple[str, ...]) -> Any:
+        """GET the first of several equivalent paths that exists."""
+        for path in paths:
+            try:
+                return await self._get(path)
+            except _NotAvailable:
+                continue
+        raise _NotAvailable(paths[0])
+
+    async def async_get_router_info(self) -> RouterInfo:
+        """Return the router's identity."""
+        try:
+            data = await self._get_first(SYSTEM_INFO_PATHS)
+        except _NotAvailable as err:
+            raise AdapterAuthError(
+                "API user lacks the 'Lobby: Dashboard' privilege"
+            ) from err
+        firmware = None
+        for line in data.get("versions") or []:
+            if match := _VERSION_RE.match(str(line).strip()):
+                firmware = match.group(1)
+                break
+        return RouterInfo(
+            name=data.get("name") or "OPNsense",
+            manufacturer="Deciso",
+            model="OPNsense",
+            firmware=firmware,
+            configuration_url=self.base_url,
+        )
+
+    async def async_get_clients(self) -> dict[str, NetworkClient]:
+        """Merge ARP table and DHCP leases into one client per MAC."""
+        clients: dict[str, NetworkClient] = {}
+
+        def client_for(mac: str | None) -> NetworkClient | None:
+            mac = normalize_mac(mac)
+            if mac is None:
+                return None
+            return clients.setdefault(mac, NetworkClient(mac=mac))
+
+        results = await asyncio.gather(
+            self._safe_rows(ARP_PATHS),
+            *(self._safe_rows(paths) for paths in DHCP_LEASE_PATHS),
+        )
+        arp_rows, *lease_sets = results
+
+        for row in arp_rows:
+            if (client := client_for(row.get("mac"))) is None:
+                continue
+            hostname = row.get("hostname")
+            client.merge(
+                ip=row.get("ip"),
+                hostname=None if hostname in ("?", "") else hostname,
+                vendor=row.get("manufacturer"),
+                interface=row.get("intf_description") or row.get("intf"),
+                online=not _truthy(row.get("expired")),
+                seen_in="arp",
+            )
+
+        for rows in lease_sets:
+            for row in rows:
+                static = row.get("type") == "static" or _truthy(row.get("is_reserved"))
+                if row.get("state") in ("expired", "free") and not static:
+                    continue
+                if (client := client_for(row.get("mac") or row.get("hwaddr"))) is None:
+                    continue
+                client.merge(
+                    ip=row.get("address"),
+                    hostname=row.get("hostname"),
+                    vendor=row.get("man"),
+                    interface=row.get("if_descr") or row.get("if"),
+                    online=row.get("status") == "online",
+                    static_lease=static,
+                    seen_in="dhcp",
+                )
+        return clients
+
+    async def _safe_rows(self, paths: tuple[str, ...]) -> list[dict[str, Any]]:
+        """Rows of a search endpoint, or [] when it is not available."""
+        try:
+            data = await self._get_first(paths)
+        except _NotAvailable:
+            _LOGGER.debug("Skipping unavailable OPNsense endpoint %s", paths[0])
+            return []
+        if isinstance(data, dict):
+            data = data.get("rows", [])
+        return [row for row in data if isinstance(row, dict)]
+
+
+def _truthy(value: Any) -> bool:
+    return value in (True, 1, "1", "true", "yes")

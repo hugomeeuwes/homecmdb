@@ -11,9 +11,14 @@ STORAGE_VERSION: Final = 1
 SAVE_DELAY: Final = 30  # seconds; batches writes (storage profiles come later)
 
 CONF_EXCLUDED_INTEGRATIONS: Final = "excluded_integrations"
+CONF_ROUTER: Final = "router"
+CONF_ADAPTER: Final = "adapter"
+ADAPTER_NONE: Final = "none"
+ROUTER_SCAN_INTERVAL: Final = 60  # seconds
 
 SOURCE_HA: Final = "home_assistant"
 SOURCE_MANUAL: Final = "manual"
+SOURCE_ROUTER: Final = "router"
 
 # CI classes (layered model: hardware, platforms, software, services).
 CLASS_HARDWARE: Final = "hardware"
@@ -26,6 +31,7 @@ CLASS_VIRTUAL_MACHINE: Final = "virtual_machine"
 CLASS_OPERATING_SYSTEM: Final = "operating_system"
 CLASS_APPLICATION: Final = "application"
 CLASS_SERVICE: Final = "service"
+CLASS_UNKNOWN: Final = "unknown"  # seen on the network, not yet classified
 
 # Relationship types.
 REL_CONNECTED_TO: Final = "connected_to"

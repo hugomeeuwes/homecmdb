@@ -47,6 +47,12 @@ class ConfigurationItem:
     capabilities: list[str] = field(default_factory=list)
     disabled: bool = False
     present_in_ha: bool = True
+    # Network data from a router adapter (None = no adapter configured).
+    ip_addresses: list[str] = field(default_factory=list)
+    hostname: str | None = None
+    online: bool | None = None
+    last_seen: str | None = None
+    present_in_network: bool = False
     # Which source supplied each field; manual values always win.
     sources: dict[str, str] = field(default_factory=dict)
 

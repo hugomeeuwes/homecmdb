@@ -1,0 +1,128 @@
+"""Generic router adapter interface.
+
+A router adapter reads what a router knows about the network (ARP table,
+DHCP leases, its own identity) and returns it in a vendor-neutral shape.
+HomeCMDB works without any adapter; adding support for another router
+means writing one subclass of ``RouterAdapter`` and registering it.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+
+import aiohttp
+import voluptuous as vol
+
+#: Option shared by HTTP-based adapters (self-signed router certificates).
+CONF_VERIFY_SSL = "verify_ssl"
+
+
+class AdapterError(Exception):
+    """The router could not be reached or returned something unexpected."""
+
+
+class AdapterAuthError(AdapterError):
+    """The router rejected the credentials."""
+
+
+def normalize_mac(mac: str | None) -> str | None:
+    """Return a MAC address as lower-case aa:bb:cc:dd:ee:ff, or None."""
+    if not mac:
+        return None
+    hexdigits = "".join(c for c in mac.lower() if c in "0123456789abcdef")
+    if len(hexdigits) != 12:
+        return None
+    return ":".join(hexdigits[i : i + 2] for i in range(0, 12, 2))
+
+
+@dataclass(slots=True)
+class RouterInfo:
+    """Identity of the router itself."""
+
+    name: str
+    manufacturer: str | None = None
+    model: str | None = None
+    firmware: str | None = None
+    mac: str | None = None
+    configuration_url: str | None = None
+
+
+@dataclass(slots=True)
+class NetworkClient:
+    """One device the router knows about, merged over all its sources."""
+
+    mac: str
+    ips: list[str] = field(default_factory=list)
+    hostname: str | None = None
+    vendor: str | None = None
+    interface: str | None = None
+    online: bool = False
+    static_lease: bool = False
+    # Where the router learned about it: "arp", "dhcp".
+    seen_in: list[str] = field(default_factory=list)
+
+    def merge(
+        self,
+        *,
+        ip: str | None = None,
+        hostname: str | None = None,
+        vendor: str | None = None,
+        interface: str | None = None,
+        online: bool = False,
+        static_lease: bool = False,
+        seen_in: str,
+    ) -> None:
+        """Add what one source says about this client."""
+        if ip and ip not in self.ips:
+            self.ips.append(ip)
+        self.hostname = self.hostname or hostname or None
+        self.vendor = self.vendor or vendor or None
+        self.interface = self.interface or interface or None
+        self.online = self.online or online
+        self.static_lease = self.static_lease or static_lease
+        if seen_in not in self.seen_in:
+            self.seen_in.append(seen_in)
+
+
+@dataclass(slots=True)
+class NetworkSnapshot:
+    """Everything one poll of the router returned."""
+
+    router: RouterInfo
+    clients: dict[str, NetworkClient]  # keyed by normalised MAC
+
+
+class RouterAdapter(ABC):
+    """Base class for router adapters."""
+
+    #: Unique key stored in the config entry options, e.g. "opnsense".
+    adapter_type: ClassVar[str]
+    #: Human-readable name shown in the options flow.
+    name: ClassVar[str]
+
+    def __init__(self, session: aiohttp.ClientSession, config: dict[str, Any]) -> None:
+        """Store the HTTP session and the adapter's options."""
+        self.session = session
+        self.config = config
+
+    @classmethod
+    @abstractmethod
+    def options_schema(cls, defaults: dict[str, Any]) -> vol.Schema:
+        """Form fields for the options flow, pre-filled with ``defaults``."""
+
+    @abstractmethod
+    async def async_get_router_info(self) -> RouterInfo:
+        """Return the router's identity. Also used to test the connection."""
+
+    @abstractmethod
+    async def async_get_clients(self) -> dict[str, NetworkClient]:
+        """Return all clients the router knows about, keyed by MAC."""
+
+    async def async_get_snapshot(self) -> NetworkSnapshot:
+        """Return router info and clients in one go."""
+        return NetworkSnapshot(
+            router=await self.async_get_router_info(),
+            clients=await self.async_get_clients(),
+        )
