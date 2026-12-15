@@ -47,7 +47,7 @@ const layoutOptions = (randomize) => ({
   nodeRepulsion: () => 6000,
   idealEdgeLength: () => 50,
   nodeOverlap: 8,
-  numIter: 800,
+  numIter: 400,
   padding: 20,
 });
 
@@ -148,14 +148,26 @@ export class NetworkMap {
       }
     });
     if (changed) {
-      // New nodes start next to their parent; the layout spreads them out.
-      cy.nodes().forEach((node) => {
-        if (node.position("x") !== 0 || node.position("y") !== 0) return;
-        const parent = node.incomers("node").first();
-        if (parent.nonempty()) node.position({ x: parent.position("x") + 5, y: parent.position("y") + 5 });
-      });
       this._structure = structure;
-      this.relayout(first);
+      if (first || this._needsLayout) {
+        this._needsLayout = false;
+        this.relayout(true);
+      } else {
+        // Live updates must not move the map under the user's cursor: new
+        // items are placed next to their parent and nothing else moves.
+        // "Rearrange" lays out everything again.
+        cy.nodes().forEach((node) => {
+          if (node.position("x") !== 0 || node.position("y") !== 0) return;
+          const parent = node.incomers("node").first();
+          const angle = Math.random() * 2 * Math.PI;
+          if (parent.nonempty()) {
+            node.position({
+              x: parent.position("x") + 40 * Math.cos(angle),
+              y: parent.position("y") + 40 * Math.sin(angle),
+            });
+          }
+        });
+      }
     }
     this.select(selected);
   }
@@ -164,6 +176,11 @@ export class NetworkMap {
     if (!this._cy) return;
     this._cy.$(":selected").unselect();
     if (id) this._cy.getElementById(id).select();
+  }
+
+  // The next structural change (e.g. another filter) gets a full layout.
+  invalidate() {
+    this._needsLayout = true;
   }
 
   relayout(randomize = true) {
@@ -195,6 +212,8 @@ export class NetworkMap {
       // Keep panning smooth on small devices.
       textureOnViewport: true,
       hideEdgesOnViewport: true,
+      // Sharp enough, and far cheaper on high-DPI tablets and phones.
+      pixelRatio: 1,
       style: [
         {
           selector: "node",
