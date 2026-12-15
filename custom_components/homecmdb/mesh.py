@@ -21,6 +21,7 @@ linked to the bridge.
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import re
@@ -110,16 +111,22 @@ def _int(value: Any) -> int | None:
         return None
 
 
+def _optional(module: str) -> Any:
+    """Import an integration HomeCMDB only uses when it is already set up.
+
+    Not a manifest (after_)dependency on purpose: that would make Home
+    Assistant install ZHA's and MQTT's libraries for every user.
+    """
+    return importlib.import_module(f"homeassistant.components.{module}")
+
+
 def read_zha(hass: HomeAssistant) -> list[NeighborEntry]:
     """Neighbour tables ZHA has scanned (empty when ZHA is not running)."""
     if "zha" not in hass.config.components:
         return []
     try:
-        from homeassistant.components.zha.helpers import (
-            get_zha_gateway,
-        )
-
-        topology = get_zha_gateway(hass).application_controller.topology
+        helpers = _optional("zha.helpers")
+        topology = helpers.get_zha_gateway(hass).application_controller.topology
         tables = dict(topology.neighbors)
     except Exception:
         _LOGGER.debug("ZHA topology not available", exc_info=True)
@@ -193,8 +200,7 @@ class Zigbee2MqttMesh:
         if "mqtt" not in self.hass.config.components:
             return
         try:
-            from homeassistant.components import mqtt
-
+            mqtt = _optional("mqtt")
             self._unsubs.append(
                 await mqtt.async_subscribe(
                     self.hass, "+/bridge/state", self._on_state, qos=0, encoding=None
@@ -244,8 +250,7 @@ class Zigbee2MqttMesh:
 
     @callback
     def _request(self, _now: Any = None) -> None:
-        from homeassistant.components import mqtt
-
+        mqtt = _optional("mqtt")
         for base in self._bases:
             self.hass.async_create_task(
                 mqtt.async_publish(
