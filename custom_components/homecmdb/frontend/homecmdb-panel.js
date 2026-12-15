@@ -25,6 +25,19 @@ const TEXT = {
     source_both: "HA and router",
     source_ha: "Only in HA",
     source_router: "Only on the network",
+    source_manual: "Added by hand",
+    manual: "Manual",
+    export_xlsx: "Excel",
+    export_csv: "CSV",
+    export_title: "Download the inventory (Excel: items, relations, problems and exceptions; CSV: items only)",
+    add_device: "+ Device",
+    add_title: "Add a device by hand",
+    add_help: "For devices Home Assistant and the router cannot see. With a MAC address, router and wifi data are added automatically.",
+    add_name: "Name",
+    add_ip: "IP address (optional)",
+    add_mac: "MAC address (optional)",
+    add_save: "Add",
+    remove_manual: "Remove this device",
     status: "Status",
     all_statuses: "Any status",
     online: "Online",
@@ -169,6 +182,19 @@ const TEXT = {
     source_both: "HA en router",
     source_ha: "Alleen in HA",
     source_router: "Alleen op het netwerk",
+    source_manual: "Handmatig toegevoegd",
+    manual: "Handmatig",
+    export_xlsx: "Excel",
+    export_csv: "CSV",
+    export_title: "Inventaris downloaden (Excel: items, relaties, problemen en uitzonderingen; CSV: alleen items)",
+    add_device: "+ Apparaat",
+    add_title: "Apparaat handmatig toevoegen",
+    add_help: "Voor apparaten die Home Assistant en de router niet zien. Met een MAC-adres worden router- en wifigegevens vanzelf aangevuld.",
+    add_name: "Naam",
+    add_ip: "IP-adres (optioneel)",
+    add_mac: "MAC-adres (optioneel)",
+    add_save: "Toevoegen",
+    remove_manual: "Dit apparaat verwijderen",
     status: "Status",
     all_statuses: "Elke status",
     online: "Online",
@@ -245,7 +271,7 @@ const TEXT = {
     merge_with: "Samenvoegen met ander item",
     merge: "Samenvoegen",
     dismiss: "Niet hetzelfde",
-    suggestions: "{count} mogelijke dubbelen",
+    suggestions: "{count} mogelijke duplicaten",
     suggestions_hint: "Deze items lijken hetzelfde apparaat. Voeg ze samen, of markeer ze als verschillend.",
     action_failed: "Actie mislukt: {error}",
     match_manual: "door jou samengevoegd",
@@ -299,6 +325,21 @@ const SOFTWARE_CLASSES = new Set([
   "operating_system",
 ]);
 
+// All CI classes, for the "add device" form.
+const CLASSES = [
+  "hardware",
+  "network_device",
+  "iot_device",
+  "media_device",
+  "client",
+  "hypervisor",
+  "virtual_machine",
+  "operating_system",
+  "application",
+  "service",
+  "unknown",
+];
+
 const STORAGE_KEY = "homecmdb-panel-filters";
 const DEFAULT_FILTERS = {
   search: "",
@@ -332,6 +373,7 @@ const sourceOf = (ci) => {
   if (inHa && ci.present_in_network) return "both";
   if (ci.present_in_network) return "router";
   if (inHa) return "ha";
+  if (ci.manual) return "manual";
   return "removed";
 };
 
@@ -443,6 +485,25 @@ class HomeCMDBPanel extends HTMLElement {
     if (result?.router_ok === false) {
       const notice = this.shadowRoot.getElementById("notice");
       notice.textContent = this._t("scan_router_failed");
+      notice.hidden = false;
+    }
+  }
+
+  async _export(format) {
+    const notice = this.shadowRoot.getElementById("notice");
+    try {
+      const res = await this._hass.callWS({ type: "homecmdb/export", format });
+      const bytes = Uint8Array.from(atob(res.data), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: res.mime }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = res.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (err) {
+      notice.textContent = this._t("action_failed", { error: err.message || err.code || String(err) });
       notice.hidden = false;
     }
   }
@@ -737,6 +798,9 @@ class HomeCMDBPanel extends HTMLElement {
         <ha-menu-button></ha-menu-button>
         <div class="title">${esc(this._t("title"))}</div>
         <span class="count" id="count"></span>
+        <button class="scan" id="add" title="${esc(this._t("add_title"))}">${esc(this._t("add_device"))}</button>
+        <button class="scan" id="export-xlsx" title="${esc(this._t("export_title"))}">${esc(this._t("export_xlsx"))}</button>
+        <button class="scan" id="export-csv" title="${esc(this._t("export_title"))}">${esc(this._t("export_csv"))}</button>
         <button class="scan" id="scan">${esc(this._t("scan_now"))}</button>
         <button class="icon" id="refresh" title="${esc(this._t("refresh"))}">⟳</button>
       </div>
@@ -756,6 +820,7 @@ class HomeCMDBPanel extends HTMLElement {
             ${opt("both", this._t("source_both"), f.source)}
             ${opt("ha", this._t("source_ha"), f.source)}
             ${opt("router", this._t("source_router"), f.source)}
+            ${opt("manual", this._t("source_manual"), f.source)}
           </select>
         </label>
         <label>${esc(this._t("status"))}
@@ -771,6 +836,22 @@ class HomeCMDBPanel extends HTMLElement {
         <label class="check"><input type="checkbox" id="showRemoved" ${f.showRemoved ? "checked" : ""}>${esc(this._t("show_removed"))}</label>
       </div>
       <div class="notice error" id="notice" hidden></div>
+      <form class="suggestion-box add-form" id="add-form" hidden>
+        <strong>${esc(this._t("add_title"))}</strong>
+        <div class="sub">${esc(this._t("add_help"))}</div>
+        <div class="fields">
+          <input name="name" required placeholder="${esc(this._t("add_name"))}">
+          <select name="ci_class"></select>
+          <input name="ip" placeholder="${esc(this._t("add_ip"))}">
+          <input name="mac" placeholder="${esc(this._t("add_mac"))}">
+          <input name="manufacturer" placeholder="${esc(this._t("f_manufacturer"))}">
+          <input name="model" placeholder="${esc(this._t("f_model"))}">
+        </div>
+        <div class="buttons">
+          <button class="action" type="submit">${esc(this._t("add_save"))}</button>
+          <button class="action secondary" type="button" id="add-cancel">${esc(this._t("cancel"))}</button>
+        </div>
+      </form>
       <div class="suggestion-box problem-box" id="problems" hidden></div>
       <div class="suggestion-box" id="suggestions" hidden></div>
       <div class="content">
@@ -789,6 +870,34 @@ class HomeCMDBPanel extends HTMLElement {
 
     root.getElementById("refresh").addEventListener("click", () => this._fetch());
     root.getElementById("scan").addEventListener("click", (ev) => this._scan(ev.target));
+    root.getElementById("export-xlsx").addEventListener("click", () => this._export("xlsx"));
+    root.getElementById("export-csv").addEventListener("click", () => this._export("csv"));
+    const addForm = root.getElementById("add-form");
+    root.getElementById("add").addEventListener("click", () => {
+      addForm.querySelector("select").innerHTML = CLASSES.map(
+        (c) => `<option value="${c}" ${c === "hardware" ? "selected" : ""}>${esc(this._className(c))}</option>`,
+      ).join("");
+      addForm.hidden = !addForm.hidden;
+      if (!addForm.hidden) addForm.querySelector("input").focus();
+    });
+    root.getElementById("add-cancel").addEventListener("click", () => {
+      addForm.reset();
+      addForm.hidden = true;
+    });
+    addForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const data = Object.fromEntries(new FormData(addForm));
+      const message = { type: "homecmdb/add_manual", name: data.name, ci_class: data.ci_class };
+      for (const key of ["ip", "mac", "manufacturer", "model"]) {
+        if (data[key].trim()) message[key] = data[key].trim();
+      }
+      const res = await this._action(message);
+      if (res?.ci_id) {
+        addForm.reset();
+        addForm.hidden = true;
+        this._select(res.ci_id);
+      }
+    });
     root.getElementById("search").addEventListener("input", (ev) => {
       this._setFilter("search", ev.target.value);
     });
@@ -840,7 +949,11 @@ class HomeCMDBPanel extends HTMLElement {
       if (action === "close") this._select(null);
       else if (action === "ci") this._select(value);
       else if (action === "navigate") this._navigate(value);
-      else if (action === "split") {
+      else if (action === "remove-manual") {
+        const id = this._selected;
+        this._select(null);
+        this._action({ type: "homecmdb/remove_manual", ci_id: id });
+      } else if (action === "split") {
         this._action({ type: "homecmdb/split", ci_id: this._selected, record_id: value });
       } else if (action === "merge-with") {
         const other = root.getElementById("merge-target")?.value;
@@ -945,6 +1058,7 @@ class HomeCMDBPanel extends HTMLElement {
 
   _sourceBadges(source) {
     if (source === "removed") return `<span class="badge removed">${esc(this._t("removed"))}</span>`;
+    if (source === "manual") return `<span class="badge">${esc(this._t("manual"))}</span>`;
     const parts = [];
     if (source === "both" || source === "ha") parts.push('<span class="badge ha">HA</span>');
     if (source === "both" || source === "router") parts.push('<span class="badge net">Router</span>');
@@ -1011,6 +1125,11 @@ class HomeCMDBPanel extends HTMLElement {
           <button class="link" data-action="ci" data-value="${esc(other?.ci_id || "")}">${esc(other?.name || (out ? r.to_ci : r.from_ci))}</button></li>`;
       });
     const actions = [];
+    if (ci.manual) {
+      actions.push(
+        `<button class="action secondary" data-action="remove-manual">${esc(this._t("remove_manual"))}</button>`,
+      );
+    }
     if (ci.ha_device_id && ci.present_in_ha) {
       actions.push(
         `<button class="action" data-action="navigate" data-value="/config/devices/device/${esc(ci.ha_device_id)}">${esc(this._t("open_device"))}</button>`,
@@ -1165,6 +1284,8 @@ const STYLE = `
     font-size: 14px;
   }
   button.scan:disabled { opacity: 0.6; cursor: default; }
+  .add-form .fields { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .add-form input, .add-form select { flex: 1 1 160px; min-width: 0; }
   .toolbar {
     display: flex;
     flex-wrap: wrap;

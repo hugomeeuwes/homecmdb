@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 import voluptuous as vol
@@ -11,8 +12,10 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
+from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import CI_CLASSES, DOMAIN
+from .export import build_sheets, to_csv, to_xlsx
 from .inventory import SIGNAL_INVENTORY_UPDATED
 from .problems import SCOPE_EXCEPTION, SCOPE_ONCE, SIGNAL_PROBLEMS_UPDATED
 
@@ -35,6 +38,9 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_ignore_problem)
     websocket_api.async_register_command(hass, ws_unignore_problem)
     websocket_api.async_register_command(hass, ws_delete_exception)
+    websocket_api.async_register_command(hass, ws_export)
+    websocket_api.async_register_command(hass, ws_add_manual)
+    websocket_api.async_register_command(hass, ws_remove_manual)
 
 
 def _manager(hass: HomeAssistant):
@@ -267,3 +273,84 @@ def ws_delete_exception(
     _run_problems(
         hass, connection, msg, lambda p: p.async_delete_exception(msg["exception_id"])
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/export",
+        vol.Required("format"): vol.In(["xlsx", "csv"]),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_export(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Export CIs, relationships, problems and exceptions.
+
+    xlsx: one workbook with a tab each. csv: the CI list only.
+    """
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    sheets = build_sheets(manager)
+    stamp = dt_util.now().strftime("%Y%m%d-%H%M")
+    if msg["format"] == "csv":
+        _, columns, rows = sheets[0]
+        data = to_csv(columns, rows).encode()
+        mime = "text/csv"
+    else:
+        data = await hass.async_add_executor_job(to_xlsx, sheets)
+        mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    connection.send_result(
+        msg["id"],
+        {
+            "filename": f"homecmdb-{stamp}.{msg['format']}",
+            "mime": mime,
+            "data": base64.b64encode(data).decode(),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/add_manual",
+        vol.Required("name"): str,
+        vol.Required("ci_class"): vol.In(CI_CLASSES),
+        vol.Optional("ip"): vol.Any(str, None),
+        vol.Optional("mac"): vol.Any(str, None),
+        vol.Optional("manufacturer"): vol.Any(str, None),
+        vol.Optional("model"): vol.Any(str, None),
+        vol.Optional("area"): vol.Any(str, None),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_add_manual(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Register a device by hand."""
+    fields = {k: msg.get(k) for k in ("manufacturer", "model", "area")}
+    _run(
+        hass,
+        connection,
+        msg,
+        lambda m: {
+            "ci_id": m.async_add_manual(
+                msg["name"], msg["ci_class"], msg.get("ip"), msg.get("mac"), **fields
+            )
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/remove_manual", vol.Required("ci_id"): str}
+)
+@websocket_api.require_admin
+@callback
+def ws_remove_manual(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Delete a device that was added by hand."""
+    _run(hass, connection, msg, lambda m: m.async_remove_manual(msg["ci_id"]))
