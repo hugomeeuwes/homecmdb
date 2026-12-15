@@ -42,6 +42,10 @@ DEFAULT_STALE_DAYS: Final = 30
 # Optional modules (off by default: they use the internet).
 CONF_CVE_ENABLED: Final = "cve_enabled"
 CONF_NVD_API_KEY: Final = "nvd_api_key"
+# Modules that can be switched off (all on by default, except CVE).
+CONF_WIFI_ENABLED: Final = "wifi_enabled"
+CONF_PROBLEMS_ENABLED: Final = "problems_enabled"
+CONF_PROBLEM_EVENTS: Final = "problem_events"
 
 # CI classes (layered model: hardware, platforms, software, services).
 CLASS_HARDWARE: Final = "hardware"

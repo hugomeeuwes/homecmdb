@@ -30,9 +30,12 @@ from .const import (
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
     CONF_NVD_API_KEY,
+    CONF_PROBLEM_EVENTS,
+    CONF_PROBLEMS_ENABLED,
     CONF_ROUTER,
     CONF_STALE_ACTION,
     CONF_STALE_DAYS,
+    CONF_WIFI_ENABLED,
     DOMAIN,
     INTERVAL_CHOICES,
     STALE_DAY_CHOICES,
@@ -42,6 +45,7 @@ from .const import (
     stale_days,
 )
 from .router import create_adapter
+from .storage_info import async_storage_sizes, format_sizes
 
 
 class HomeCMDBConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -192,19 +196,26 @@ class HomeCMDBOptionsFlow(OptionsFlow):
     async def async_step_modules(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Optional modules that use the internet (off by default)."""
+        """Switch modules on or off, with their disk and log impact."""
         if user_input is not None:
             return self._save(
                 **{
+                    **{key: bool(user_input.get(key)) for key in _MODULE_TOGGLES},
                     CONF_CVE_ENABLED: bool(user_input.get(CONF_CVE_ENABLED)),
                     CONF_NVD_API_KEY: (user_input.get(CONF_NVD_API_KEY) or "").strip(),
                 }
             )
         options = self.config_entry.options
+        sizes = await async_storage_sizes(self.hass)
         return self.async_show_form(
             step_id="modules",
+            description_placeholders={"storage": format_sizes(sizes)},
             data_schema=vol.Schema(
                 {
+                    **{
+                        vol.Required(key, default=options.get(key, True)): bool
+                        for key in _MODULE_TOGGLES
+                    },
                     vol.Required(
                         CONF_CVE_ENABLED, default=options.get(CONF_CVE_ENABLED, False)
                     ): bool,
@@ -477,6 +488,10 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                 }
             ),
         )
+
+
+# Modules that are on by default and can be switched off.
+_MODULE_TOGGLES = (CONF_WIFI_ENABLED, CONF_PROBLEMS_ENABLED, CONF_PROBLEM_EVENTS)
 
 
 def _how_text(suggestion: dict[str, Any]) -> str:

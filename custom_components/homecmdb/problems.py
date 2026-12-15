@@ -51,6 +51,8 @@ from .const import (
     CLASS_UNKNOWN,
     CONF_CHECK_INTERVAL,
     CONF_CONNECTIONS,
+    CONF_PROBLEM_EVENTS,
+    CONF_PROBLEMS_ENABLED,
     DOMAIN,
     SOURCE_GUESS,
     scan_interval,
@@ -193,7 +195,9 @@ class ProblemManager:
         now = dt_util.utcnow()
         found: dict[str, Problem] = {}
         cis = self.inventory.cis
-        for problem in (
+        options = self.inventory.entry.options
+        enabled = options.get(CONF_PROBLEMS_ENABLED, True)
+        for problem in () if not enabled else (
             *self._check_offline(cis, now),
             *self._check_new_devices(cis),
             *self._check_ip_conflicts(cis, now),
@@ -229,6 +233,7 @@ class ProblemManager:
                 key not in self.problems
                 and problem.status == STATUS_OPEN
                 and problem.rule not in ADVICE_RULES
+                and options.get(CONF_PROBLEM_EVENTS, True)
             ):
                 self.hass.bus.async_fire(
                     EVENT_PROBLEM_OPENED,
