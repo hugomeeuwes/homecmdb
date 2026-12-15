@@ -548,6 +548,13 @@ class HomeCMDBPanel extends HTMLElement {
         <strong>${esc(rule)}</strong>${names ? ` · ${names}` : ""}${status}${reason}</div>
       ${desc ? `<div class="sub">${esc(desc)}</div>` : ""}
       ${sameDevice ? `<div class="sub">${esc(sameDevice)}</div>` : ""}
+      ${(p.details.clients || [])
+        .map((c) => `<div class="sub">${esc(
+          [c.mac, c.hostname, c.vendor, (c.seen_in || []).join("+"), c.random_mac ? this._t("hint_random_mac") : ""]
+            .filter(Boolean)
+            .join(" · "),
+        )}</div>`)
+        .join("")}
       ${buttons ? `<div class="buttons">${buttons}</div>` : ""}
       ${form}
     </li>`;
