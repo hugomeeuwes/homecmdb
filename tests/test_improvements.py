@@ -417,7 +417,9 @@ async def test_cve_bad_api_key(
         manufacturer="Acme",
         model="Hub",
     )
-    aioclient_mock.get(cve_mod.NVD_CPES, status=404)
+    aioclient_mock.get(
+        cve_mod.NVD_CPES, status=404, headers={"message": "Invalid apiKey."}
+    )
     entry = await _setup(hass, {"cve_enabled": True, "nvd_api_key": "wrong"})
     manager = entry.runtime_data
     await manager.cve.async_run()
@@ -425,3 +427,15 @@ async def test_cve_bad_api_key(
     assert status["last_error"] == cve_mod.ERROR_API_KEY
     hub = next(c for c in manager.cis.values() if c.name == "Hub")
     assert status["items"][hub.ci_id]["state"] == "pending"
+
+    # Any other 404 is not blamed on the key: NVD's own message is shown and
+    # the rest of the check goes on.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        cve_mod.NVD_CPES, status=404, headers={"message": "Invalid parameter"}
+    )
+    aioclient_mock.get(cve_mod.KEV_URL, json={"vulnerabilities": []})
+    await manager.cve.async_run()
+    status = manager.cve.status()
+    assert status["last_error"] == "NVD cpes HTTP 404: Invalid parameter"
+    assert manager.cve.last_run is not None
