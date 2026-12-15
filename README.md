@@ -17,6 +17,18 @@ A configuration management database (CMDB) for your home network, as a Home Assi
 - Options: leave out devices from chosen integrations.
 - Optional router adapter (v0.2): reads the ARP table and DHCP leases from your router every minute. Adds IP addresses, hostname, online status and last-seen time to known devices, and adds devices that HA does not know as CIs of class `unknown`. Network-only devices are kept across restarts and merged into the HA device when HA later learns the same MAC.
 
+## Install from a private repository
+
+While the repository is private, the Marketplace cannot install it. Use `install.sh` from the Terminal / SSH app in Home Assistant instead. You need a fine-grained GitHub token with read-only access to *Contents* of this repository.
+
+```bash
+read -rsp "GitHub token: " T && echo && curl -fsSL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/hugomeeuwes/homecmdb/contents/install.sh | HOMECMDB_TOKEN="$T" bash
+```
+
+The script installs the latest release (or `main` when there is none) into `custom_components/homecmdb`, keeps the previous version in `.homecmdb/previous`, stores the token in `.homecmdb/token` (mode 600) and offers to restart Home Assistant. To update, run `bash /config/.homecmdb/install.sh`. Set `HOMECMDB_REF` to install a specific branch or tag.
+
+Note: `.homecmdb/token` is part of Home Assistant backups. Revoke the token on GitHub if a backup leaks.
+
 ## Router adapters
 
 HomeCMDB works without a router adapter. Configure one under the integration's options, *Router*.
