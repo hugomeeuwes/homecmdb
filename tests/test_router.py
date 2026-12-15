@@ -253,3 +253,38 @@ async def test_ha_device_takes_over_network_only_device(hass: HomeAssistant) -> 
     assert ci.area == "Zolder"
     assert ci.ip_addresses == ["192.168.1.9"]
     assert ci.first_seen == found.first_seen
+
+
+async def test_manual_schedule_and_scan_now(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, hass_ws_client
+) -> None:
+    """With 'manually' nothing polls by itself; 'Scan now' polls the router."""
+    _mock_opnsense(aioclient_mock)
+    entry = MockConfigEntry(domain=DOMAIN, options={"router": ROUTER})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.router.update_interval.total_seconds() == 300
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "schedule"}
+    )
+    assert result["step_id"] == "schedule"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"discovery_interval": "0", "check_interval": "86400"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["discovery_interval"] == 0
+    assert entry.options["router"] == ROUTER  # other options are kept
+    await hass.async_block_till_done()  # entry reloads
+
+    manager = entry.runtime_data
+    assert manager.router.update_interval is None
+    calls = aioclient_mock.call_count
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "homecmdb/scan"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"] == {"router_ok": True}
+    assert aioclient_mock.call_count > calls

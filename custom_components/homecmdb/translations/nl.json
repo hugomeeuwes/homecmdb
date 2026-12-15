@@ -16,7 +16,8 @@
         "title": "HomeCMDB",
         "menu_options": {
           "sources": "Bronnen voor de inventaris",
-          "router": "Router"
+          "router": "Router",
+          "schedule": "Scanfrequentie"
         }
       },
       "sources": {
@@ -48,6 +49,18 @@
           "url": "Bijvoorbeeld https://192.168.1.1",
           "verify_ssl": "Laat uit bij het standaard zelfondertekende certificaat van de router."
         }
+      },
+      "schedule": {
+        "title": "Scanfrequentie",
+        "description": "Hoe vaak HomeCMDB zelf kijkt. Kies 'Handmatig' om alleen te scannen met de knop 'Nu scannen' in het paneel. Minder vaak betekent minder belasting van de Raspberry Pi; wijzigingen in Home Assistant zelf (nieuwe of hernoemde apparaten) worden altijd direct verwerkt.",
+        "data": {
+          "discovery_interval": "Discovery (router en wifi)",
+          "check_interval": "Probleemcontroles"
+        },
+        "data_description": {
+          "discovery_interval": "Leest de ARP-tabel en DHCP-leases van de router en de wifi-accesspoints.",
+          "check_interval": "Offline apparaten, nieuwe apparaten, IP-adresconflicten. Een apparaat telt als offline na 15 minuten."
+        }
       }
     },
     "error": {
@@ -70,6 +83,18 @@
       "options": {
         "none": "Geen router",
         "opnsense": "OPNsense"
+      }
+    },
+    "interval": {
+      "options": {
+        "0": "Handmatig",
+        "60": "Elke minuut",
+        "300": "Elke 5 minuten",
+        "900": "Elke 15 minuten",
+        "1800": "Elke 30 minuten",
+        "3600": "Elk uur",
+        "21600": "Elke 6 uur",
+        "86400": "Eén keer per dag"
       }
     }
   }

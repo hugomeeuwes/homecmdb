@@ -16,7 +16,8 @@
         "title": "HomeCMDB",
         "menu_options": {
           "sources": "Inventory sources",
-          "router": "Router"
+          "router": "Router",
+          "schedule": "Scan schedule"
         }
       },
       "sources": {
@@ -48,6 +49,18 @@
           "url": "For example https://192.168.1.1",
           "verify_ssl": "Leave off for the router's default self-signed certificate."
         }
+      },
+      "schedule": {
+        "title": "Scan schedule",
+        "description": "How often HomeCMDB looks by itself. Choose 'Manually' to only scan with the 'Scan now' button in the panel. Less often means less load on the Raspberry Pi; changes in Home Assistant itself (new or renamed devices) are always picked up right away.",
+        "data": {
+          "discovery_interval": "Discovery (router and wifi)",
+          "check_interval": "Problem checks"
+        },
+        "data_description": {
+          "discovery_interval": "Reads the router's ARP table and DHCP leases and the wifi access points.",
+          "check_interval": "Offline devices, new devices, IP address conflicts. Devices count as offline after 15 minutes."
+        }
       }
     },
     "error": {
@@ -70,6 +83,18 @@
       "options": {
         "none": "No router",
         "opnsense": "OPNsense"
+      }
+    },
+    "interval": {
+      "options": {
+        "0": "Manually",
+        "60": "Every minute",
+        "300": "Every 5 minutes",
+        "900": "Every 15 minutes",
+        "1800": "Every 30 minutes",
+        "3600": "Every hour",
+        "21600": "Every 6 hours",
+        "86400": "Once a day"
       }
     }
   }

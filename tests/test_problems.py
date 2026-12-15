@@ -22,8 +22,8 @@ from custom_components.homecmdb.adapters import (
 from custom_components.homecmdb.const import DOMAIN
 from custom_components.homecmdb.problems import EVENT_PROBLEM_OPENED
 
-MAC_A = "aa:aa:aa:00:00:01"
-MAC_B = "aa:aa:aa:00:00:02"
+MAC_A = "00:11:22:00:00:01"
+MAC_B = "00:11:22:00:00:02"
 
 
 async def _setup(hass: HomeAssistant):
@@ -144,9 +144,24 @@ async def test_new_device_only_after_baseline(
     assert problems.problems[problem.key].status == "open"
 
 
-async def test_ip_conflict(hass: HomeAssistant) -> None:
-    """Two online devices with the same IP address are a conflict."""
+def _conflict(manager, freezer: FrozenDateTimeFactory, *clients: NetworkClient):
+    """Report clients twice, 21 minutes apart (past the conflict grace)."""
+    manager.async_set_network(_snapshot(*clients))
+    freezer.tick(timedelta(minutes=21))
+    manager.async_set_network(_snapshot(*clients))
+
+
+async def test_ip_conflict(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Two online devices with the same IP address are a conflict, after a grace."""
     manager = await _setup(hass)
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(MAC_A, ["192.168.1.5"], online=True),
+            NetworkClient(MAC_B, ["192.168.1.5"], online=True),
+        )
+    )
+    assert not manager.problems.problems  # an old ARP entry may still linger
+    freezer.tick(timedelta(minutes=21))
     manager.async_set_network(
         _snapshot(
             NetworkClient(MAC_A, ["192.168.1.5"], online=True),
@@ -157,6 +172,51 @@ async def test_ip_conflict(hass: HomeAssistant) -> None:
     assert problem.severity == "error"
     assert len(problem.ci_ids) == 2
     assert problem.details["macs"] == [MAC_A, MAC_B]
+    assert problem.details["same_device"] == []
+
+
+async def test_stale_lease_is_no_conflict(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """An IP only in an old lease, while another device uses it, is not a conflict."""
+    manager = await _setup(hass)
+    current = NetworkClient(MAC_A)
+    current.merge(ip="192.168.1.5", online=True, seen_in="arp")
+    stale = NetworkClient(MAC_B)
+    stale.merge(ip="192.168.1.9", online=True, seen_in="arp")
+    stale.merge(ip="192.168.1.5", online=False, seen_in="dhcp")
+    assert stale.online and stale.active_ips == ["192.168.1.9"]
+    _conflict(manager, freezer, current, stale)
+    assert not manager.problems.problems
+
+
+async def test_ip_conflict_same_device_can_be_merged(
+    hass: HomeAssistant, hass_ws_client, freezer: FrozenDateTimeFactory
+) -> None:
+    """A conflict between two faces of one device hints at merging, which solves it."""
+    manager = await _setup(hass)
+    _esp_device(hass, MAC_A, "Pixel")  # merging needs one Home Assistant device
+    manager.async_rebuild()
+    private_mac = "da:aa:aa:00:00:09"  # locally administered
+    _conflict(
+        manager,
+        freezer,
+        NetworkClient(MAC_A, ["192.168.1.5"], hostname="Pixel", online=True),
+        NetworkClient(private_mac, ["192.168.1.5"], hostname="pixel", online=True),
+    )
+    problem = manager.problems.problems["ip_conflict:192.168.1.5"]
+    assert problem.severity == "warning"
+    assert problem.details["same_device"] == [
+        "same_hostname",
+        "merge_suggestion",
+        "random_mac",
+    ]
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "homecmdb/merge", "ci_ids": problem.ci_ids})
+    msg = await client.receive_json()
+    assert msg["success"], msg
+    assert "ip_conflict:192.168.1.5" not in manager.problems.problems
 
 
 async def test_exception_and_ignore_once(
@@ -230,14 +290,16 @@ async def test_exception_and_ignore_once(
     assert not (await client.receive_json())["success"]
 
 
-async def test_decisions_survive_restart(hass: HomeAssistant) -> None:
+async def test_decisions_survive_restart(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
     """Exceptions and the baseline are stored."""
     manager = await _setup(hass)
-    manager.async_set_network(
-        _snapshot(
-            NetworkClient(MAC_A, ["192.168.1.5"], online=True),
-            NetworkClient(MAC_B, ["192.168.1.5"], online=True),
-        )
+    _conflict(
+        manager,
+        freezer,
+        NetworkClient(MAC_A, ["192.168.1.5"], online=True),
+        NetworkClient(MAC_B, ["192.168.1.5"], online=True),
     )
     manager.problems.async_ignore("ip_conflict:192.168.1.5", "exception", "test")
     baseline = manager.problems._baseline

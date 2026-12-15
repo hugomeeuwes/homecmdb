@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Any, Final
 
 DOMAIN: Final = "homecmdb"
 
@@ -15,13 +15,17 @@ CONF_EXCLUDED_INTEGRATIONS: Final = "excluded_integrations"
 CONF_ROUTER: Final = "router"
 CONF_ADAPTER: Final = "adapter"
 ADAPTER_NONE: Final = "none"
-ROUTER_SCAN_INTERVAL: Final = 60  # seconds
 
 SOURCE_HA: Final = "home_assistant"
 SOURCE_MANUAL: Final = "manual"
 SOURCE_ROUTER: Final = "router"
 SOURCE_WIFI: Final = "wifi"
-WIFI_SCAN_INTERVAL: Final = 60  # seconds; reads HA states, no network traffic
+
+# How often HomeCMDB looks by itself (seconds; 0 = only with "Scan now").
+CONF_DISCOVERY_INTERVAL: Final = "discovery_interval"  # router poll + wifi
+CONF_CHECK_INTERVAL: Final = "check_interval"  # problem rules
+INTERVAL_CHOICES: Final = (0, 60, 300, 900, 1800, 3600, 21600, 86400)
+DEFAULT_INTERVAL: Final = 300
 
 # CI classes (layered model: hardware, platforms, software, services).
 CLASS_HARDWARE: Final = "hardware"
@@ -92,3 +96,12 @@ HASSIO_SPECIAL: Final[dict[str, str]] = {
     "OS": CLASS_OPERATING_SYSTEM,
     "host": CLASS_HARDWARE,
 }
+
+
+def scan_interval(options: Any, key: str) -> int:
+    """Seconds between automatic runs for an interval option; 0 = manual."""
+    try:
+        value = int(options.get(key, DEFAULT_INTERVAL))
+    except (TypeError, ValueError):
+        return DEFAULT_INTERVAL
+    return max(value, 0)

@@ -14,15 +14,15 @@ A configuration management database (CMDB) for your home network, as a Home Assi
 - Keeps a stable CI id, first-seen date and manual overrides; manual values always win over HA.
 - Merges devices that reach HA through several integrations (for example Cast and Android TV Remote, DLNA and SmartThings, Tuya and xtend_tuya) into one CI (v0.4). Strong identifiers merge automatically: MAC address, UPnP UDN, Bluetooth/Zigbee address, serial number, or the same vendor device id. A matching name is only shown as a suggestion. In the panel you can merge items yourself, split a source device off again, or mark a suggestion as "not the same". Each merged CI lists its source devices and why they matched.
 - Keeps CIs whose HA device was removed, flagged as no longer present.
-- Detects problems with fixed rules (v0.5), checked every minute and on every inventory change:
+- Detects problems with fixed rules (v0.5), checked on a schedule (default every 5 minutes) and on every inventory change:
   - **Offline**: a device the router saw online has been gone for 15 minutes, or (without router data) all its enabled entities have been unavailable for 15 minutes. Phones/computers (`client`) and unclassified network devices are skipped, because they come and go.
   - **New device**: the router sees a device that HA does not know and that appeared after problem detection was first switched on (so existing devices do not flood the list).
-  - **IP conflict**: one IP address is used by more than one online device.
+  - **IP conflict**: one IP address is actively used by more than one device for over 20 minutes. Only live evidence counts (a current ARP entry, an online lease), so a stale lease or the lingering ARP entry of a device that left is not a conflict. When the devices look like one device (same hostname, a merge suggestion, a private/random MAC address), the problem says so and offers to merge them.
   Problems show at the top of the panel, with a ⚠ in the list and in the details. Each problem can be ignored *once* (until it is solved; good for "I know this new device") or with an *exception* for that device and problem type, with a reason and an optional end date. The sensor *Open problems* counts what is not ignored, and the event `homecmdb_problem_opened` fires for each new open problem, for your own notifications.
 - Adds a **HomeCMDB** page to the sidebar (admins only): a searchable, sortable list of all CIs with filters for class, source (HA, router or both), online status, and a toggle between devices and software/services. Click a row for the details, relations and a link to the device in HA. The list updates live.
 - Exposes sensors with the number of CIs and open problems, and the websocket commands (`homecmdb/inventory`, `homecmdb/problems`, `homecmdb/subscribe`, ...) used by the panel.
-- Options: leave out devices from chosen integrations.
-- Optional router adapter (v0.2): reads the ARP table and DHCP leases from your router every minute. Adds IP addresses, hostname, online status and last-seen time to known devices, and adds devices that HA does not know as CIs of class `unknown`. Network-only devices are kept across restarts and merged into the HA device when HA later learns the same MAC.
+- Options: leave out devices from chosen integrations; scan schedule for discovery and for problem checks, from every minute to once a day, or *manually* (v0.7). The panel has a **Scan now** button.
+- Optional router adapter (v0.2): reads the ARP table and DHCP leases from your router on the discovery schedule. Adds IP addresses, hostname, online status and last-seen time to known devices, and adds devices that HA does not know as CIs of class `unknown`. Network-only devices are kept across restarts and merged into the HA device when HA later learns the same MAC.
 
 ## Install from a private repository
 
