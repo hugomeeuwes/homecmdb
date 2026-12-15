@@ -944,14 +944,12 @@ class InventoryManager:
                     self._absorb_record(target, self._records.pop(net_id))
                     self.cis.pop(net_id, None)
 
-        # The router itself.
+        # The router itself. When Home Assistant has a device for it (e.g.
+        # from the router's own integration), recognised by the same web
+        # interface address, that CI is the router; otherwise a CI is made.
         router_ci_id: str | None = None
         if snapshot is not None:
             info = snapshot.router
-            router_ci_id = next(
-                (i for i, r in self._records.items() if r.get("router")), None
-            ) or self._new_record(now, router=True)
-            record = self._records[router_ci_id]
             values: dict[str, Any] = {
                 "name": info.name,
                 "ci_class": CLASS_NETWORK_DEVICE,
@@ -960,18 +958,39 @@ class InventoryManager:
                 "firmware": info.firmware,
                 "configuration_url": info.configuration_url,
             }
-            sources = {key: SOURCE_ROUTER for key, val in values.items() if val}
-            self._apply_overrides(record, values, sources)
-            self.cis[router_ci_id] = ConfigurationItem(
-                ci_id=router_ci_id,
-                first_seen=record["first_seen"],
-                present_in_ha=False,
-                present_in_network=True,
-                online=True,
-                last_seen=now,
-                sources=sources,
-                **values,
+            router_record_id = next(
+                (i for i, r in self._records.items() if r.get("router")), None
             )
+            ha_router = self._ha_ci_for_url(info.configuration_url)
+            if ha_router is not None:
+                router_ci_id = ha_router.ci_id
+                for key, val in values.items():
+                    if val and not getattr(ha_router, key):
+                        setattr(ha_router, key, val)
+                        ha_router.sources.setdefault(key, SOURCE_ROUTER)
+                ha_router.present_in_network = True
+                ha_router.online = True
+                ha_router.last_seen = now
+                target = self._records.get(router_ci_id)
+                if router_record_id and target is not None:
+                    # Keep the history and edits of the item made before.
+                    self._absorb_record(target, self._records.pop(router_record_id))
+                    self.cis.pop(router_record_id, None)
+            else:
+                router_ci_id = router_record_id or self._new_record(now, router=True)
+                record = self._records[router_ci_id]
+                sources = {key: SOURCE_ROUTER for key, val in values.items() if val}
+                self._apply_overrides(record, values, sources)
+                self.cis[router_ci_id] = ConfigurationItem(
+                    ci_id=router_ci_id,
+                    first_seen=record["first_seen"],
+                    present_in_ha=False,
+                    present_in_network=True,
+                    online=True,
+                    last_seen=now,
+                    sources=sources,
+                    **values,
+                )
 
         # Network-only devices, from the snapshot and from earlier runs.
         ci_by_record_mac = {
@@ -1133,6 +1152,20 @@ class InventoryManager:
             Relationship(child, ap_id, REL_CONNECTED_TO, SOURCE_WIFI)
             for child, ap_id in parent.items()
         ]
+
+    def _ha_ci_for_url(self, url: str | None) -> ConfigurationItem | None:
+        """The one present HA CI whose web interface has this URL's host."""
+        host = url_host(url)
+        if not host:
+            return None
+        found = [
+            ci
+            for ci in self.cis.values()
+            if ci.present_in_ha
+            and ci.ha_device_id
+            and url_host(ci.configuration_url) == host
+        ]
+        return found[0] if len(found) == 1 else None
 
     def _link_home_assistant(self, dev_reg: dr.DeviceRegistry) -> None:
         """Put what runs on or plugs into the Home Assistant machine under it.
