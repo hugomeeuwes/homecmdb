@@ -36,6 +36,8 @@ const TEXT = {
     source_ha: "Only in HA",
     source_router: "Only on the network",
     source_manual: "Added by hand",
+    source_connection: "Read via login (Proxmox, switch)",
+    source_connection_badge: "Login",
     manual: "Manual",
     export_xlsx: "Excel",
     export_csv: "CSV",
@@ -294,6 +296,8 @@ const TEXT = {
     source_ha: "Alleen in HA",
     source_router: "Alleen op het netwerk",
     source_manual: "Handmatig toegevoegd",
+    source_connection: "Gelezen via login (Proxmox, switch)",
+    source_connection_badge: "Login",
     manual: "Handmatig",
     export_xlsx: "Excel",
     export_csv: "CSV",
@@ -631,6 +635,9 @@ const sourceOf = (ci) => {
   if (ci.present_in_network) return "router";
   if (inHa) return "ha";
   if (ci.manual) return "manual";
+  // Read from a device HomeCMDB logs in on (Proxmox, a switch), or made by
+  // HomeCMDB itself from such data: present, not removed.
+  if (ci.connection) return "connection";
   return "removed";
 };
 
@@ -1158,6 +1165,7 @@ class HomeCMDBPanel extends HTMLElement {
             ${opt("ha", this._t("source_ha"), f.source)}
             ${opt("router", this._t("source_router"), f.source)}
             ${opt("manual", this._t("source_manual"), f.source)}
+            ${opt("connection", this._t("source_connection"), f.source)}
           </select>
         </label>
         <label>${esc(this._t("status"))}
@@ -1589,6 +1597,7 @@ class HomeCMDBPanel extends HTMLElement {
   _sourceBadges(source) {
     if (source === "removed") return `<span class="badge removed">${esc(this._t("removed"))}</span>`;
     if (source === "manual") return `<span class="badge">${esc(this._t("manual"))}</span>`;
+    if (source === "connection") return `<span class="badge net">${esc(this._t("source_connection_badge"))}</span>`;
     const parts = [];
     if (source === "both" || source === "ha") parts.push('<span class="badge ha">HA</span>');
     if (source === "both" || source === "router") parts.push('<span class="badge net">Router</span>');
