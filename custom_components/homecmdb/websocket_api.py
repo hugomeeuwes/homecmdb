@@ -14,6 +14,7 @@ from homeassistant.helpers.dispatcher import (
 
 from .const import DOMAIN
 from .inventory import SIGNAL_INVENTORY_UPDATED
+from .problems import SCOPE_EXCEPTION, SCOPE_ONCE, SIGNAL_PROBLEMS_UPDATED
 
 DATA_WS_REGISTERED = f"{DOMAIN}_ws_registered"
 
@@ -29,6 +30,10 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_merge)
     websocket_api.async_register_command(hass, ws_split)
     websocket_api.async_register_command(hass, ws_dismiss)
+    websocket_api.async_register_command(hass, ws_problems)
+    websocket_api.async_register_command(hass, ws_ignore_problem)
+    websocket_api.async_register_command(hass, ws_unignore_problem)
+    websocket_api.async_register_command(hass, ws_delete_exception)
 
 
 def _manager(hass: HomeAssistant):
@@ -146,7 +151,98 @@ def ws_subscribe_inventory(
     def _forward() -> None:
         connection.send_message(websocket_api.event_message(msg["id"], {}))
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
-        hass, SIGNAL_INVENTORY_UPDATED, _forward
-    )
+    unsubs = [
+        async_dispatcher_connect(hass, signal, _forward)
+        for signal in (SIGNAL_INVENTORY_UPDATED, SIGNAL_PROBLEMS_UPDATED)
+    ]
+
+    @callback
+    def _unsubscribe() -> None:
+        for unsub in unsubs:
+            unsub()
+
+    connection.subscriptions[msg["id"]] = _unsubscribe
     connection.send_result(msg["id"])
+
+
+def _run_problems(hass, connection, msg, action) -> None:
+    """Run a problem-manager action and answer with its result or an error."""
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    try:
+        result = action(manager.problems)
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/problems"})
+@websocket_api.require_admin
+@callback
+def ws_problems(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return detected problems and exception rules."""
+    _run_problems(hass, connection, msg, lambda p: p.as_dict())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/problems/ignore",
+        vol.Required("key"): str,
+        vol.Required("scope"): vol.In([SCOPE_ONCE, SCOPE_EXCEPTION]),
+        vol.Optional("reason", default=""): str,
+        vol.Optional("ci_id"): str,
+        vol.Optional("until"): vol.Any(str, None),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_ignore_problem(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Ignore a problem once, or always for this device and problem type."""
+    _run_problems(
+        hass,
+        connection,
+        msg,
+        lambda p: p.async_ignore(
+            msg["key"],
+            msg["scope"],
+            msg["reason"],
+            ci_id=msg.get("ci_id"),
+            until=msg.get("until") or None,
+        ),
+    )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/problems/unignore", vol.Required("key"): str}
+)
+@websocket_api.require_admin
+@callback
+def ws_unignore_problem(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Stop ignoring a problem that was ignored once."""
+    _run_problems(hass, connection, msg, lambda p: p.async_unignore(msg["key"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/problems/delete_exception",
+        vol.Required("exception_id"): str,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_delete_exception(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Remove an exception rule."""
+    _run_problems(
+        hass, connection, msg, lambda p: p.async_delete_exception(msg["exception_id"])
+    )

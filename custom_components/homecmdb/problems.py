@@ -1,0 +1,400 @@
+"""Rule-based problem detection for HomeCMDB.
+
+Fixed rules look at the inventory and report problems:
+
+* ``offline``: a device that was online is gone (router) or all its
+  entities are unavailable (Home Assistant), for longer than a grace period.
+* ``new_device``: the router sees a device that is not in Home Assistant and
+  that was first seen after problem detection was switched on.
+* ``ip_conflict``: one IP address is used by more than one online device.
+
+A problem can be ignored once (until it goes away by itself) or with an
+exception for one CI and one rule (optionally until a date). Both carry a
+reason. Problems themselves are recalculated, only ignore decisions are stored.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+from homeassistant.util import ulid as ulid_util
+
+from .const import CLASS_CLIENT, CLASS_UNKNOWN, DOMAIN
+from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
+from .models import ConfigurationItem
+
+SIGNAL_PROBLEMS_UPDATED = f"{DOMAIN}_problems_updated"
+EVENT_PROBLEM_OPENED = f"{DOMAIN}_problem_opened"
+
+STORAGE_KEY = f"{DOMAIN}.problems"
+STORAGE_VERSION = 1
+SAVE_DELAY = 10
+
+RULE_OFFLINE = "offline"
+RULE_NEW_DEVICE = "new_device"
+RULE_IP_CONFLICT = "ip_conflict"
+RULES = (RULE_OFFLINE, RULE_NEW_DEVICE, RULE_IP_CONFLICT)
+
+SEVERITY_INFO = "info"
+SEVERITY_WARNING = "warning"
+SEVERITY_ERROR = "error"
+
+STATUS_OPEN = "open"
+STATUS_IGNORED = "ignored"  # ignored once
+STATUS_EXCEPTION = "exception"  # covered by an exception rule
+
+SCOPE_ONCE = "once"
+SCOPE_EXCEPTION = "exception"
+
+#: A device must be offline this long before it is a problem.
+OFFLINE_GRACE = timedelta(minutes=15)
+CHECK_INTERVAL = timedelta(seconds=60)
+#: Phones and laptops come and go; offline is normal for them.
+OFFLINE_SKIP_CLASSES = frozenset({CLASS_CLIENT, CLASS_UNKNOWN})
+
+
+@dataclass(slots=True)
+class Problem:
+    """One detected problem."""
+
+    key: str
+    rule: str
+    severity: str
+    ci_ids: list[str]
+    since: str
+    details: dict[str, Any] = field(default_factory=dict)
+    status: str = STATUS_OPEN
+    reason: str | None = None  # why it is ignored
+    exception_id: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable representation."""
+        return asdict(self)
+
+
+class ProblemManager:
+    """Evaluates the rules and keeps ignore decisions."""
+
+    def __init__(self, hass: HomeAssistant, inventory: InventoryManager) -> None:
+        """Initialise the manager."""
+        self.hass = hass
+        self.inventory = inventory
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self.problems: dict[str, Problem] = {}
+        # Problem key -> {"reason", "at"}; dropped once the problem is gone.
+        self._acks: dict[str, dict[str, Any]] = {}
+        self.exceptions: list[dict[str, Any]] = []
+        # Devices only new after this moment count as new (no flood on install).
+        self._baseline: str = ""
+        # When a Home Assistant device was first seen fully unavailable.
+        self._unavailable_since: dict[str, datetime] = {}
+        self._unsubs: list[Callable[[], None]] = []
+
+    async def async_setup(self) -> None:
+        """Load decisions, evaluate and start listening."""
+        stored = await self._store.async_load() or {}
+        self._acks = stored.get("acks", {})
+        self.exceptions = stored.get("exceptions", [])
+        self._baseline = stored.get("baseline") or dt_util.utcnow().isoformat()
+        if "baseline" not in stored:
+            self._save()
+        self._unsubs.append(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_INVENTORY_UPDATED, self.async_evaluate
+            )
+        )
+        self._unsubs.append(
+            async_track_time_interval(self.hass, self._on_interval, CHECK_INTERVAL)
+        )
+        self.async_evaluate()
+
+    @callback
+    def _on_interval(self, _now: datetime) -> None:
+        self.async_evaluate()
+
+    @callback
+    def async_shutdown(self) -> None:
+        """Stop listening."""
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+
+    async def async_flush(self) -> None:
+        """Write pending changes to disk now."""
+        await self._store.async_save(self._data_to_save())
+
+    # --- Rules -------------------------------------------------------------
+
+    @callback
+    def async_evaluate(self) -> None:
+        """Run all rules and publish the result when something changed."""
+        now = dt_util.utcnow()
+        found: dict[str, Problem] = {}
+        cis = self.inventory.cis
+        for problem in (
+            *self._check_offline(cis, now),
+            *self._check_new_devices(cis),
+            *self._check_ip_conflicts(cis),
+        ):
+            old = self.problems.get(problem.key)
+            if old is not None:
+                problem.since = min(old.since, problem.since)
+            found[problem.key] = problem
+
+        self._drop_expired_exceptions(now)
+        for problem in found.values():
+            self._apply_ignores(problem)
+
+        # Ignoring once lasts until the problem has gone away.
+        gone = self._acks.keys() - found.keys()
+        for key in gone:
+            del self._acks[key]
+        if gone:
+            self._save()
+
+        for key, problem in found.items():
+            if key not in self.problems and problem.status == STATUS_OPEN:
+                self.hass.bus.async_fire(
+                    EVENT_PROBLEM_OPENED,
+                    {
+                        "key": key,
+                        "rule": problem.rule,
+                        "severity": problem.severity,
+                        "ci_ids": problem.ci_ids,
+                        "names": [cis[c].name for c in problem.ci_ids if c in cis],
+                    },
+                )
+        changed = {k: p.as_dict() for k, p in found.items()} != {
+            k: p.as_dict() for k, p in self.problems.items()
+        }
+        self.problems = found
+        if changed:
+            async_dispatcher_send(self.hass, SIGNAL_PROBLEMS_UPDATED)
+
+    def _check_offline(
+        self, cis: dict[str, ConfigurationItem], now: datetime
+    ) -> list[Problem]:
+        problems: list[Problem] = []
+        unavailable = self._unavailable_devices(cis, now)
+        for ci in cis.values():
+            if ci.disabled or ci.ci_class in OFFLINE_SKIP_CLASSES:
+                continue
+            if not (ci.present_in_ha or ci.present_in_network):
+                continue
+            since: datetime | None = None
+            source = None
+            # Router: only devices that were online at some point.
+            if ci.online is False and ci.last_seen:
+                since = dt_util.parse_datetime(ci.last_seen)
+                source = "router"
+            elif ci.online is not True and ci.ci_id in unavailable:
+                since = unavailable[ci.ci_id]
+                source = "home_assistant"
+            if since is None or now - since < OFFLINE_GRACE:
+                continue
+            problems.append(
+                Problem(
+                    key=f"{RULE_OFFLINE}:{ci.ci_id}",
+                    rule=RULE_OFFLINE,
+                    severity=SEVERITY_WARNING,
+                    ci_ids=[ci.ci_id],
+                    since=since.isoformat(),
+                    details={"source": source},
+                )
+            )
+        return problems
+
+    def _unavailable_devices(
+        self, cis: dict[str, ConfigurationItem], now: datetime
+    ) -> dict[str, datetime]:
+        """CIs whose enabled HA entities are all unavailable, and since when."""
+        ent_reg = er.async_get(self.hass)
+        result: dict[str, datetime] = {}
+        for ci in cis.values():
+            if not ci.present_in_ha or not ci.ha_device_id:
+                continue
+            states = [
+                state.state
+                for device_id in ci.ha_device_ids or [ci.ha_device_id]
+                for entry in er.async_entries_for_device(ent_reg, device_id)
+                if (state := self.hass.states.get(entry.entity_id)) is not None
+            ]
+            if states and all(s == STATE_UNAVAILABLE for s in states):
+                result[ci.ci_id] = self._unavailable_since.get(ci.ci_id, now)
+        self._unavailable_since = result
+        return result
+
+    def _check_new_devices(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+        return [
+            Problem(
+                key=f"{RULE_NEW_DEVICE}:{ci.ci_id}",
+                rule=RULE_NEW_DEVICE,
+                severity=SEVERITY_INFO,
+                ci_ids=[ci.ci_id],
+                since=ci.first_seen,
+                details={"ip_addresses": ci.ip_addresses, "vendor": ci.manufacturer},
+            )
+            for ci in cis.values()
+            if not ci.ha_device_id
+            and ci.present_in_network
+            and ci.ci_class == CLASS_UNKNOWN
+            and ci.first_seen > self._baseline
+        ]
+
+    def _check_ip_conflicts(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+        snapshot = self.inventory.network
+        if snapshot is None:
+            return []
+        ci_by_mac = {
+            iface.address.lower(): ci.ci_id
+            for ci in cis.values()
+            for iface in ci.interfaces
+            if iface.kind == "mac"
+        }
+        macs_by_ip: dict[str, list[str]] = {}
+        for mac, client in snapshot.clients.items():
+            if not client.online:
+                continue
+            for ip in client.ips:
+                macs_by_ip.setdefault(ip, []).append(mac)
+        problems: list[Problem] = []
+        now = dt_util.utcnow().isoformat()
+        for ip, macs in sorted(macs_by_ip.items()):
+            ci_ids = sorted({ci_by_mac[m] for m in macs if m in ci_by_mac})
+            if len(macs) < 2 or len(ci_ids) == 1:
+                continue  # one device with two network cards is fine
+            problems.append(
+                Problem(
+                    key=f"{RULE_IP_CONFLICT}:{ip}",
+                    rule=RULE_IP_CONFLICT,
+                    severity=SEVERITY_ERROR,
+                    ci_ids=ci_ids,
+                    since=now,
+                    details={"ip": ip, "macs": sorted(macs)},
+                )
+            )
+        return problems
+
+    # --- Ignoring ----------------------------------------------------------
+
+    def _apply_ignores(self, problem: Problem) -> None:
+        for exc in self.exceptions:
+            if exc["rule"] == problem.rule and exc["ci_id"] in problem.ci_ids:
+                problem.status = STATUS_EXCEPTION
+                problem.reason = exc.get("reason")
+                problem.exception_id = exc["id"]
+                return
+        if (ack := self._acks.get(problem.key)) is not None:
+            problem.status = STATUS_IGNORED
+            problem.reason = ack.get("reason")
+
+    def _drop_expired_exceptions(self, now: datetime) -> None:
+        keep = [
+            exc
+            for exc in self.exceptions
+            if not exc.get("until")
+            or (until := dt_util.parse_datetime(exc["until"])) is None
+            or until > now
+        ]
+        if len(keep) != len(self.exceptions):
+            self.exceptions = keep
+            self._save()
+
+    @callback
+    def async_ignore(
+        self,
+        key: str,
+        scope: str,
+        reason: str = "",
+        ci_id: str | None = None,
+        until: str | None = None,
+    ) -> dict[str, Any]:
+        """Ignore a problem once, or add an exception for its CI and rule."""
+        problem = self.problems.get(key)
+        if problem is None:
+            raise ValueError(f"Unknown problem {key}")
+        if scope == SCOPE_ONCE:
+            self._acks[key] = {"reason": reason, "at": dt_util.utcnow().isoformat()}
+            result: dict[str, Any] = {}
+        else:
+            ci_id = ci_id or problem.ci_ids[0]
+            if ci_id not in problem.ci_ids:
+                raise ValueError(f"{ci_id} is not part of problem {key}")
+            if until is not None:
+                parsed = dt_util.parse_datetime(until) or (
+                    datetime.combine(
+                        d, datetime.max.time(), tzinfo=dt_util.get_default_time_zone()
+                    )
+                    if (d := dt_util.parse_date(until))
+                    else None
+                )
+                if parsed is None:
+                    raise ValueError(f"Invalid date {until}")
+                until = dt_util.as_utc(parsed).isoformat()
+            exc = {
+                "id": ulid_util.ulid_now(),
+                "ci_id": ci_id,
+                "rule": problem.rule,
+                "reason": reason,
+                "created": dt_util.utcnow().isoformat(),
+                "until": until,
+            }
+            self.exceptions.append(exc)
+            result = {"exception_id": exc["id"]}
+        self._save()
+        self.async_evaluate()
+        return result
+
+    @callback
+    def async_unignore(self, key: str) -> None:
+        """Show a problem that was ignored once again."""
+        if self._acks.pop(key, None) is None:
+            raise ValueError(f"Problem {key} is not ignored")
+        self._save()
+        self.async_evaluate()
+
+    @callback
+    def async_delete_exception(self, exception_id: str) -> None:
+        """Remove an exception rule."""
+        keep = [e for e in self.exceptions if e["id"] != exception_id]
+        if len(keep) == len(self.exceptions):
+            raise ValueError(f"Unknown exception {exception_id}")
+        self.exceptions = keep
+        self._save()
+        self.async_evaluate()
+
+    @property
+    def open_count(self) -> int:
+        """Number of problems that are not ignored."""
+        return sum(1 for p in self.problems.values() if p.status == STATUS_OPEN)
+
+    def as_dict(self) -> dict[str, Any]:
+        """Problems and exceptions for the panel."""
+        return {
+            "problems": [p.as_dict() for p in self.problems.values()],
+            "exceptions": self.exceptions,
+        }
+
+    def _save(self) -> None:
+        self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    @callback
+    def _data_to_save(self) -> dict[str, Any]:
+        return {
+            "baseline": self._baseline,
+            "acks": self._acks,
+            "exceptions": self.exceptions,
+        }

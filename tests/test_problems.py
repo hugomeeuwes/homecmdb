@@ -1,0 +1,249 @@
+"""Tests for rule-based problem detection and ignoring problems."""
+
+from datetime import timedelta
+
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
+
+from custom_components.homecmdb.adapters import (
+    NetworkClient,
+    NetworkSnapshot,
+    RouterInfo,
+)
+from custom_components.homecmdb.const import DOMAIN
+from custom_components.homecmdb.problems import EVENT_PROBLEM_OPENED
+
+MAC_A = "aa:aa:aa:00:00:01"
+MAC_B = "aa:aa:aa:00:00:02"
+
+
+async def _setup(hass: HomeAssistant):
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry.runtime_data
+
+
+def _snapshot(*clients: NetworkClient) -> NetworkSnapshot:
+    return NetworkSnapshot(
+        router=RouterInfo(name="router"), clients={c.mac: c for c in clients}
+    )
+
+
+def _esp_device(hass: HomeAssistant, mac: str, name: str = "ESP"):
+    src = MockConfigEntry(domain="esphome")
+    src.add_to_hass(hass)
+    return dr.async_get(hass).async_get_or_create(
+        config_entry_id=src.entry_id,
+        identifiers={("esphome", mac)},
+        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+        name=name,
+    )
+
+
+async def test_offline_after_grace_period(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A device the router saw online becomes a problem after 15 minutes."""
+    manager = await _setup(hass)
+    device = _esp_device(hass, MAC_A)
+    manager.async_rebuild()
+    manager.async_set_network(
+        _snapshot(NetworkClient(MAC_A, ["192.168.1.2"], online=True))
+    )
+    ci = next(c for c in manager.cis.values() if c.ha_device_id == device.id)
+    events = async_capture_events(hass, EVENT_PROBLEM_OPENED)
+
+    manager.async_set_network(_snapshot(NetworkClient(MAC_A, ["192.168.1.2"])))
+    assert not manager.problems.problems
+    freezer.tick(timedelta(minutes=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    problem = manager.problems.problems[f"offline:{ci.ci_id}"]
+    assert problem.details == {"source": "router"}
+    assert manager.problems.open_count == 1
+    assert hass.states.get("sensor.homecmdb_open_problems").state == "1"
+    assert events and events[0].data["names"] == ["ESP"]
+
+    # Back online: the problem is gone.
+    manager.async_set_network(
+        _snapshot(NetworkClient(MAC_A, ["192.168.1.2"], online=True))
+    )
+    assert not manager.problems.problems
+
+
+async def test_offline_from_unavailable_entities(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Without router data, a device whose entities are all unavailable is offline."""
+    manager = await _setup(hass)
+    src = MockConfigEntry(domain="zha")
+    src.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=src.entry_id, identifiers={("zha", "plug")}, name="Plug"
+    )
+    entity = er.async_get(hass).async_get_or_create(
+        "switch", "zha", "plug", config_entry=src, device_id=device.id
+    )
+    hass.states.async_set(entity.entity_id, STATE_UNAVAILABLE)
+    manager.async_rebuild()
+    manager.problems.async_evaluate()
+    assert not manager.problems.problems
+
+    freezer.tick(timedelta(minutes=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    ci = next(c for c in manager.cis.values() if c.ha_device_id == device.id)
+    assert manager.problems.problems[f"offline:{ci.ci_id}"].details == {
+        "source": "home_assistant"
+    }
+
+    hass.states.async_set(entity.entity_id, "on")
+    manager.problems.async_evaluate()
+    assert not manager.problems.problems
+
+
+async def test_new_device_only_after_baseline(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Devices already there at install are not reported as new."""
+    manager = await _setup(hass)
+    problems = manager.problems
+    problems._baseline = (dt_util.utcnow() + timedelta(seconds=1)).isoformat()
+    manager.async_set_network(_snapshot(NetworkClient(MAC_A, online=True)))
+    assert not problems.problems
+
+    freezer.tick(timedelta(minutes=1))
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(MAC_A, online=True),
+            NetworkClient(MAC_B, ["192.168.1.66"], vendor="Tuya", online=True),
+        )
+    )
+    (problem,) = problems.problems.values()
+    assert problem.rule == "new_device"
+    assert problem.severity == "info"
+
+    # "Known": ignore once. It stays ignored while the problem exists ...
+    problems.async_ignore(problem.key, "once", "my new plug")
+    assert problems.problems[problem.key].status == "ignored"
+    assert problems.open_count == 0
+    # ... and can be shown again.
+    problems.async_unignore(problem.key)
+    assert problems.problems[problem.key].status == "open"
+
+
+async def test_ip_conflict(hass: HomeAssistant) -> None:
+    """Two online devices with the same IP address are a conflict."""
+    manager = await _setup(hass)
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(MAC_A, ["192.168.1.5"], online=True),
+            NetworkClient(MAC_B, ["192.168.1.5"], online=True),
+        )
+    )
+    problem = manager.problems.problems["ip_conflict:192.168.1.5"]
+    assert problem.severity == "error"
+    assert len(problem.ci_ids) == 2
+    assert problem.details["macs"] == [MAC_A, MAC_B]
+
+
+async def test_exception_and_ignore_once(
+    hass: HomeAssistant, hass_ws_client, freezer: FrozenDateTimeFactory
+) -> None:
+    """Exceptions hold per CI and rule; ignoring once ends when the problem ends."""
+    manager = await _setup(hass)
+    _esp_device(hass, MAC_A, "Garden light")
+    _esp_device(hass, MAC_B, "Pump")
+    manager.async_rebuild()
+    online = _snapshot(
+        NetworkClient(MAC_A, ["192.168.1.2"], online=True),
+        NetworkClient(MAC_B, ["192.168.1.3"], online=True),
+    )
+    manager.async_set_network(online)
+    manager.async_set_network(
+        _snapshot(NetworkClient(MAC_A, ["192.168.1.2"]), NetworkClient(MAC_B))
+    )
+    freezer.tick(timedelta(minutes=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    keys = sorted(manager.problems.problems)
+    assert len(keys) == 2
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "homecmdb/problems/ignore",
+            "key": keys[0],
+            "scope": "exception",
+            "reason": "only on in summer",
+            "until": "2099-01-01",
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    exception_id = msg["result"]["exception_id"]
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/ignore", "key": keys[1], "scope": "once"}
+    )
+    assert (await client.receive_json())["success"]
+
+    await client.send_json_auto_id({"type": "homecmdb/problems"})
+    result = (await client.receive_json())["result"]
+    status = {p["key"]: p["status"] for p in result["problems"]}
+    assert status == {keys[0]: "exception", keys[1]: "ignored"}
+    assert result["exceptions"][0]["reason"] == "only on in summer"
+    assert manager.problems.open_count == 0
+
+    # Both come back online and go offline again: only the exception holds.
+    manager.async_set_network(online)
+    assert not manager.problems.problems
+    manager.async_set_network(
+        _snapshot(NetworkClient(MAC_A, ["192.168.1.2"]), NetworkClient(MAC_B))
+    )
+    freezer.tick(timedelta(minutes=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    status = {k: p.status for k, p in manager.problems.problems.items()}
+    assert status == {keys[0]: "exception", keys[1]: "open"}
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/delete_exception", "exception_id": exception_id}
+    )
+    assert (await client.receive_json())["success"]
+    assert manager.problems.open_count == 2
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/ignore", "key": "nope", "scope": "once"}
+    )
+    assert not (await client.receive_json())["success"]
+
+
+async def test_decisions_survive_restart(hass: HomeAssistant) -> None:
+    """Exceptions and the baseline are stored."""
+    manager = await _setup(hass)
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(MAC_A, ["192.168.1.5"], online=True),
+            NetworkClient(MAC_B, ["192.168.1.5"], online=True),
+        )
+    )
+    manager.problems.async_ignore("ip_conflict:192.168.1.5", "exception", "test")
+    baseline = manager.problems._baseline
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    problems = entry.runtime_data.problems
+    assert problems._baseline == baseline
+    assert problems.exceptions[0]["reason"] == "test"
