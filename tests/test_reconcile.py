@@ -196,3 +196,26 @@ async def test_merge_network_only_device(hass: HomeAssistant) -> None:
     assert ci.ip_addresses == ["192.168.1.50"]
     assert ci.online is True
     assert net_ci.ci_id not in manager.cis
+
+
+def test_near_mac_is_only_a_suggestion() -> None:
+    """MACs one apart: suggested, never merged; two network-only: nothing."""
+    from custom_components.homecmdb.reconcile import Fragment, reconcile
+
+    ha = Fragment(
+        "a", "Plug", domains=["shelly"], connections={("mac", "02:00:00:00:00:10")}
+    )
+    net = Fragment(
+        "b", "", connections={("mac", "02:00:00:00:00:12")}, network_only=True
+    )
+    far = Fragment(
+        "c", "", connections={("mac", "02:00:00:00:00:20")}, network_only=True
+    )
+    net2 = Fragment(
+        "d", "", connections={("mac", "02:00:00:00:00:13")}, network_only=True
+    )
+    result = reconcile([ha, net, far, net2], set(), set())
+    assert all(len(g) == 1 for g in result.groups)
+    reasons = {(a, b): r for a, b, r in result.suggestions}
+    assert reasons.get(("a", "b")) == "near_mac"
+    assert ("b", "d") not in reasons and ("a", "c") not in reasons
