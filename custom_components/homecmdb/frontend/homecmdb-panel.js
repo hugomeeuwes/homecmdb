@@ -217,6 +217,9 @@ const TEXT = {
     tr_zigbee: "Zigbee",
     tr_zwave: "Z-Wave",
     tr_bluetooth: "Bluetooth",
+    tr_other: "Other",
+    map_by_transport: "Per connection side by side",
+    map_by_transport_title: "Columns per connection type (wifi, Thread, ethernet, ...). Choose Matter under System to see Matter over wifi next to Matter over Thread.",
     f_transport: "Connects via",
     show_stale: "Show old items",
     stale: "old",
@@ -481,6 +484,9 @@ const TEXT = {
     tr_zigbee: "Zigbee",
     tr_zwave: "Z-Wave",
     tr_bluetooth: "Bluetooth",
+    tr_other: "Overig",
+    map_by_transport: "Per verbinding naast elkaar",
+    map_by_transport_title: "Kolommen per verbindingstype (wifi, Thread, kabel, ...). Kies Matter bij Systeem om Matter via wifi naast Matter via Thread te zien.",
     f_transport: "Verbonden via",
     show_stale: "Oude items tonen",
     stale: "oud",
@@ -615,6 +621,7 @@ const DEFAULT_FILTERS = {
   desc: false,
   mode: "list",
   isolated: false,
+  byTransport: false,
   system: "",
   layers: ["network", "devices", "hosting", "depends"],
   focus: false,
@@ -1235,6 +1242,7 @@ class HomeCMDBPanel extends HTMLElement {
         <div class="map-tools">
           <label>${esc(this._t("map_system"))}<select id="system"></select></label>
           <label class="check"><input type="checkbox" id="focus" ${f.focus ? "checked" : ""}>${esc(this._t("map_focus"))}</label>
+          <label class="check" title="${esc(this._t("map_by_transport_title"))}"><input type="checkbox" id="byTransport" ${f.byTransport ? "checked" : ""}>${esc(this._t("map_by_transport"))}</label>
           <button class="action secondary" id="map-relayout">${esc(this._t("map_relayout"))}</button>
           <button class="action secondary" id="map-fit">${esc(this._t("map_fit"))}</button>
         </div>
@@ -1340,7 +1348,7 @@ class HomeCMDBPanel extends HTMLElement {
       this._setFilter("layers", [...set]);
     });
     root.getElementById("map-fit").addEventListener("click", () => this._map?.fit());
-    for (const id of ["showRemoved", "showDisabled", "showStale", "isolated", "focus"]) {
+    for (const id of ["showRemoved", "showDisabled", "showStale", "isolated", "focus", "byTransport"]) {
       root.getElementById(id).addEventListener("change", (ev) => {
         this._setFilter(id, ev.target.checked);
       });
@@ -1614,6 +1622,8 @@ class HomeCMDBPanel extends HTMLElement {
         isolated: this._filters.isolated,
         layers: new Set(this._filters.layers),
         focus: this._filters.focus ? this._selected : null,
+        groupBy: this._filters.byTransport ? (ci) => ci.transport || null : null,
+        groupLabel: (key) => (TEXT.en[`tr_${key}`] ? this._t(`tr_${key}`) : this._t("tr_other")),
       },
     );
     status.hidden = elements.length > 0;
