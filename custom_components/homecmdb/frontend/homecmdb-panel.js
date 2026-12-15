@@ -93,6 +93,10 @@ const TEXT = {
     open_device: "Open device in HA",
     open_config: "Open device web page",
     section_general: "General",
+    edit: "Edit",
+    edit_hint: "Changed fields are kept as your own value; sources no longer overwrite them. Empty a field or use ↺ to go back to the automatic value.",
+    reset_auto: "Back to automatic",
+    f_configuration_url: "Configuration URL",
     section_network: "Network",
     section_ha: "Home Assistant",
     section_relations: "Relations",
@@ -353,6 +357,10 @@ const TEXT = {
     open_device: "Apparaat openen in HA",
     open_config: "Webpagina van apparaat openen",
     section_general: "Algemeen",
+    edit: "Bewerken",
+    edit_hint: "Gewijzigde velden blijven jouw eigen waarde; bronnen overschrijven ze niet meer. Maak een veld leeg of gebruik ↺ om terug te gaan naar de automatische waarde.",
+    reset_auto: "Terug naar automatisch",
+    f_configuration_url: "Configuratie-URL",
     section_network: "Netwerk",
     section_ha: "Home Assistant",
     section_relations: "Relaties",
@@ -829,6 +837,23 @@ class HomeCMDBPanel extends HTMLElement {
 
   // Re-rendering must not throw away what the user is typing in a form.
   _keepForm(container, render) {
+    const edit = container.querySelector("form.edit-form");
+    const editState = edit && {
+      key: edit.dataset.key,
+      // Only what the user typed survives a live update; untouched fields show the new value.
+      values: [...edit.querySelectorAll("[data-field]")].map((el) =>
+        (el.tagName === "SELECT" ? el.selectedOptions[0]?.defaultSelected : el.value === el.defaultValue) ? null : el.value,
+      ),
+    };
+    this._keepIgnoreForm(container, render);
+    const again = editState && container.querySelector(`form.edit-form[data-key="${CSS.escape(editState.key)}"]`);
+    if (!again) return;
+    again.querySelectorAll("[data-field]").forEach((el, i) => {
+      if (editState.values[i] !== null) el.value = editState.values[i];
+    });
+  }
+
+  _keepIgnoreForm(container, render) {
     const form = container.querySelector("form.ignore-form");
     const state = form && {
       key: form.dataset.key,
@@ -1339,7 +1364,10 @@ class HomeCMDBPanel extends HTMLElement {
       else this._onProblemClick(ev);
     });
     root.getElementById("problems").addEventListener("submit", (ev) => this._onIgnoreSubmit(ev));
-    root.getElementById("detail").addEventListener("submit", (ev) => this._onIgnoreSubmit(ev));
+    root.getElementById("detail").addEventListener("submit", (ev) => {
+      if (ev.target.closest("form.edit-form")) this._onEditSubmit(ev);
+      else this._onIgnoreSubmit(ev);
+    });
     root.getElementById("suggestions").addEventListener("click", (ev) => {
       const target = ev.target.closest("[data-action]");
       if (!target) return;
@@ -1356,7 +1384,17 @@ class HomeCMDBPanel extends HTMLElement {
       if (this._onProblemClick(ev)) return;
       const { action, value } = target.dataset;
       if (action === "close") this._select(null);
-      else if (action === "ci") this._select(value);
+      else if (action === "edit") {
+        this._editing = this._selected;
+        this._renderDetail();
+      } else if (action === "edit-cancel") {
+        this._editing = null;
+        this._renderDetail();
+      } else if (action === "edit-reset") {
+        const input = root.querySelector(`form.edit-form [data-field="${value}"]`);
+        if (input && input.tagName !== "SELECT") input.value = input.defaultValue;
+        this._action({ type: "homecmdb/set_overrides", ci_id: this._selected, values: { [value]: null } });
+      } else if (action === "ci") this._select(value);
       else if (action === "navigate") this._navigate(value);
       else if (action === "add-relation") {
         const to = root.getElementById("rel-target")?.value;
@@ -1629,6 +1667,63 @@ class HomeCMDBPanel extends HTMLElement {
     this._renderDetail();
   }
 
+  _editForm(ci) {
+    const fields = [
+      ["name", "col_name"],
+      ["ci_class", "class"],
+      ["manufacturer", "f_manufacturer"],
+      ["model", "f_model"],
+      ["firmware", "f_firmware"],
+      ["hardware_version", "f_hardware_version"],
+      ["serial_number", "f_serial_number"],
+      ["area", "f_area"],
+      ["configuration_url", "f_configuration_url"],
+    ];
+    const rows = fields.map(([key, label]) => {
+      const value = ci[key] ?? "";
+      const input =
+        key === "ci_class"
+          ? `<select data-field="${key}">${CLASSES.map(
+              (c) => `<option value="${esc(c)}" ${c === value ? "selected" : ""}>${esc(this._className(c))}</option>`,
+            ).join("")}</select>`
+          : `<input type="text" data-field="${key}" value="${esc(value)}">`;
+      const reset =
+        ci.sources[key] === "manual"
+          ? `<button type="button" class="icon small" data-action="edit-reset" data-value="${key}" title="${esc(this._t("reset_auto"))}">↺</button>`
+          : "";
+      return `<label><span>${esc(this._t(label))}</span>${input}${reset}</label>`;
+    });
+    return `<form class="edit-form" data-key="${esc(ci.ci_id)}">
+      <p class="sub">${esc(this._t("edit_hint"))}</p>
+      ${rows.join("")}
+      <div class="buttons">
+        <button type="submit" class="action">${esc(this._t("save"))}</button>
+        <button type="button" class="action secondary" data-action="edit-cancel">${esc(this._t("cancel"))}</button>
+      </div>
+    </form>`;
+  }
+
+  async _onEditSubmit(ev) {
+    const form = ev.target.closest("form.edit-form");
+    if (!form) return false;
+    ev.preventDefault();
+    const ci = this._byId.get(form.dataset.key);
+    if (!ci) return true;
+    const values = {};
+    for (const el of form.querySelectorAll("[data-field]")) {
+      const key = el.dataset.field;
+      const value = el.value.trim();
+      if (value !== String(ci[key] ?? "")) values[key] = value || null;
+    }
+    if (Object.keys(values).length) {
+      const ok = await this._action({ type: "homecmdb/set_overrides", ci_id: ci.ci_id, values });
+      if (ok === null) return true;
+    }
+    this._editing = null;
+    this._renderDetail();
+    return true;
+  }
+
   _cveSection(ci) {
     const cve = this._cve;
     if (!cve?.enabled || ci.ci_class === "service") return "";
@@ -1794,8 +1889,9 @@ class HomeCMDBPanel extends HTMLElement {
           : ""
       }
       ${exceptionItems.length ? `<h3>${esc(this._t("section_exceptions"))}</h3><ul class="members">${exceptionItems.join("")}</ul>` : ""}
-      <h3>${esc(this._t("section_general"))}</h3>
-      <dl>
+      <h3>${esc(this._t("section_general"))}${this._editing === ci.ci_id ? "" : ` <button class="link" data-action="edit">${esc(this._t("edit"))}</button>`}</h3>
+      ${this._editing === ci.ci_id ? this._editForm(ci) : ""}
+      <dl ${this._editing === ci.ci_id ? "hidden" : ""}>
         ${field("f_manufacturer", ci.manufacturer, "manufacturer")}
         ${field("f_model", ci.model, "model")}
         ${field("f_firmware", ci.firmware, "firmware")}
@@ -1806,6 +1902,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_labels", ci.labels)}
         ${ci.class_reason ? `<dt>${esc(this._t("class"))}</dt><dd>${esc(this._className(ci.ci_class))} <span class="sub">(${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))})</span></dd>` : ""}
         ${field("f_first_seen", this._absolute(ci.first_seen))}
+        ${field("f_configuration_url", ci.configuration_url, "configuration_url")}
         ${field("f_ci_id", ci.ci_id)}
       </dl>
       <h3>${esc(this._t("section_network"))}</h3>
@@ -2053,6 +2150,9 @@ const STYLE = `
   .sev.warning { background: var(--warning-color, #ffa600); }
   .sev.error { background: var(--error-color, #db4437); }
   .warn { color: var(--warning-color, #ffa600); }
+  .edit-form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
+  .edit-form label { display: grid; grid-template-columns: 140px 1fr auto; gap: 8px; align-items: center; }
+  .edit-form input, .edit-form select { font: inherit; padding: 4px 6px; min-width: 0; }
   .ignore-form { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; max-width: 420px; }
   .ignore-form input[type="text"], .ignore-form select { font: inherit; padding: 4px 6px; }
   .buttons { display: flex; gap: 12px; margin-top: 4px; }

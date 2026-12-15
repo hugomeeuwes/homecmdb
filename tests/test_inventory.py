@@ -279,3 +279,45 @@ async def test_names_are_cleaned(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     ci = next(c for c in entry.runtime_data.cis.values() if c.ha_device_id == device.id)
     assert ci.name == "garden node"
+
+
+async def test_edit_fields_from_panel(hass: HomeAssistant, hass_ws_client) -> None:
+    """The panel can set and clear several fields of a CI at once."""
+    dev_reg = dr.async_get(hass)
+    src = MockConfigEntry(domain="shelly")
+    src.add_to_hass(hass)
+    device = dev_reg.async_get_or_create(
+        config_entry_id=src.entry_id,
+        identifiers={("shelly", "plug")},
+        name="Plug",
+        model="Plug S",
+    )
+    entry = await _setup(hass)
+    ci_id = _ci_for(entry, device.id).ci_id
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "homecmdb/set_overrides",
+            "ci_id": ci_id,
+            "values": {"name": " Keuken stekker ", "ci_class": "iot_device"},
+        }
+    )
+    assert (await client.receive_json())["success"]
+    ci = entry.runtime_data.cis[ci_id]
+    assert ci.name == "Keuken stekker"
+    assert ci.sources["name"] == SOURCE_MANUAL
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/set_overrides", "ci_id": ci_id, "values": {"name": None}}
+    )
+    assert (await client.receive_json())["success"]
+    ci = entry.runtime_data.cis[ci_id]
+    assert ci.name == "Plug"
+    assert ci.sources["name"] == SOURCE_HA
+    assert ci.sources["ci_class"] == SOURCE_MANUAL
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/set_overrides", "ci_id": ci_id, "values": {"ci_class": "nope"}}
+    )
+    assert not (await client.receive_json())["success"]
