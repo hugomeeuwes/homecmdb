@@ -156,6 +156,14 @@ class ProxmoxApiAdapter(DeviceAdapter):
         except _NotAvailable as err:
             raise AdapterAuthError("The token may not read the version") from err
         nodes_raw = await self._get_or("/nodes", [])
+        if not nodes_raw:
+            # Proxmox filters what a token may not see instead of refusing:
+            # with privilege separation the token needs its own permission.
+            raise AdapterAuthError(
+                "The token sees no nodes: give the API token itself the role "
+                "PVEAuditor on path / (Datacenter > Permissions > Add > "
+                "API Token Permission)"
+            )
         resources = await self._get_or("/cluster/resources?type=vm", [])
         nodes: list[Node] = []
         for row in nodes_raw:

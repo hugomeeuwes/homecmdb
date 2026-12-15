@@ -448,3 +448,31 @@ async def test_switch_login_variants(
         assert err2.code == "rejected"
     else:
         raise AssertionError("no error")
+
+
+async def test_proxmox_token_without_access(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A token that sees nothing is reported, also in the diagnostics."""
+    from custom_components.homecmdb.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    aioclient_mock.get(f"{PVE}/version", json={"data": {"version": "8.4.1"}})
+    aioclient_mock.get(f"{PVE}/nodes", json={"data": []})
+    aioclient_mock.get(f"{PVE}/cluster/resources?type=vm", json={"data": []})
+    entry = MockConfigEntry(domain=DOMAIN, options={"connections": [PROXMOX]})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    manager.problems.async_evaluate()
+    problem = manager.problems.problems["connection_failed:pve1"]
+    assert problem.severity == "warning"
+    assert "API Token Permission" in problem.details["error"]
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    conn = diag["connections"]["pve1"]
+    assert conn["last_update_success"] is False
+    assert "PVEAuditor" in conn["last_error"]
+    assert diag["options"]["connections"][0]["token_secret"] == "**REDACTED**"

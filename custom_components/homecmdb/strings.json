@@ -146,8 +146,8 @@
     "error": {
       "cannot_connect": "Could not connect to the router.",
       "invalid_auth": "The router rejected the API key or the user lacks privileges.",
-      "invalid_auth_device": "The device rejected the login or the user lacks rights.",
-      "cannot_connect_device": "Could not connect to the device.",
+      "invalid_auth_device": "The device rejected the login or the user lacks rights: {error}",
+      "cannot_connect_device": "Could not connect to the device ({error})",
       "switch_blocked": "The switch blocks this user, often after several wrong passwords. Wait a few minutes (or restart the switch) and try again.",
       "switch_busy": "The switch is in use: too many logged-in sessions. Log out of the switch in your browser and try again.",
       "switch_timeout": "The switch session timed out. Try again.",
