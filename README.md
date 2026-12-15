@@ -12,6 +12,7 @@ A configuration management database (CMDB) for your home network, as a Home Assi
 - Derives capabilities (firmware update, restart, presence, battery, camera).
 - Creates `connected_to` relations from HA's `via_device` links (for example a Zigbee lamp via its coordinator).
 - Keeps a stable CI id, first-seen date and manual overrides; manual values always win over HA.
+- Merges devices that reach HA through several integrations (for example Cast and Android TV Remote, DLNA and SmartThings, Tuya and xtend_tuya) into one CI (v0.4). Strong identifiers merge automatically: MAC address, UPnP UDN, Bluetooth/Zigbee address, serial number, or the same vendor device id. A matching name is only shown as a suggestion. In the panel you can merge items yourself, split a source device off again, or mark a suggestion as "not the same". Each merged CI lists its source devices and why they matched.
 - Keeps CIs whose HA device was removed, flagged as no longer present.
 - Adds a **HomeCMDB** page to the sidebar (admins only): a searchable, sortable list of all CIs with filters for class, source (HA, router or both), online status, and a toggle between devices and software/services. Click a row for the details, relations and a link to the device in HA. The list updates live.
 - Exposes a sensor with the number of CIs and the websocket commands `homecmdb/inventory` and `homecmdb/subscribe` used by the panel.

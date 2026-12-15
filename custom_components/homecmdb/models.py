@@ -25,6 +25,28 @@ class Relationship:
 
 
 @dataclass(slots=True)
+class Member:
+    """One source device that was merged into a CI (provenance)."""
+
+    record_id: str
+    ha_device_id: str | None
+    name: str
+    integrations: list[str]
+    manufacturer: str | None = None
+    model: str | None = None
+    match: list[str] = field(default_factory=list)  # why it was merged
+
+
+@dataclass(slots=True)
+class Suggestion:
+    """Two CIs that might be the same device (weak match)."""
+
+    ci_a: str
+    ci_b: str
+    reason: str
+
+
+@dataclass(slots=True)
 class ConfigurationItem:
     """One configuration item (CI) in the inventory."""
 
@@ -32,7 +54,8 @@ class ConfigurationItem:
     name: str
     ci_class: str
     first_seen: str
-    ha_device_id: str | None = None
+    ha_device_id: str | None = None  # main HA device (link in the panel)
+    ha_device_ids: list[str] = field(default_factory=list)
     manufacturer: str | None = None
     model: str | None = None
     firmware: str | None = None
@@ -55,6 +78,8 @@ class ConfigurationItem:
     present_in_network: bool = False
     # Which source supplied each field; manual values always win.
     sources: dict[str, str] = field(default_factory=dict)
+    # Source devices when several HA devices were merged into this CI.
+    members: list[Member] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable representation."""

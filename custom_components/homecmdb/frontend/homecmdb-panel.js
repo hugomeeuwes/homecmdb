@@ -80,6 +80,23 @@ const TEXT = {
     cls_unknown: "Unclassified",
     rel_connected_to: "connected to",
     rel_runs_on: "runs on",
+    section_members: "Merged from",
+    split: "Split off",
+    merge_with: "Merge with another item",
+    merge: "Merge",
+    dismiss: "Not the same",
+    suggestions: "{count} possible duplicates",
+    suggestions_hint: "These items look like the same device. Merge them, or mark them as different.",
+    action_failed: "Action failed: {error}",
+    match_manual: "merged by you",
+    match_mac: "same MAC address",
+    match_upnp: "same UPnP device",
+    match_bluetooth: "same Bluetooth address",
+    match_zigbee: "same Zigbee address",
+    match_serial_number: "same serial number",
+    match_identifier: "same device id",
+    match_same_name: "same name",
+    match_similar_name: "similar name, same manufacturer",
   },
   nl: {
     title: "HomeCMDB",
@@ -159,6 +176,23 @@ const TEXT = {
     cls_unknown: "Niet geclassificeerd",
     rel_connected_to: "verbonden met",
     rel_runs_on: "draait op",
+    section_members: "Samengevoegd uit",
+    split: "Loskoppelen",
+    merge_with: "Samenvoegen met ander item",
+    merge: "Samenvoegen",
+    dismiss: "Niet hetzelfde",
+    suggestions: "{count} mogelijke dubbelen",
+    suggestions_hint: "Deze items lijken hetzelfde apparaat. Voeg ze samen, of markeer ze als verschillend.",
+    action_failed: "Actie mislukt: {error}",
+    match_manual: "door jou samengevoegd",
+    match_mac: "zelfde MAC-adres",
+    match_upnp: "zelfde UPnP-apparaat",
+    match_bluetooth: "zelfde Bluetooth-adres",
+    match_zigbee: "zelfde Zigbee-adres",
+    match_serial_number: "zelfde serienummer",
+    match_identifier: "zelfde apparaat-id",
+    match_same_name: "zelfde naam",
+    match_similar_name: "vergelijkbare naam, zelfde fabrikant",
   },
 };
 
@@ -212,6 +246,7 @@ class HomeCMDBPanel extends HTMLElement {
     this._cis = [];
     this._byId = new Map();
     this._relations = [];
+    this._suggestions = [];
     this._selected = null;
     this._error = null;
     this._loaded = false;
@@ -281,6 +316,7 @@ class HomeCMDBPanel extends HTMLElement {
       this._cis = data.cis;
       this._byId = new Map(data.cis.map((ci) => [ci.ci_id, ci]));
       this._relations = data.relationships;
+      this._suggestions = data.suggestions || [];
       this._error = null;
     } catch (err) {
       this._error = err.message || err.code || String(err);
@@ -288,7 +324,59 @@ class HomeCMDBPanel extends HTMLElement {
     this._loaded = true;
     this._renderClassOptions();
     this._renderTable();
+    this._renderSuggestions();
     this._renderDetail();
+  }
+
+  async _action(message) {
+    const notice = this.shadowRoot.getElementById("notice");
+    try {
+      const result = await this._hass.callWS(message);
+      notice.hidden = true;
+      await this._fetch();
+      return result;
+    } catch (err) {
+      notice.textContent = this._t("action_failed", { error: err.message || err.code || String(err) });
+      notice.hidden = false;
+      return null;
+    }
+  }
+
+  _matchText(reasons) {
+    return reasons.map((r) => (TEXT.en[`match_${r}`] ? this._t(`match_${r}`) : r)).join(", ");
+  }
+
+  _renderSuggestions() {
+    const box = this.shadowRoot.getElementById("suggestions");
+    if (!box) return;
+    const items = this._suggestions.filter(
+      (s) => this._byId.has(s.ci_a) && this._byId.has(s.ci_b),
+    );
+    box.hidden = !items.length;
+    if (!items.length) return;
+    const open = box.querySelector("details")?.open ? "open" : "";
+    const name = (id) => {
+      const ci = this._byId.get(id);
+      const sub = [ci.integrations.join(", "), ci.ip_addresses[0]].filter(Boolean).join(" · ");
+      return `<button class="link" data-action="ci" data-value="${esc(id)}">${esc(ci.name)}</button>${
+        sub ? ` <span class="sub">(${esc(sub)})</span>` : ""
+      }`;
+    };
+    box.innerHTML = `<details ${open}>
+      <summary>${esc(this._t("suggestions", { count: items.length }))}</summary>
+      <p class="sub">${esc(this._t("suggestions_hint"))}</p>
+      <ul class="suggestions">${items
+        .map(
+          (s) => `<li>
+            <div>${name(s.ci_a)} ↔ ${name(s.ci_b)} <span class="badge">${esc(this._matchText([s.reason]))}</span></div>
+            <div class="buttons">
+              <button class="action" data-action="merge" data-a="${esc(s.ci_a)}" data-b="${esc(s.ci_b)}">${esc(this._t("merge"))}</button>
+              <button class="action secondary" data-action="dismiss" data-a="${esc(s.ci_a)}" data-b="${esc(s.ci_b)}">${esc(this._t("dismiss"))}</button>
+            </div>
+          </li>`,
+        )
+        .join("")}</ul>
+    </details>`;
   }
 
   _subscribe() {
@@ -399,6 +487,8 @@ class HomeCMDBPanel extends HTMLElement {
         <label class="check"><input type="checkbox" id="showDisabled" ${f.showDisabled ? "checked" : ""}>${esc(this._t("show_disabled"))}</label>
         <label class="check"><input type="checkbox" id="showRemoved" ${f.showRemoved ? "checked" : ""}>${esc(this._t("show_removed"))}</label>
       </div>
+      <div class="notice error" id="notice" hidden></div>
+      <div class="suggestion-box" id="suggestions" hidden></div>
       <div class="content">
         <table>
           <thead><tr id="head"></tr></thead>
@@ -440,6 +530,16 @@ class HomeCMDBPanel extends HTMLElement {
       if (id) this._select(id);
     });
     root.getElementById("scrim").addEventListener("click", () => this._select(null));
+    root.getElementById("suggestions").addEventListener("click", (ev) => {
+      const target = ev.target.closest("[data-action]");
+      if (!target) return;
+      const { action, value, a, b } = target.dataset;
+      if (action === "ci") this._select(value);
+      else if (action === "merge") this._action({ type: "homecmdb/merge", ci_ids: [a, b] });
+      else if (action === "dismiss") {
+        this._action({ type: "homecmdb/dismiss_suggestion", ci_a: a, ci_b: b });
+      }
+    });
     root.getElementById("detail").addEventListener("click", (ev) => {
       const target = ev.target.closest("[data-action]");
       if (!target) return;
@@ -447,6 +547,15 @@ class HomeCMDBPanel extends HTMLElement {
       if (action === "close") this._select(null);
       else if (action === "ci") this._select(value);
       else if (action === "navigate") this._navigate(value);
+      else if (action === "split") {
+        this._action({ type: "homecmdb/split", ci_id: this._selected, record_id: value });
+      } else if (action === "merge-with") {
+        const other = root.getElementById("merge-target")?.value;
+        if (!other) return;
+        this._action({ type: "homecmdb/merge", ci_ids: [this._selected, other] }).then((res) => {
+          if (res?.ci_id) this._select(res.ci_id);
+        });
+      }
     });
     this.shadowRoot.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape" && this._selected) this._select(null);
@@ -618,6 +727,32 @@ class HomeCMDBPanel extends HTMLElement {
       );
     }
 
+    const members = (ci.members || []).map(
+      (m) => `<li>
+        <div><strong>${esc(m.name)}</strong> <span class="sub">${esc(m.integrations.join(", "))}</span></div>
+        <div class="sub">${esc(
+          [m.manufacturer, m.model, m.match.length ? this._matchText(m.match) : ""]
+            .filter(Boolean)
+            .join(" · "),
+        )}</div>
+        <div class="buttons">
+          ${m.ha_device_id ? `<button class="link" data-action="navigate" data-value="/config/devices/device/${esc(m.ha_device_id)}">${esc(this._t("open_device"))}</button>` : ""}
+          <button class="link" data-action="split" data-value="${esc(m.record_id)}">${esc(this._t("split"))}</button>
+        </div>
+      </li>`,
+    );
+    const mergeOptions = this._cis
+      .filter(
+        (o) =>
+          o.ci_id !== ci.ci_id &&
+          !SOFTWARE_CLASSES.has(o.ci_class) &&
+          sourceOf(o) !== "removed" &&
+          (ci.ha_device_id || o.ha_device_id),
+      )
+      .sort((a, b) => (a.name || "").localeCompare(b.name || ""))
+      .map((o) => `<option value="${esc(o.ci_id)}">${esc(o.name)}${o.integrations.length ? ` (${esc(o.integrations.join(", "))})` : ""}</option>`)
+      .join("");
+
     panel.innerHTML = `
       <div class="detail-head">
         <div>
@@ -654,8 +789,18 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_integrations", ci.integrations)}
         ${field("f_capabilities", ci.capabilities)}
       </dl>
+      ${members.length ? `<h3>${esc(this._t("section_members"))}</h3><ul class="members">${members.join("")}</ul>` : ""}
       <h3>${esc(this._t("section_relations"))}</h3>
       ${relations.length ? `<ul class="relations">${relations.join("")}</ul>` : `<p class="sub">${esc(this._t("no_relations"))}</p>`}
+      ${
+        SOFTWARE_CLASSES.has(ci.ci_class) || sourceOf(ci) === "removed"
+          ? ""
+          : `<h3>${esc(this._t("merge_with"))}</h3>
+        <div class="merge">
+          <select id="merge-target"><option value=""></option>${mergeOptions}</select>
+          <button class="action" data-action="merge-with">${esc(this._t("merge"))}</button>
+        </div>`
+      }
     `;
   }
 }
@@ -796,6 +941,20 @@ const STYLE = `
     cursor: pointer;
     text-decoration: none;
   }
+  .notice { padding: 8px 16px; font-size: 14px; }
+  .suggestion-box {
+    padding: 8px 16px;
+    background: var(--card-background-color, #fff);
+    border-bottom: 1px solid var(--hc-border);
+    font-size: 14px;
+  }
+  .suggestion-box summary { cursor: pointer; color: var(--warning-color, #ffa600); font-weight: 500; }
+  .suggestions, .members { list-style: none; padding: 0; margin: 0; font-size: 14px; }
+  .suggestions li, .members li { padding: 6px 0; border-bottom: 1px solid var(--hc-border); }
+  .buttons { display: flex; gap: 12px; margin-top: 4px; }
+  .action.secondary { border-color: var(--hc-border); color: var(--secondary-text-color, #727272); }
+  .merge { display: flex; gap: 8px; }
+  .merge select { flex: 1; min-width: 0; }
   .relations { list-style: none; padding: 0; margin: 0; font-size: 14px; }
   .relations li { padding: 3px 0; }
   .rel { color: var(--secondary-text-color, #727272); margin-right: 6px; }
