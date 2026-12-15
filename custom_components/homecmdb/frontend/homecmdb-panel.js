@@ -63,6 +63,7 @@ const TEXT = {
     layer_hosting: "Runs on",
     layer_depends: "Depends on",
     map_focus: "Only the branch of the selected item",
+    map_more: "Layers and legend",
     map_isolated: "Show unconnected items",
     map_fit: "Fit",
     map_loading: "Loading map…",
@@ -249,6 +250,7 @@ const TEXT = {
     layer_hosting: "Draait op",
     layer_depends: "Afhankelijk van",
     map_focus: "Alleen de tak van het geselecteerde item",
+    map_more: "Lagen en legenda",
     map_isolated: "Losse items tonen",
     map_fit: "Passend maken",
     map_loading: "Kaart laden…",
@@ -440,6 +442,8 @@ const DEFAULT_FILTERS = {
   system: "",
   layers: ["network", "devices", "hosting", "depends"],
   focus: false,
+  mapMore: false,
+  problemsOpen: null, // null: open when there are open problems
 };
 
 const esc = (value) =>
@@ -740,8 +744,8 @@ class HomeCMDBPanel extends HTMLElement {
     const ignored = sorted.filter((p) => p.status !== "open");
     box.hidden = !sorted.length;
     if (!sorted.length) return;
-    const wasOpen = box.querySelector("details");
-    const expanded = wasOpen ? wasOpen.open : open.length > 0;
+    const remembered = this._filters.problemsOpen;
+    const expanded = remembered ?? open.length > 0;
     const shown = this._showIgnored ? [...open, ...ignored] : open;
     this._keepForm(box, () => (box.innerHTML = `<details ${expanded ? "open" : ""}>
       <summary class="${open.some((p) => p.severity === "error") ? "error" : ""}">${esc(
@@ -969,14 +973,19 @@ class HomeCMDBPanel extends HTMLElement {
       <div class="map-wrap" id="map-wrap" hidden>
         <div class="map-tools">
           <label>${esc(this._t("map_system"))}<select id="system"></select></label>
-          <span class="layers" id="layers"></span>
           <label class="check"><input type="checkbox" id="focus" ${f.focus ? "checked" : ""}>${esc(this._t("map_focus"))}</label>
           <button class="action secondary" id="map-relayout">${esc(this._t("map_relayout"))}</button>
-          <label class="check"><input type="checkbox" id="isolated" ${f.isolated ? "checked" : ""}>${esc(this._t("map_isolated"))}</label>
           <button class="action secondary" id="map-fit">${esc(this._t("map_fit"))}</button>
-          <span class="legend" id="legend"></span>
         </div>
-        <div class="sub map-help">${esc(this._t("map_help"))}</div>
+        <details class="map-more" id="map-more" ${f.mapMore ? "open" : ""}>
+          <summary>${esc(this._t("map_more"))}</summary>
+          <div class="map-tools">
+            <span class="layers" id="layers"></span>
+            <label class="check"><input type="checkbox" id="isolated" ${f.isolated ? "checked" : ""}>${esc(this._t("map_isolated"))}</label>
+          </div>
+          <div class="map-tools"><span class="legend" id="legend"></span></div>
+          <div class="sub map-help">${esc(this._t("map_help"))}</div>
+        </details>
         <div class="map-status" id="map-status" hidden></div>
         <div class="map" id="map"></div>
       </div>
@@ -1039,6 +1048,27 @@ class HomeCMDBPanel extends HTMLElement {
       this._setFilter("mode", mode);
     });
     root.getElementById("map-relayout").addEventListener("click", () => this._map?.relayout());
+    // Remember which boxes are folded in, and give the list or map the
+    // rest of the screen so the page itself does not need to scroll.
+    root.getElementById("map-more").addEventListener("toggle", (ev) => {
+      this._filters.mapMore = ev.target.open;
+      this._saveFilters();
+      this._fitHeight();
+    });
+    // Only a click on the summary is the user's choice; re-rendering
+    // the box also fires "toggle".
+    root.getElementById("problems").addEventListener("click", (ev) => {
+      const details = ev.target.closest("summary")?.parentElement;
+      if (!details) return;
+      setTimeout(() => {
+        this._filters.problemsOpen = details.open;
+        this._saveFilters();
+        this._fitHeight();
+      });
+    });
+    root.getElementById("suggestions").addEventListener("toggle", () => this._fitHeight(), true);
+    root.getElementById("problems").addEventListener("toggle", () => this._fitHeight(), true);
+    window.addEventListener("resize", () => this._fitHeight());
     root.getElementById("system").addEventListener("change", (ev) => this._setFilter("system", ev.target.value));
     root.getElementById("layers").addEventListener("change", (ev) => {
       const layer = ev.target.dataset.layer;
@@ -1186,6 +1216,7 @@ class HomeCMDBPanel extends HTMLElement {
     const mapMode = f.mode === "map";
     root.getElementById("list").hidden = mapMode;
     root.getElementById("map-wrap").hidden = !mapMode;
+    requestAnimationFrame(() => this._fitHeight());
     if (mapMode) {
       this._renderMap(rows);
       return;
@@ -1216,6 +1247,17 @@ class HomeCMDBPanel extends HTMLElement {
 
   // Integrations as "systems" (ZHA, Hue, SmartThings, Tuya, Matter, ...),
   // most used first, with HA's own name for each when it is loaded.
+  _fitHeight() {
+    const root = this.shadowRoot;
+    for (const id of ["list", "map"]) {
+      const el = root.getElementById(id);
+      if (!el || el.offsetParent === null) continue;
+      const top = el.getBoundingClientRect().top;
+      el.style.height = `${Math.max(320, window.innerHeight - top - 16)}px`;
+    }
+    this._map?.resize();
+  }
+
   _renderSystems() {
     const select = this.shadowRoot.getElementById("system");
     const counts = new Map();
@@ -1587,12 +1629,13 @@ const STYLE = `
   .layers { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
   .map-help { padding: 4px 16px 0; }
   .map-status { padding: 24px 16px; color: var(--secondary-text-color, #727272); }
-  .map { position: relative; height: calc(100vh - 220px); min-height: 360px; margin: 8px 16px 16px; border: 1px solid var(--hc-border); border-radius: 8px; background: var(--card-background-color, #fff); }
+  .map { position: relative; height: 480px; margin: 8px 16px 16px; border: 1px solid var(--hc-border); border-radius: 8px; background: var(--card-background-color, #fff); }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--secondary-text-color, #727272); }
   .legend .lg { display: inline-flex; align-items: center; gap: 4px; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
   .legend b { display: inline-block; width: 18px; height: 0; }
-  .content { padding: 0 0 24px; overflow-x: auto; }
+  .content { padding: 0; overflow: auto; }
+  .map-more > summary { cursor: pointer; padding: 6px 16px 0; font-size: 14px; color: var(--secondary-text-color, #727272); }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   th {
     position: sticky;
