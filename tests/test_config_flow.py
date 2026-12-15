@@ -43,3 +43,32 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_EXCLUDED_INTEGRATIONS] == ["tuya"]
+
+
+async def test_options_rules(hass) -> None:
+    """The rules step stores disabled rules, grace periods and history."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(domain="homecmdb")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "rules"}
+    )
+    assert flow["step_id"] == "rules"
+    result = await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        {
+            "rules_enabled": ["offline", "ip_conflict"],
+            "offline_grace": "30",
+            "conflict_grace": "20",
+            "history_days": "30",
+        },
+    )
+    assert result["type"] == "create_entry"
+    assert "new_device" in entry.options["rules_disabled"]
+    assert "offline" not in entry.options["rules_disabled"]
+    assert entry.options["offline_grace"] == 30
+    assert entry.options["history_days"] == 30

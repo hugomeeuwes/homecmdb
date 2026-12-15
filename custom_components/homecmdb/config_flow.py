@@ -25,18 +25,27 @@ from .const import (
     ADAPTER_NONE,
     CONF_ADAPTER,
     CONF_CHECK_INTERVAL,
+    CONF_CONFLICT_GRACE,
     CONF_CONNECTIONS,
     CONF_CVE_ENABLED,
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
+    CONF_HISTORY_DAYS,
     CONF_NVD_API_KEY,
+    CONF_OFFLINE_GRACE,
     CONF_PROBLEM_EVENTS,
     CONF_PROBLEMS_ENABLED,
     CONF_ROUTER,
+    CONF_RULES_DISABLED,
     CONF_STALE_ACTION,
     CONF_STALE_DAYS,
     CONF_WIFI_ENABLED,
+    DEFAULT_CONFLICT_GRACE,
+    DEFAULT_HISTORY_DAYS,
+    DEFAULT_OFFLINE_GRACE,
     DOMAIN,
+    GRACE_CHOICES,
+    HISTORY_DAY_CHOICES,
     INTERVAL_CHOICES,
     STALE_DAY_CHOICES,
     STALE_HIDE,
@@ -44,6 +53,7 @@ from .const import (
     scan_interval,
     stale_days,
 )
+from .problems import RULES
 from .router import create_adapter
 from .storage_info import async_storage_sizes, format_sizes
 
@@ -90,6 +100,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                 "connections",
                 "schedule",
                 "cleanup",
+                "rules",
                 "modules",
             ],
         )
@@ -189,6 +200,64 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                             mode=SelectSelectorMode.LIST,
                         )
                     ),
+                }
+            ),
+        )
+
+    async def async_step_rules(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Which problem rules run, their grace periods and the history."""
+        if user_input is not None:
+            enabled = set(user_input.get("rules_enabled") or [])
+            return self._save(
+                **{
+                    CONF_RULES_DISABLED: [r for r in RULES if r not in enabled],
+                    CONF_OFFLINE_GRACE: int(user_input[CONF_OFFLINE_GRACE]),
+                    CONF_CONFLICT_GRACE: int(user_input[CONF_CONFLICT_GRACE]),
+                    CONF_HISTORY_DAYS: int(user_input[CONF_HISTORY_DAYS]),
+                }
+            )
+        options = self.config_entry.options
+        disabled = set(options.get(CONF_RULES_DISABLED) or [])
+
+        def choice(values: tuple[int, ...], key: str) -> SelectSelector:
+            return SelectSelector(
+                SelectSelectorConfig(
+                    options=[str(v) for v in values],
+                    translation_key=key,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+
+        return self.async_show_form(
+            step_id="rules",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        "rules_enabled", default=[r for r in RULES if r not in disabled]
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(RULES),
+                            multiple=True,
+                            translation_key="rules",
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_OFFLINE_GRACE,
+                        default=str(options.get(CONF_OFFLINE_GRACE, DEFAULT_OFFLINE_GRACE)),
+                    ): choice(GRACE_CHOICES, "grace"),
+                    vol.Required(
+                        CONF_CONFLICT_GRACE,
+                        default=str(
+                            options.get(CONF_CONFLICT_GRACE, DEFAULT_CONFLICT_GRACE)
+                        ),
+                    ): choice(GRACE_CHOICES, "grace"),
+                    vol.Required(
+                        CONF_HISTORY_DAYS,
+                        default=str(options.get(CONF_HISTORY_DAYS, DEFAULT_HISTORY_DAYS)),
+                    ): choice(HISTORY_DAY_CHOICES, "history_days"),
                 }
             ),
         )
