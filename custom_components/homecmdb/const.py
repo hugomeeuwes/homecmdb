@@ -39,6 +39,19 @@ CLASS_OPERATING_SYSTEM: Final = "operating_system"
 CLASS_APPLICATION: Final = "application"
 CLASS_SERVICE: Final = "service"
 CLASS_UNKNOWN: Final = "unknown"  # seen on the network, not yet classified
+CI_CLASSES: Final = (
+    CLASS_HARDWARE,
+    CLASS_NETWORK_DEVICE,
+    CLASS_IOT_DEVICE,
+    CLASS_MEDIA_DEVICE,
+    CLASS_CLIENT,
+    CLASS_HYPERVISOR,
+    CLASS_VIRTUAL_MACHINE,
+    CLASS_OPERATING_SYSTEM,
+    CLASS_APPLICATION,
+    CLASS_SERVICE,
+    CLASS_UNKNOWN,
+)
 
 # Relationship types.
 REL_CONNECTED_TO: Final = "connected_to"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import uuid
 from collections import Counter
@@ -23,7 +24,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .adapters import NetworkClient, NetworkSnapshot
+from .adapters import NetworkClient, NetworkSnapshot, normalize_mac
 from .const import (
     CLASS_APPLICATION,
     CLASS_CLIENT,
@@ -383,6 +384,8 @@ class InventoryManager:
         for ci_id, record in self._records.items():
             if ci_id in cis or "mac" in record or "router" in record:
                 continue
+            if record.get("manual"):
+                continue
             if ci_id in self._member_of:
                 continue  # part of a merged CI
             old = self.cis.get(ci_id)
@@ -397,6 +400,7 @@ class InventoryManager:
         self.relationships = self._build_relationships(dev_reg, ci_by_device)
         self.wifi = read_wifi(self.hass, excluded)
         self._merge_network(now)
+        self._merge_manual()
         if self._dirty:
             # Only structural changes are saved right away; last_seen and
             # similar volatile data is written on shutdown (storage-friendly).
@@ -600,6 +604,89 @@ class InventoryManager:
                 self._splits.add(pair(a, b))
         self._dirty = True
         self.async_rebuild()
+
+    @callback
+    def async_add_manual(
+        self,
+        name: str,
+        ci_class: str,
+        ip: str | None = None,
+        mac: str | None = None,
+        **fields: Any,
+    ) -> str:
+        """Register a device by hand (with or without IP/MAC); returns its id.
+
+        With a MAC it behaves like a device the router found, so router and
+        wifi data are added and a HA device with that MAC takes it over.
+        """
+        name = name.strip()
+        if not name:
+            raise ValueError("A name is required")
+        overrides = {"name": name, "ci_class": ci_class}
+        for key, val in fields.items():
+            if key not in OVERRIDABLE_FIELDS:
+                raise ValueError(f"Field {key} cannot be set")
+            if val:
+                overrides[key] = val
+        data: dict[str, Any] = {"manual": True, "overrides": overrides}
+        if ip:
+            try:
+                data["ip"] = str(ipaddress.ip_address(ip.strip()))
+            except ValueError as err:
+                raise ValueError(f"Invalid IP address {ip}") from err
+        if mac:
+            norm = normalize_mac(mac)
+            if norm is None:
+                raise ValueError(f"Invalid MAC address {mac}")
+            known = next(
+                (
+                    ci.ci_id
+                    for ci in self.cis.values()
+                    for i in ci.interfaces
+                    if i.kind == "mac" and i.address.lower() == norm
+                ),
+                None,
+            )
+            if known is not None:
+                raise ValueError(f"MAC {norm} is already known: {self.cis[known].name}")
+            data["mac"] = norm
+        ci_id = self._new_record(dt_util.utcnow().isoformat(), **data)
+        self.async_rebuild()
+        return ci_id
+
+    @callback
+    def async_remove_manual(self, ci_id: str) -> None:
+        """Delete a device that was added by hand."""
+        record = self._records.get(ci_id)
+        if record is None or not record.get("manual"):
+            raise ValueError("Only devices added by hand can be removed")
+        del self._records[ci_id]
+        self._dirty = True
+        self.async_rebuild()
+
+    def _merge_manual(self) -> None:
+        """Add devices registered by hand and their fixed IP addresses."""
+        for ci_id, record in self._records.items():
+            if not record.get("manual"):
+                continue
+            ci = self.cis.get(ci_id)
+            if ci is None and "mac" not in record:
+                values: dict[str, Any] = {"name": ci_id, "ci_class": CLASS_UNKNOWN}
+                sources: dict[str, str] = {}
+                self._apply_overrides(record, values, sources)
+                ci = self.cis[ci_id] = ConfigurationItem(
+                    ci_id=ci_id,
+                    first_seen=record["first_seen"],
+                    present_in_ha=False,
+                    sources=sources,
+                    **values,
+                )
+            if ci is None:
+                continue
+            ci.manual = True
+            if (ip := record.get("ip")) and ip not in ci.ip_addresses:
+                ci.ip_addresses.insert(0, ip)
+                ci.sources.setdefault("ip_addresses", SOURCE_MANUAL)
 
     def _new_record(self, now: str, **data: Any) -> str:
         ci_id = f"ci_{uuid.uuid4().hex[:12]}"

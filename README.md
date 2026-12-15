@@ -22,6 +22,7 @@ A configuration management database (CMDB) for your home network, as a Home Assi
 - Adds a **HomeCMDB** page to the sidebar (admins only): a searchable, sortable list of all CIs with filters for class, source (HA, router or both), online status, and a toggle between devices and software/services. Click a row for the details, relations and a link to the device in HA. The list updates live.
 - Exposes sensors with the number of CIs and open problems, and the websocket commands (`homecmdb/inventory`, `homecmdb/problems`, `homecmdb/subscribe`, ...) used by the panel.
 - Options: leave out devices from chosen integrations; scan schedule for discovery and for problem checks, from every minute to once a day, or *manually* (v0.7). The panel has a **Scan now** button.
+- **Add devices by hand** (with or without IP/MAC) for things HA and the router cannot see; **export** to Excel (tabs: items, relations, problems, exceptions) or CSV from the panel (v0.8).
 - Optional router adapter (v0.2): reads the ARP table and DHCP leases from your router on the discovery schedule. Adds IP addresses, hostname, online status and last-seen time to known devices, and adds devices that HA does not know as CIs of class `unknown`. Network-only devices are kept across restarts and merged into the HA device when HA later learns the same MAC.
 
 ## Install from a private repository
