@@ -33,6 +33,7 @@ from .const import (
     CLASS_NETWORK_DEVICE,
     CLASS_SERVICE,
     CLASS_UNKNOWN,
+    CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
     DOMAIN,
     HASSIO_SPECIAL,
@@ -46,7 +47,7 @@ from .const import (
     SOURCE_WIFI,
     STORAGE_KEY,
     STORAGE_VERSION,
-    WIFI_SCAN_INTERVAL,
+    scan_interval,
 )
 from .models import ConfigurationItem, Interface, Member, Relationship, Suggestion
 from .reconcile import Fragment, pair, reconcile
@@ -185,11 +186,12 @@ class InventoryManager:
             lr.EVENT_LABEL_REGISTRY_UPDATED,
         ):
             self._unsubs.append(self.hass.bus.async_listen(event, self._on_change))
-        self._unsubs.append(
-            async_track_time_interval(
-                self.hass, self._on_wifi_tick, timedelta(seconds=WIFI_SCAN_INTERVAL)
+        if seconds := scan_interval(self.entry.options, CONF_DISCOVERY_INTERVAL):
+            self._unsubs.append(
+                async_track_time_interval(
+                    self.hass, self._on_wifi_tick, timedelta(seconds=seconds)
+                )
             )
-        )
 
     @callback
     def async_shutdown(self) -> None:
@@ -218,6 +220,15 @@ class InventoryManager:
     async def _async_rebuild_and_notify(self) -> None:
         self.async_rebuild()
         async_dispatcher_send(self.hass, SIGNAL_INVENTORY_UPDATED)
+
+    async def async_scan(self) -> None:
+        """Scan now: poll the router (if any), then rebuild and notify."""
+        if self.router is not None:
+            # The coordinator listener rebuilds when the poll succeeds.
+            await self.router.async_refresh()
+            if self.router.last_update_success:
+                return
+        await self._async_rebuild_and_notify()
 
     @callback
     def async_set_network(self, snapshot: NetworkSnapshot | None) -> None:
@@ -745,7 +756,12 @@ class InventoryManager:
     ) -> dict[str, NetworkClient]:
         """Router clients plus wifi clients, per MAC (router data first)."""
         clients = {
-            mac: replace(c, ips=list(c.ips), seen_in=list(c.seen_in))
+            mac: replace(
+                c,
+                ips=list(c.ips),
+                seen_in=list(c.seen_in),
+                active_ips=None if c.active_ips is None else list(c.active_ips),
+            )
             for mac, c in (snapshot.clients if snapshot else {}).items()
         }
         for mac, wc in (wifi.clients if wifi else {}).items():

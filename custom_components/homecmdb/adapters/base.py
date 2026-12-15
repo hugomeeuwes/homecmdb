@@ -62,6 +62,9 @@ class NetworkClient:
     static_lease: bool = False
     # Where the router learned about it: "arp", "dhcp".
     seen_in: list[str] = field(default_factory=list)
+    # IPs backed by live evidence (non-expired ARP entry, online lease). None
+    # when the source cannot tell; then all ips count while online.
+    active_ips: list[str] | None = None
 
     def merge(
         self,
@@ -77,6 +80,10 @@ class NetworkClient:
         """Add what one source says about this client."""
         if ip and ip not in self.ips:
             self.ips.append(ip)
+        if self.active_ips is None:
+            self.active_ips = []
+        if online and ip and ip not in self.active_ips:
+            self.active_ips.append(ip)
         self.hostname = self.hostname or hostname or None
         self.vendor = self.vendor or vendor or None
         self.interface = self.interface or interface or None

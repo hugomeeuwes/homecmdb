@@ -5,6 +5,14 @@ const TEXT = {
   en: {
     title: "HomeCMDB",
     refresh: "Refresh",
+    scan_now: "Scan now",
+    scanning: "Scanning…",
+    scan_router_failed: "Scan done, but the router could not be reached.",
+    conflict_same_device: "Probably one device ({hints}).",
+    conflict_merge: "Merge into one item",
+    hint_same_hostname: "same hostname",
+    hint_merge_suggestion: "merge suggestion",
+    hint_random_mac: "private (random) MAC address",
     search: "Search name, IP, MAC, model…",
     view: "Show",
     view_devices: "Devices",
@@ -141,6 +149,14 @@ const TEXT = {
   nl: {
     title: "HomeCMDB",
     refresh: "Vernieuwen",
+    scan_now: "Nu scannen",
+    scanning: "Bezig met scannen…",
+    scan_router_failed: "Scan klaar, maar de router was niet bereikbaar.",
+    conflict_same_device: "Waarschijnlijk één apparaat ({hints}).",
+    conflict_merge: "Samenvoegen tot één item",
+    hint_same_hostname: "zelfde hostnaam",
+    hint_merge_suggestion: "samenvoegvoorstel",
+    hint_random_mac: "privé (willekeurig) MAC-adres",
     search: "Zoek op naam, IP, MAC, model…",
     view: "Toon",
     view_devices: "Apparaten",
@@ -418,6 +434,19 @@ class HomeCMDBPanel extends HTMLElement {
     this._renderDetail();
   }
 
+  async _scan(button) {
+    button.disabled = true;
+    button.textContent = this._t("scanning");
+    const result = await this._action({ type: "homecmdb/scan" });
+    button.disabled = false;
+    button.textContent = this._t("scan_now");
+    if (result?.router_ok === false) {
+      const notice = this.shadowRoot.getElementById("notice");
+      notice.textContent = this._t("scan_router_failed");
+      notice.hidden = false;
+    }
+  }
+
   async _action(message) {
     const notice = this.shadowRoot.getElementById("notice");
     try {
@@ -477,9 +506,18 @@ class HomeCMDBPanel extends HTMLElement {
     const rule = TEXT.en[`rule_${p.rule}`] ? this._t(`rule_${p.rule}`) : p.rule;
     const status = p.status === "open" ? "" : ` <span class="badge">${esc(this._t(`status_${p.status}`))}</span>`;
     const reason = p.reason ? ` <span class="sub">— ${esc(p.reason)}</span>` : "";
+    const hints = p.details.same_device || [];
+    const sameDevice = hints.length
+      ? this._t("conflict_same_device", { hints: hints.map((h) => this._t(`hint_${h}`)).join(", ") })
+      : "";
     let buttons = "";
     if (p.status === "open" && this._ignoreForm !== p.key) {
-      buttons = `<button class="link" data-action="ignore-form" data-value="${esc(p.key)}">${esc(this._t("ignore"))}</button>`;
+      // Merging needs at least one Home Assistant device.
+      const mergeable = p.ci_ids.some((id) => this._byId.get(id)?.ha_device_id);
+      if (p.rule === "ip_conflict" && p.ci_ids.length === 2 && mergeable) {
+        buttons = `<button class="link" data-action="merge-cis" data-value="${esc(p.ci_ids.join(","))}">${esc(this._t("conflict_merge"))}</button> `;
+      }
+      buttons += `<button class="link" data-action="ignore-form" data-value="${esc(p.key)}">${esc(this._t("ignore"))}</button>`;
     } else if (p.status === "ignored") {
       buttons = `<button class="link" data-action="unignore" data-value="${esc(p.key)}">${esc(this._t("unignore"))}</button>`;
     } else if (p.status === "exception") {
@@ -509,6 +547,7 @@ class HomeCMDBPanel extends HTMLElement {
       <div><span class="sev ${esc(p.severity)}">${esc(this._t(`sev_${p.severity}`))}</span>
         <strong>${esc(rule)}</strong>${names ? ` · ${names}` : ""}${status}${reason}</div>
       ${desc ? `<div class="sub">${esc(desc)}</div>` : ""}
+      ${sameDevice ? `<div class="sub">${esc(sameDevice)}</div>` : ""}
       ${buttons ? `<div class="buttons">${buttons}</div>` : ""}
       ${form}
     </li>`;
@@ -549,6 +588,7 @@ class HomeCMDBPanel extends HTMLElement {
     else if (action === "ignore-cancel") this._ignoreForm = null;
     else if (action === "toggle-ignored") this._showIgnored = !this._showIgnored;
     else if (action === "unignore") this._action({ type: "homecmdb/problems/unignore", key: value });
+    else if (action === "merge-cis") this._action({ type: "homecmdb/merge", ci_ids: value.split(",") });
     else if (action === "delete-exception") {
       this._action({ type: "homecmdb/problems/delete_exception", exception_id: value });
     } else return false;
@@ -690,6 +730,7 @@ class HomeCMDBPanel extends HTMLElement {
         <ha-menu-button></ha-menu-button>
         <div class="title">${esc(this._t("title"))}</div>
         <span class="count" id="count"></span>
+        <button class="scan" id="scan">${esc(this._t("scan_now"))}</button>
         <button class="icon" id="refresh" title="${esc(this._t("refresh"))}">⟳</button>
       </div>
       <div class="toolbar">
@@ -740,6 +781,7 @@ class HomeCMDBPanel extends HTMLElement {
     menu.narrow = this._narrow;
 
     root.getElementById("refresh").addEventListener("click", () => this._fetch());
+    root.getElementById("scan").addEventListener("click", (ev) => this._scan(ev.target));
     root.getElementById("search").addEventListener("input", (ev) => {
       this._setFilter("search", ev.target.value);
     });
@@ -1104,6 +1146,18 @@ const STYLE = `
     cursor: pointer;
   }
   button.icon:hover { background: rgba(127, 127, 127, 0.2); }
+  button.scan {
+    background: none;
+    border: 1px solid currentColor;
+    color: inherit;
+    border-radius: 16px;
+    padding: 4px 12px;
+    margin-left: 8px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 14px;
+  }
+  button.scan:disabled { opacity: 0.6; cursor: default; }
   .toolbar {
     display: flex;
     flex-wrap: wrap;

@@ -22,9 +22,13 @@ from .adapters import ADAPTERS, AdapterAuthError, AdapterError
 from .const import (
     ADAPTER_NONE,
     CONF_ADAPTER,
+    CONF_CHECK_INTERVAL,
+    CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
     CONF_ROUTER,
     DOMAIN,
+    INTERVAL_CHOICES,
+    scan_interval,
 )
 from .router import create_adapter
 
@@ -60,7 +64,9 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show the options menu."""
-        return self.async_show_menu(step_id="init", menu_options=["sources", "router"])
+        return self.async_show_menu(
+            step_id="init", menu_options=["sources", "router", "schedule"]
+        )
 
     def _save(self, **changes: Any) -> ConfigFlowResult:
         return self.async_create_entry(data={**self.config_entry.options, **changes})
@@ -91,6 +97,33 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     )
+                }
+            ),
+        )
+
+    async def async_step_schedule(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """How often to discover and to run the problem rules (or manually)."""
+        if user_input is not None:
+            return self._save(**{k: int(v) for k, v in user_input.items()})
+
+        options = self.config_entry.options
+        selector = SelectSelector(
+            SelectSelectorConfig(
+                options=[str(s) for s in INTERVAL_CHOICES],
+                translation_key="interval",
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
+        return self.async_show_form(
+            step_id="schedule",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        key, default=str(scan_interval(options, key))
+                    ): selector
+                    for key in (CONF_DISCOVERY_INTERVAL, CONF_CHECK_INTERVAL)
                 }
             ),
         )

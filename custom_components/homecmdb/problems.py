@@ -6,7 +6,12 @@ Fixed rules look at the inventory and report problems:
   entities are unavailable (Home Assistant), for longer than a grace period.
 * ``new_device``: the router sees a device that is not in Home Assistant and
   that was first seen after problem detection was switched on.
-* ``ip_conflict``: one IP address is used by more than one online device.
+* ``ip_conflict``: one IP address is actively used by more than one device
+  (different CIs) for longer than a grace period. Only live evidence counts
+  (a non-expired ARP entry, an online lease); a stale lease or an ARP entry
+  of a device that left is not a conflict. When the devices look like one
+  device (same hostname, a merge suggestion, a random "private" MAC), the
+  problem says so, so it can be solved by merging the CIs.
 
 A problem can be ignored once (until it goes away by itself) or with an
 exception for one CI and one rule (optionally until a date). Both carry a
@@ -32,7 +37,14 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util import ulid as ulid_util
 
-from .const import CLASS_CLIENT, CLASS_UNKNOWN, DOMAIN
+from .adapters import NetworkClient
+from .const import (
+    CLASS_CLIENT,
+    CLASS_UNKNOWN,
+    CONF_CHECK_INTERVAL,
+    DOMAIN,
+    scan_interval,
+)
 from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
 from .models import ConfigurationItem
 
@@ -61,7 +73,9 @@ SCOPE_EXCEPTION = "exception"
 
 #: A device must be offline this long before it is a problem.
 OFFLINE_GRACE = timedelta(minutes=15)
-CHECK_INTERVAL = timedelta(seconds=60)
+#: The router keeps an ARP entry of a device that left for up to 20 minutes
+#: (FreeBSD/OPNsense default), so a shorter overlap is not a conflict.
+CONFLICT_GRACE = timedelta(minutes=20)
 #: Phones and laptops come and go; offline is normal for them.
 OFFLINE_SKIP_CLASSES = frozenset({CLASS_CLIENT, CLASS_UNKNOWN})
 
@@ -101,6 +115,8 @@ class ProblemManager:
         self._baseline: str = ""
         # When a Home Assistant device was first seen fully unavailable.
         self._unavailable_since: dict[str, datetime] = {}
+        # When an IP conflict was first seen, per problem key.
+        self._conflict_since: dict[str, datetime] = {}
         self._unsubs: list[Callable[[], None]] = []
 
     async def async_setup(self) -> None:
@@ -116,9 +132,12 @@ class ProblemManager:
                 self.hass, SIGNAL_INVENTORY_UPDATED, self.async_evaluate
             )
         )
-        self._unsubs.append(
-            async_track_time_interval(self.hass, self._on_interval, CHECK_INTERVAL)
-        )
+        if seconds := scan_interval(self.inventory.entry.options, CONF_CHECK_INTERVAL):
+            self._unsubs.append(
+                async_track_time_interval(
+                    self.hass, self._on_interval, timedelta(seconds=seconds)
+                )
+            )
         self.async_evaluate()
 
     @callback
@@ -147,7 +166,7 @@ class ProblemManager:
         for problem in (
             *self._check_offline(cis, now),
             *self._check_new_devices(cis),
-            *self._check_ip_conflicts(cis),
+            *self._check_ip_conflicts(cis, now),
         ):
             old = self.problems.get(problem.key)
             if old is not None:
@@ -254,9 +273,12 @@ class ProblemManager:
             and ci.first_seen > self._baseline
         ]
 
-    def _check_ip_conflicts(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+    def _check_ip_conflicts(
+        self, cis: dict[str, ConfigurationItem], now: datetime
+    ) -> list[Problem]:
         snapshot = self.inventory.network
         if snapshot is None:
+            self._conflict_since = {}
             return []
         ci_by_mac = {
             iface.address.lower(): ci.ci_id
@@ -266,26 +288,49 @@ class ProblemManager:
         }
         macs_by_ip: dict[str, list[str]] = {}
         for mac, client in snapshot.clients.items():
-            if not client.online:
-                continue
-            for ip in client.ips:
+            for ip in _live_ips(client):
                 macs_by_ip.setdefault(ip, []).append(mac)
+        suggested = {
+            tuple(sorted((s.ci_a, s.ci_b))) for s in self.inventory.suggestions
+        }
         problems: list[Problem] = []
-        now = dt_util.utcnow().isoformat()
+        since_by_key: dict[str, datetime] = {}
         for ip, macs in sorted(macs_by_ip.items()):
             ci_ids = sorted({ci_by_mac[m] for m in macs if m in ci_by_mac})
             if len(macs) < 2 or len(ci_ids) == 1:
                 continue  # one device with two network cards is fine
+            key = f"{RULE_IP_CONFLICT}:{ip}"
+            since = since_by_key[key] = self._conflict_since.get(key, now)
+            if now - since < CONFLICT_GRACE:
+                continue
+            clients = [snapshot.clients[m] for m in sorted(macs)]
+            hints = _same_device_hints(clients, ci_ids, suggested)
             problems.append(
                 Problem(
-                    key=f"{RULE_IP_CONFLICT}:{ip}",
+                    key=key,
                     rule=RULE_IP_CONFLICT,
-                    severity=SEVERITY_ERROR,
+                    # Two faces of one device is untidy, not an outage.
+                    severity=SEVERITY_WARNING if hints else SEVERITY_ERROR,
                     ci_ids=ci_ids,
-                    since=now,
-                    details={"ip": ip, "macs": sorted(macs)},
+                    since=since.isoformat(),
+                    details={
+                        "ip": ip,
+                        "macs": sorted(macs),
+                        "same_device": hints,
+                        "clients": [
+                            {
+                                "mac": c.mac,
+                                "hostname": c.hostname,
+                                "vendor": c.vendor,
+                                "seen_in": c.seen_in,
+                                "random_mac": _is_random_mac(c.mac),
+                            }
+                            for c in clients
+                        ],
+                    },
                 )
             )
+        self._conflict_since = since_by_key
         return problems
 
     # --- Ignoring ----------------------------------------------------------
@@ -398,3 +443,35 @@ class ProblemManager:
             "acks": self._acks,
             "exceptions": self.exceptions,
         }
+
+
+def _live_ips(client: NetworkClient) -> list[str]:
+    """IPs a client is using now, by live evidence only."""
+    if client.active_ips is not None:
+        return client.active_ips
+    return client.ips if client.online else []
+
+
+def _is_random_mac(mac: str) -> bool:
+    """A locally administered ("private", randomised) MAC address."""
+    try:
+        return bool(int(mac[1], 16) & 2)
+    except (IndexError, ValueError):
+        return False
+
+
+def _same_device_hints(
+    clients: list[NetworkClient],
+    ci_ids: list[str],
+    suggested: set[tuple[str, ...]],
+) -> list[str]:
+    """Why the clients sharing an IP may be one device (empty if no reason)."""
+    hints: list[str] = []
+    names = {c.hostname.lower() for c in clients if c.hostname}
+    if len(names) == 1 and all(c.hostname for c in clients):
+        hints.append("same_hostname")
+    if len(ci_ids) == 2 and tuple(ci_ids) in suggested:
+        hints.append("merge_suggestion")
+    if any(_is_random_mac(c.mac) for c in clients):
+        hints.append("random_mac")
+    return hints

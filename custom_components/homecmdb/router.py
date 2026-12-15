@@ -18,7 +18,13 @@ from .adapters import (
     NetworkSnapshot,
     RouterAdapter,
 )
-from .const import ADAPTER_NONE, CONF_ADAPTER, CONF_ROUTER, ROUTER_SCAN_INTERVAL
+from .const import (
+    ADAPTER_NONE,
+    CONF_ADAPTER,
+    CONF_DISCOVERY_INTERVAL,
+    CONF_ROUTER,
+    scan_interval,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,13 +52,14 @@ class RouterCoordinator(DataUpdateCoordinator[NetworkSnapshot]):
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, adapter: RouterAdapter
     ) -> None:
-        """Initialise the coordinator."""
+        """Initialise the coordinator; no interval means only on demand."""
+        seconds = scan_interval(entry.options, CONF_DISCOVERY_INTERVAL)
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
             name=f"HomeCMDB {adapter.name}",
-            update_interval=timedelta(seconds=ROUTER_SCAN_INTERVAL),
+            update_interval=timedelta(seconds=seconds) if seconds else None,
         )
         self.adapter = adapter
 
