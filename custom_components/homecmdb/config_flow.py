@@ -402,8 +402,14 @@ class HomeCMDBOptionsFlow(OptionsFlow):
             }
             try:
                 await create_connection_adapter(self.hass, config).async_get_data()
-            except AdapterAuthError:
-                errors["base"] = "invalid_auth_device"
+            except AdapterAuthError as err:
+                # Switches tell why (busy, blocked, reset, ...).
+                code = getattr(err, "code", None)
+                errors["base"] = (
+                    f"switch_{code}"
+                    if code and code != "rejected"
+                    else "invalid_auth_device"
+                )
             except AdapterError:
                 errors["base"] = "cannot_connect_device"
             else:
