@@ -41,6 +41,16 @@ HomeCMDB works without a router adapter. Configure one under the integration's o
 
 To add another router, subclass `RouterAdapter` in `custom_components/homecmdb/adapters/` (implement `options_schema`, `async_get_router_info` and `async_get_clients`) and register it in `ADAPTERS`.
 
+## Wifi sources
+
+HomeCMDB also reads mesh wifi and access point systems through the Home Assistant integration you already use for them. Nothing to configure: when the integration is set up, each client gets its access point, band (2.4/5/6 GHz), wired or wireless, and network (main, guest, ...), plus a *connected to* relation to its access point. Satellites are linked to the main node. Exclude the integration under *Sources* to turn this off.
+
+| System | Integration | Notes |
+| --- | --- | --- |
+| TP-Link Deco | [ha-tplink-deco](https://github.com/amosyuen/ha-tplink-deco) (`tplink_deco`, custom) | Uses the device trackers it creates for Decos and clients. |
+
+To add another system, subclass `WifiSource` in `custom_components/homecmdb/wifi.py` and register it in `WIFI_SOURCES`.
+
 ## Development
 
 ```bash

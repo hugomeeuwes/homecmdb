@@ -55,6 +55,14 @@ const TEXT = {
     f_labels: "Labels",
     f_ip: "IP addresses",
     f_hostname: "Hostname",
+    f_connection: "Connection",
+    f_access_point: "Access point",
+    f_wifi_network: "Wifi network",
+    conn_wired: "wired",
+    conn_wireless: "wireless",
+    net_main: "main network",
+    net_guest: "guest network",
+    net_iot: "IoT network",
     f_interfaces: "Interfaces",
     f_integrations: "Integrations",
     f_capabilities: "Capabilities",
@@ -151,6 +159,14 @@ const TEXT = {
     f_labels: "Labels",
     f_ip: "IP-adressen",
     f_hostname: "Hostnaam",
+    f_connection: "Verbinding",
+    f_access_point: "Access point",
+    f_wifi_network: "Wifinetwerk",
+    conn_wired: "bekabeld",
+    conn_wireless: "draadloos",
+    net_main: "hoofdnetwerk",
+    net_guest: "gastnetwerk",
+    net_iot: "IoT-netwerk",
     f_interfaces: "Interfaces",
     f_integrations: "Integraties",
     f_capabilities: "Mogelijkheden",
@@ -412,6 +428,8 @@ class HomeCMDBPanel extends HTMLElement {
           ci.area,
           ci.hostname,
           ci.serial_number,
+          ci.wifi_network,
+          this._byId.get(ci.access_point)?.name,
           this._className(ci.ci_class),
           ...ci.ip_addresses,
           ...ci.labels,
@@ -705,6 +723,7 @@ class HomeCMDBPanel extends HTMLElement {
       return `<dt>${esc(this._t(key))}</dt><dd>${esc(shown)}${manual}</dd>`;
     };
     const status = statusOf(ci);
+    const ap = ci.access_point && this._byId.get(ci.access_point);
     const relations = this._relations
       .filter((r) => r.from_ci === ci.ci_id || r.to_ci === ci.ci_id)
       .map((r) => {
@@ -779,6 +798,9 @@ class HomeCMDBPanel extends HTMLElement {
       <dl>
         ${field("f_ip", ci.ip_addresses)}
         ${field("f_hostname", ci.hostname)}
+        ${field("f_connection", ci.connection_type ? [this._t(`conn_${ci.connection_type}`), ci.wifi_band].filter(Boolean).join(" · ") : null)}
+        ${field("f_wifi_network", ci.wifi_network ? (TEXT.en[`net_${ci.wifi_network}`] ? this._t(`net_${ci.wifi_network}`) : ci.wifi_network) : null)}
+        ${ap ? `<dt>${esc(this._t("f_access_point"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(ap.ci_id)}">${esc(ap.name)}</button></dd>` : ""}
         ${field("f_interfaces", ci.interfaces.map((i) => `${i.kind}: ${i.address}`))}
         ${field("col_last_seen", this._absolute(ci.last_seen))}
       </dl>
