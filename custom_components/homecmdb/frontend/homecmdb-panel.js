@@ -181,6 +181,8 @@ const TEXT = {
     rule_vulnerability: "Known vulnerabilities",
     rule_connect_suggestion: "Logging in gives more information",
     rule_connection_privileges: "Login has more rights than needed",
+    rule_connection_failed: "Connection could not be read",
+    desc_connection_failed: "{name} {host}: {error}",
     desc_connection_privileges: "The login can also: {privileges}. HomeCMDB only reads; give it a read-only role (Settings → HomeCMDB → Configure → Connections shows how).",
     connect_proxmox: "Proxmox VE: with a read-only API token HomeCMDB sees the network cards of each VM and container, and which hardware (e.g. network cards) is passed through to them.",
     connect_tplink_easy_smart: "TP-Link Easy Smart switch: logging in shows model, firmware and which ports have a cable (and at what speed).",
@@ -437,6 +439,8 @@ const TEXT = {
     rule_vulnerability: "Bekende kwetsbaarheden",
     rule_connect_suggestion: "Inloggen levert meer informatie op",
     rule_connection_privileges: "Login heeft meer rechten dan nodig",
+    rule_connection_failed: "Koppeling kon niet worden gelezen",
+    desc_connection_failed: "{name} {host}: {error}",
     desc_connection_privileges: "De login kan ook: {privileges}. HomeCMDB leest alleen; geef een rol met alleen leesrechten (Instellingen → HomeCMDB → Configureren → Koppelingen legt uit hoe).",
     connect_proxmox: "Proxmox VE: met een API-token met alleen leesrechten ziet HomeCMDB de netwerkkaarten van elke VM en container, en welke hardware (bijv. netwerkkaarten) aan ze is doorgegeven.",
     connect_tplink_easy_smart: "TP-Link Easy Smart-switch: inloggen toont model, firmware en op welke poorten een kabel zit (en met welke snelheid).",
@@ -854,6 +858,9 @@ class HomeCMDBPanel extends HTMLElement {
           privileges: (d.privileges || []).join(", "),
           count: d.count ?? "",
           cpe: d.cpe || "",
+          name: d.name || "",
+          host: d.host || "",
+          error: d.error || "",
         })
       : "";
     const isUpdate = p.rule === "update_available";

@@ -37,7 +37,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import CLASS_SERVICE, DOMAIN
+from .const import CLASS_CONTAINER, CLASS_SERVICE, CLASS_VIRTUAL_MACHINE, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,6 +126,30 @@ def normalize_version(firmware: str | None) -> str | None:
 
 class NvdError(Exception):
     """The NVD refused a request (code in str())."""
+
+
+#: Models that name a kind of thing, not a product (e.g. integrations that
+#: set model "VM" or "Node"); searching the NVD for them finds nonsense.
+GENERIC_MODELS = frozenset(
+    {
+        "vm",
+        "qemu",
+        "kvm",
+        "lxc",
+        "container",
+        "node",
+        "storage",
+        "virtual machine",
+        "service",
+        "device",
+        "unknown",
+    }
+)
+
+
+def is_generic_model(model: str | None) -> bool:
+    """Whether a model is a generic kind rather than a product name."""
+    return " ".join(words(model)) in GENERIC_MODELS
 
 
 def words(text: str | None) -> list[str]:
@@ -427,13 +451,19 @@ class CveChecker:
         return [
             ci
             for ci in self.inventory.cis.values()
-            if not (ci.disabled or ci.stale or ci.ci_class == CLASS_SERVICE)
+            if not (
+                ci.disabled
+                or ci.stale
+                # A VM or container is a slot, not a product: the software in
+                # it is checked as its own item.
+                or ci.ci_class in (CLASS_SERVICE, CLASS_VIRTUAL_MACHINE, CLASS_CONTAINER)
+            )
         ]
 
     @staticmethod
     def _lookup_key(ci: Any) -> str | None:
         """Cache key of the product search for a CI (None: no model)."""
-        if not words(ci.model):
+        if not words(ci.model) or is_generic_model(ci.model):
             return None
         return f"{ci.manufacturer or ''}|{ci.model}".strip().lower()
 

@@ -87,6 +87,75 @@ def parse_ports(page: str) -> list[PortInfo]:
     return ports
 
 
+class SwitchError(AdapterAuthError):
+    """The switch refused the login, with a reason code for the settings."""
+
+    def __init__(self, code: str, message: str) -> None:
+        """``code``: rejected, blocked, busy, timeout, restored, encrypted."""
+        super().__init__(message)
+        self.code = code
+
+
+#: Words in the login page of firmware that encrypts the password first.
+ENCRYPTED_MARKERS = (
+    "encryptType",
+    "cryp_new",
+    "plain_password",
+    "g_tid",
+    "securityEncode",
+)
+
+# logonInfo[0] in the login answer (from the switch's own login page).
+_LOGON_ERRORS = {
+    "1": ("rejected", "The user name or password is wrong"),
+    "2": ("blocked", "This user may not log in (too many failed attempts?)"),
+    "3": ("busy", "The maximum number of logged-in users is reached"),
+    "4": ("busy", "The maximum number of logged-in users is reached"),
+    "5": ("timeout", "The session timed out"),
+    "6": ("restored", "The switch was reset and asks for a new password"),
+}
+
+
+def logon_error(page: str) -> str | None:
+    """The error type in ``logonInfo`` of a login page, if any."""
+    match = re.search(r"logonInfo\s*=\s*(?:new\s+Array\s*\(|\[)\s*['\"]?(\d+)", page)
+    return match.group(1) if match else None
+
+
+def is_login_page(page: str) -> bool:
+    """Whether the switch answered with its login page."""
+    return logon_error(page) is not None or "logon.cgi" in page
+
+
+def check_login_page(page: str) -> None:
+    """Refuse before sending the password when the login would not work.
+
+    After a factory reset a login would set a new password; firmware that
+    encrypts the password is not supported (yet).
+    """
+    if not is_login_page(page):
+        return  # still logged in from this address: fine
+    if logon_error(page) == "6":
+        code, message = _LOGON_ERRORS["6"]
+        raise SwitchError(code, message)
+    scripts = " ".join(
+        re.findall(r"<script[^>]*>(.*?)</script>", page, re.DOTALL | re.IGNORECASE)
+    )
+    srcs = " ".join(re.findall(r"<script[^>]*src=[\"']([^\"']+)", page, re.IGNORECASE))
+    if any(m in scripts or m in srcs for m in ENCRYPTED_MARKERS):
+        raise SwitchError(
+            "encrypted", "This firmware encrypts the login; not supported yet"
+        )
+
+
+def raise_for_logon(page: str) -> None:
+    """Raise the reason when the login answer reports an error."""
+    err = logon_error(page)
+    if err and err != "0":
+        code, message = _LOGON_ERRORS.get(err, ("rejected", f"Login error {err}"))
+        raise SwitchError(code, message)
+
+
 class EasySmartSwitchAdapter(DeviceAdapter):
     """Read identity and port status of a TP-Link Easy Smart switch."""
 
@@ -115,38 +184,68 @@ class EasySmartSwitchAdapter(DeviceAdapter):
         url = str(self.config[CONF_URL]).rstrip("/")
         return url if "://" in url else f"http://{url}"
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> str:
+    async def _request(
+        self,
+        cookies: dict[str, str],
+        method: str,
+        path: str,
+        referer: str = "/",
+        **kwargs: Any,
+    ) -> str:
+        headers = {"Referer": f"{self.base_url}{referer}"}
+        if cookies:
+            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
         try:
             async with self.session.request(
                 method,
                 self.base_url + path,
-                headers={"Referer": f"{self.base_url}/"},
+                headers=headers,
                 timeout=TIMEOUT,
                 **kwargs,
             ) as resp:
                 if resp.status != 200:
                     raise AdapterError(f"{path}: HTTP {resp.status}")
+                # Kept here, not in the shared cookie jar (which also
+                # ignores cookies from an IP address).
+                cookies.update({k: m.value for k, m in resp.cookies.items()})
                 return await resp.text(errors="replace")
         except (aiohttp.ClientError, TimeoutError) as err:
             raise AdapterError(f"{path}: {err}") from err
 
     async def async_get_data(self) -> DeviceData:
-        """Log in, read system info and ports, log out."""
-        await self._request(
+        """Log in, read system info and ports, log out.
+
+        Firmware differs per hardware version: older versions remember the
+        logged-in IP address, newer ones hand out a session cookie, which is
+        kept for this poll only. A failed login is never retried within one
+        poll, so a wrong password cannot lock the account.
+        """
+        cookies: dict[str, str] = {}
+        # The start page tells the login variant before sending anything.
+        check_login_page(await self._request(cookies, "GET", "/"))
+        answer = await self._request(
+            cookies,
             "POST",
             "/logon.cgi",
+            referer="/Logout.htm",
             data={
                 "username": self.config[CONF_USERNAME],
                 "password": self.config[CONF_PASSWORD],
                 "logon": "Login",
             },
         )
+        raise_for_logon(answer)
         try:
-            ports = parse_ports(await self._request("GET", "/PortStatisticsRpm.htm"))
-            info = parse_system_info(await self._request("GET", "/SystemInfoRpm.htm"))
+            page = await self._request(cookies, "GET", "/PortStatisticsRpm.htm")
+            if is_login_page(page):
+                raise SwitchError("rejected", "The switch did not accept the login")
+            ports = parse_ports(page)
+            info = parse_system_info(
+                await self._request(cookies, "GET", "/SystemInfoRpm.htm")
+            )
         finally:
             try:
-                await self._request("GET", "/Logout.htm")
+                await self._request(cookies, "GET", "/Logout.htm")
             except AdapterError:
                 _LOGGER.debug("Could not log out of %s", self.base_url)
         hardware = info.get("hardwareStr")

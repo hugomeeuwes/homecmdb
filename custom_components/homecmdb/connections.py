@@ -16,8 +16,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
-from .adapters import CONF_VERIFY_SSL, CONNECTION_ADAPTERS, AdapterError
+from .adapters import (
+    CONF_VERIFY_SSL,
+    CONNECTION_ADAPTERS,
+    AdapterAuthError,
+    AdapterError,
+)
 from .adapters.devices import DeviceAdapter, DeviceData
 from .const import (
     CONF_ADAPTER,
@@ -27,6 +33,10 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+#: After a refused login, wait this long before trying again, so a wrong
+#: password does not lock the account (switches block after a few tries).
+AUTH_BACKOFF = timedelta(hours=1)
 
 
 def create_connection_adapter(
@@ -70,9 +80,22 @@ class ConnectionCoordinator(DataUpdateCoordinator[DeviceData]):
         )
         self.connection_id = connection_id
         self.adapter = adapter
+        self._auth_failed_at = None
 
     async def _async_update_data(self) -> DeviceData:
+        now = dt_util.utcnow()
+        if self._auth_failed_at and now - self._auth_failed_at < AUTH_BACKOFF:
+            raise UpdateFailed(
+                f"{self.adapter.name}: login was refused; next try after "
+                f"{(self._auth_failed_at + AUTH_BACKOFF).isoformat()}"
+            )
         try:
-            return await self.adapter.async_get_data()
+            data = await self.adapter.async_get_data()
+        except AdapterAuthError as err:
+            if getattr(err, "code", "rejected") in ("rejected", "blocked"):
+                self._auth_failed_at = now
+            raise UpdateFailed(f"{self.adapter.name}: {err}") from err
         except AdapterError as err:
             raise UpdateFailed(f"{self.adapter.name}: {err}") from err
+        self._auth_failed_at = None
+        return data

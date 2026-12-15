@@ -385,6 +385,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         assert self._connection_type is not None
         adapter_cls = CONNECTION_ADAPTERS[self._connection_type]
         errors: dict[str, str] = {}
+        detail = ""
         defaults: dict[str, Any] = {}
         # Pre-fill the address of a suggested device of this kind.
         taken = {c.get("url") for c in self._connections()}
@@ -402,9 +403,17 @@ class HomeCMDBOptionsFlow(OptionsFlow):
             }
             try:
                 await create_connection_adapter(self.hass, config).async_get_data()
-            except AdapterAuthError:
-                errors["base"] = "invalid_auth_device"
-            except AdapterError:
+            except AdapterAuthError as err:
+                detail = str(err)
+                # Switches tell why (busy, blocked, reset, ...).
+                code = getattr(err, "code", None)
+                errors["base"] = (
+                    f"switch_{code}"
+                    if code and code != "rejected"
+                    else "invalid_auth_device"
+                )
+            except AdapterError as err:
+                detail = str(err)
                 errors["base"] = "cannot_connect_device"
             else:
                 return self._save(**{CONF_CONNECTIONS: [*self._connections(), config]})
@@ -413,6 +422,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
             step_id=f"connection_{self._connection_type}",
             data_schema=adapter_cls.options_schema(defaults),
             errors=errors,
+            description_placeholders={"error": detail},
         )
 
     async def async_step_connection_proxmox(

@@ -146,8 +146,13 @@
     "error": {
       "cannot_connect": "Kan geen verbinding maken met de router.",
       "invalid_auth": "De router weigert de API-sleutel of de gebruiker mist rechten.",
-      "invalid_auth_device": "Het apparaat weigerde de login of de gebruiker heeft te weinig rechten.",
-      "cannot_connect_device": "Kan geen verbinding maken met het apparaat."
+      "invalid_auth_device": "Het apparaat weigerde de login of de gebruiker heeft te weinig rechten: {error}",
+      "cannot_connect_device": "Kan geen verbinding maken met het apparaat ({error})",
+      "switch_blocked": "De switch blokkeert deze gebruiker, vaak na een paar verkeerde wachtwoorden. Wacht een paar minuten (of herstart de switch) en probeer opnieuw.",
+      "switch_busy": "De switch is in gebruik: te veel ingelogde sessies. Log in je browser uit op de switch en probeer opnieuw.",
+      "switch_timeout": "De sessie van de switch is verlopen. Probeer opnieuw.",
+      "switch_restored": "De switch is gereset en vraagt om een nieuw wachtwoord. Stel dat eerst in via de webinterface.",
+      "switch_encrypted": "Deze switch-firmware versleutelt de login; dat ondersteunt HomeCMDB nog niet."
     }
   },
   "entity": {
