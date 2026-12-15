@@ -58,6 +58,7 @@ from .const import (
     scan_interval,
     stale_days,
 )
+from .cve import is_generic_model
 from .guess import guess_class
 from .models import ConfigurationItem, Interface, Member, Relationship, Suggestion
 from .proxmox import (
@@ -963,6 +964,19 @@ class InventoryManager(ConnectionMergeMixin):
             self.relationships.append(
                 Relationship(guest, node, REL_RUNS_ON, SOURCE_PROXMOX)
             )
+
+        # A node's model is a kind ("Node"), not a product: name the product,
+        # so the vulnerability check looks for Proxmox VE itself.
+        for p in found:
+            ci = self.cis[p.ci_id]
+            if (
+                p.kind == KIND_NODE
+                and ci.sources.get("model") != SOURCE_MANUAL
+                and (is_generic_model(ci.model) or not ci.model)
+            ):
+                ci.model = "Proxmox VE"
+                ci.manufacturer = "Proxmox Server Solutions"
+                ci.sources["model"] = ci.sources["manufacturer"] = SOURCE_PROXMOX
 
         # The physical host under each node.
         host_cis: set[str] = set()
