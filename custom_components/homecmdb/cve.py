@@ -376,6 +376,7 @@ class CveChecker:
         self._last_request = 0.0
         self._retry_not_found = False
         self._skipped: str | None = None
+        self._key_rejected = False
         self.last_run: str | None = None
         self.last_error: str | None = None
 
@@ -572,6 +573,7 @@ class CveChecker:
         now = dt_util.utcnow()
         self.last_error = None
         self._skipped = None
+        self._key_rejected = False
         async_dispatcher_send(self.hass, SIGNAL_CVE_UPDATED)
         try:
             await self._lookup_products(session, now)
@@ -583,7 +585,11 @@ class CveChecker:
         except Exception as err:  # noqa: BLE001 - keep what we have
             self.last_error = str(err) or type(err).__name__
             _LOGGER.warning("Vulnerability check incomplete: %s", self.last_error)
-        self.last_error = self.last_error or self._skipped
+        self.last_error = (
+            self.last_error
+            or self._skipped
+            or (ERROR_API_KEY if self._key_rejected else None)
+        )
         current = self.findings()
         for ci_id in current:
             self._data["since"].setdefault(ci_id, now.isoformat())
@@ -598,13 +604,14 @@ class CveChecker:
     ) -> Any:
         """GET JSON; NVD calls are spaced to stay within its rate limit."""
         headers = {}
+        use_key = bool(self.api_key) and not self._key_rejected
         if url.startswith("https://services.nvd.nist.gov"):
-            delay = DELAY_WITH_KEY if self.api_key else DELAY_NO_KEY
+            delay = DELAY_WITH_KEY if use_key else DELAY_NO_KEY
             wait = self._last_request + delay - self.hass.loop.time()
             if wait > 0:
                 await asyncio.sleep(wait)
             self._last_request = self.hass.loop.time()
-            if self.api_key:
+            if use_key:
                 headers["apiKey"] = self.api_key
         async with session.get(
             url, params=params, headers=headers, timeout=TIMEOUT
@@ -615,7 +622,14 @@ class CveChecker:
                 # "Invalid apiKey." (with status 404, like a bad request).
                 message = (resp.headers.get("message") or "").strip()
                 if "apikey" in message.lower().replace(" ", ""):
-                    raise NvdError(ERROR_API_KEY)
+                    if not use_key:
+                        raise NvdError(ERROR_API_KEY)
+                    # Go on without the key (slower) rather than stop.
+                    _LOGGER.warning(
+                        "NVD refused the API key (%s); checking without it", message
+                    )
+                    self._key_rejected = True
+                    return await self._get(session, url, params)
                 if resp.status in (403, 429, 503):
                     raise NvdError(ERROR_RATE_LIMIT)
                 endpoint = url.rstrip("/").split("/")[-2]

@@ -425,6 +425,12 @@ async def test_cve_bad_api_key(
     await manager.cve.async_run()
     status = manager.cve.status()
     assert status["last_error"] == cve_mod.ERROR_API_KEY
+    # It tried again without the key (the mock refuses that too here).
+    calls = [
+        c for c in aioclient_mock.mock_calls if str(c[1]).startswith(cve_mod.NVD_CPES)
+    ]
+    assert len(calls) == 2
+    assert calls[0][3].get("apiKey") == "wrong" and "apiKey" not in (calls[1][3] or {})
     hub = next(c for c in manager.cis.values() if c.name == "Hub")
     assert status["items"][hub.ci_id]["state"] == "pending"
 
