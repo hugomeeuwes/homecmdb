@@ -14,7 +14,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import CI_CLASSES, DOMAIN
+from .const import CI_CLASSES, DOMAIN, MANUAL_REL_TYPES
 from .export import build_sheets, to_csv, to_xlsx
 from .inventory import SIGNAL_INVENTORY_UPDATED
 from .problems import SCOPE_EXCEPTION, SCOPE_ONCE, SIGNAL_PROBLEMS_UPDATED
@@ -41,6 +41,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_export)
     websocket_api.async_register_command(hass, ws_add_manual)
     websocket_api.async_register_command(hass, ws_remove_manual)
+    websocket_api.async_register_command(hass, ws_add_relation)
+    websocket_api.async_register_command(hass, ws_remove_relation)
 
 
 def _manager(hass: HomeAssistant):
@@ -354,3 +356,46 @@ def ws_remove_manual(
 ) -> None:
     """Delete a device that was added by hand."""
     _run(hass, connection, msg, lambda m: m.async_remove_manual(msg["ci_id"]))
+
+
+_RELATION_SCHEMA = {
+    vol.Required("from_ci"): str,
+    vol.Required("rel_type"): vol.In(MANUAL_REL_TYPES),
+    vol.Required("to_ci"): str,
+}
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/add_relation", **_RELATION_SCHEMA}
+)
+@websocket_api.require_admin
+@callback
+def ws_add_relation(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add a relation by hand."""
+    _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.async_add_relation(msg["from_ci"], msg["rel_type"], msg["to_ci"]),
+    )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/remove_relation", **_RELATION_SCHEMA}
+)
+@websocket_api.require_admin
+@callback
+def ws_remove_relation(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Remove a relation that was added by hand."""
+    _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.async_remove_relation(
+            msg["from_ci"], msg["rel_type"], msg["to_ci"]
+        ),
+    )
