@@ -181,3 +181,38 @@ async def test_wifi_merge(hass: HomeAssistant) -> None:
     assert [r.to_ci for r in manager.relationships if r.from_ci == phone.ci_id] == [
         main.ci_id
     ]
+
+
+async def test_router_item_of_access_point_is_folded_in(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    """A network-only item the router made for a Deco's MAC joins that Deco."""
+    from custom_components.homecmdb.const import STORAGE_KEY, STORAGE_VERSION
+
+    hass_storage[STORAGE_KEY] = {
+        "version": STORAGE_VERSION,
+        "key": STORAGE_KEY,
+        "data": {
+            "records": {
+                "ci_oldrouter1": {
+                    "mac": MAIN_MAC,
+                    "first_seen": "2026-01-01T00:00:00+00:00",
+                    "hostname": "deco-x50",
+                }
+            }
+        },
+    }
+    ids = _setup_deco(hass)
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    manager = entry.runtime_data
+    assert "ci_oldrouter1" not in manager.cis
+    manager.async_rebuild()  # the next rebuild carries the history over
+    main = next(c for c in manager.cis.values() if c.ha_device_id == ids["main"])
+    assert main.first_seen == "2026-01-01T00:00:00+00:00"
+    # Only exact MACs: the satellite (same model) stays its own item.
+    sat = next(c for c in manager.cis.values() if c.ha_device_id == ids["sat"])
+    assert sat.ci_id != main.ci_id

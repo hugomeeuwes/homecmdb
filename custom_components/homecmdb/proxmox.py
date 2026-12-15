@@ -16,7 +16,9 @@ Nothing here needs extra credentials: it only reads the HA registries.
 from __future__ import annotations
 
 import ipaddress
+import re
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from homeassistant.helpers import device_registry as dr
 
@@ -89,9 +91,27 @@ def host_matches(host: str | None, ips: list[str], hostname: str | None) -> bool
     return bool(hostname) and hostname.lower().split(".")[0] == short
 
 
+def name_variants(name: str | None) -> set[str]:
+    """Short forms of a name: case and domain ignored, and for "A (b)" both
+    "a" and "b" (e.g. "OMV (openmediavault.lan)")."""
+    if not name:
+        return set()
+    parts = [name]
+    if (m := re.match(r"^(.*?)\s*\((.+)\)\s*$", name)) is not None:
+        parts = [m.group(1), m.group(2)]
+    return {short for p in parts if (short := p.strip().lower().split(".")[0])}
+
+
 def same_name(a: str | None, b: str | None) -> bool:
     """Names that clearly refer to the same system (case, domain ignored)."""
-    if not a or not b:
-        return False
-    norm = lambda s: s.strip().lower().split(".")[0]
-    return norm(a) == norm(b)
+    return bool(name_variants(a) & name_variants(b))
+
+
+def url_host(url: str | None) -> str | None:
+    """The host of a URL (e.g. a device's configuration URL)."""
+    if not url:
+        return None
+    try:
+        return urlparse(url).hostname
+    except ValueError:
+        return None
