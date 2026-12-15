@@ -1,4 +1,5 @@
-"""Router adapters. Register new adapters in ``ADAPTERS``."""
+"""Router adapters (``ADAPTERS``) and connection adapters for other devices
+(``CONNECTION_ADAPTERS``). Register new adapters there."""
 
 from __future__ import annotations
 
@@ -12,17 +13,28 @@ from .base import (
     RouterInfo,
     normalize_mac,
 )
+from .devices import DeviceAdapter, DeviceData
+from .easy_smart import EasySmartSwitchAdapter
 from .opnsense import OPNsenseAdapter
+from .proxmox_api import ProxmoxApiAdapter
 
 ADAPTERS: dict[str, type[RouterAdapter]] = {
     OPNsenseAdapter.adapter_type: OPNsenseAdapter,
 }
 
+CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
+    ProxmoxApiAdapter.adapter_type: ProxmoxApiAdapter,
+    EasySmartSwitchAdapter.adapter_type: EasySmartSwitchAdapter,
+}
+
 __all__ = [
     "ADAPTERS",
     "CONF_VERIFY_SSL",
+    "CONNECTION_ADAPTERS",
     "AdapterAuthError",
     "AdapterError",
+    "DeviceAdapter",
+    "DeviceData",
     "NetworkClient",
     "NetworkSnapshot",
     "RouterAdapter",

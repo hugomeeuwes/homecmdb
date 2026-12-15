@@ -34,6 +34,9 @@ A configuration management database (CMDB) for your home network, as a Home Assi
 - **Read-only router key** (v0.13): the router settings explain how to make a read-only API user. Once a day HomeCMDB checks whether the key can read pages it does not need (OPNsense: firewall rules, system status); if so, the router gets a problem *Router key has more rights than needed*.
 - **Dashboard card** (v0.13): add the card *HomeCMDB* (`type: custom:homecmdb-card`) to any dashboard for open problems and updates at a glance, also for non-admin users. Options: `title`, `show: all | problems | updates`, `max_items`, `entity`. Tapping opens the panel.
 - **Vulnerabilities (CVE)** (v0.13, off by default, under *Extra modules*): once a day, devices with a manufacturer, model and firmware version get a CPE product name (found in the NVD CPE dictionary, or set by hand in the details), the NVD CVEs of that product are matched to the firmware version locally, and ranked with CISA KEV (actively exploited) and FIRST EPSS. Results show as a *Known vulnerabilities* problem per device. Only product names and CVE ids are sent; everything is cached locally. An optional free NVD API key makes the first check faster.
+- **Connections and suggestions** (v0.14): under *Connections* HomeCMDB can log in (read only) on devices that tell more than Home Assistant does: **Proxmox VE** (API token with the role *PVEAuditor*: virtual network cards per VM/container, PCI passthrough, host interfaces) and **TP-Link Easy Smart switches** (TL-SG105E/108E/116E/1016DE...: model, firmware and per-port link status; these models have no MAC table, so devices are linked to a port by hand). Devices where logging in would help (Proxmox, an Easy Smart switch, OPNsense without router adapter, or a Pi-hole, Synology, UniFi, printer or alarm panel that HA does not know yet) show up as *Suggestions* in the panel, in the details and in the settings; they are not counted as problems and can be ignored. A token that can do more than read is reported.
+- **Router ports and passthrough NICs** (v0.14): the router's own interfaces (permanent ARP entries, its web address, and a neighbouring MAC without a DHCP lease) belong to the router item. PCI devices passed through to a VM become hardware items, part of the host and *passed through to* the VM; network cards are paired with the MACs of the system in that VM when the counts match. Network items with a VM's virtual MAC run on that VM.
+- **Privilege test** (v0.14): saving the router settings tests each needed OPNsense privilege (✅/❌/➖) and lets you fix missing ones before saving.
 - Optional router adapter (v0.2): reads the ARP table and DHCP leases from your router on the discovery schedule. Adds IP addresses, hostname, online status and last-seen time to known devices, and adds devices that HA does not know as CIs of class `unknown`. Network-only devices are kept across restarts and merged into the HA device when HA later learns the same MAC.
 
 ## Install from a private repository
@@ -55,6 +58,15 @@ HomeCMDB works without a router adapter. Configure one under the integration's o
 | Router | Notes |
 | --- | --- |
 | OPNsense | REST API with key and secret. Make a separate user (System → Access → Users, scrambled password, no login shell) with only these privileges: *Lobby: Dashboard*, *Diagnostics: ARP Table* and the leases page of your DHCP server (*Status: DHCP leases*, from 26.1 *Services: ISC DHCPv4: Leases*; *Services: DHCP: Kea(v4)*; or *Services: Dnsmasq DNS/DHCP: Settings*). Then create an API key for that user. A root key works, but HomeCMDB will advise against it. |
+
+## Connections
+
+| Device | Notes |
+| --- | --- |
+| Proxmox VE | API token (`user@pve!token`). Make a user `homecmdb@pve`, an API token for it (privilege separation on), and give the token the role *PVEAuditor* on `/`. Only `.Audit` rights: it can read, never change. |
+| TP-Link Easy Smart switch | Web interface login (admin; these switches have no read-only user). HomeCMDB logs out after each read. Plain HTTP: use on a trusted network only. |
+
+To add another device, subclass `DeviceAdapter` in `adapters/devices.py` (return `DeviceData` with ports, nodes or guests) and register it in `CONNECTION_ADAPTERS`.
 
 To add another router, subclass `RouterAdapter` in `custom_components/homecmdb/adapters/` (implement `options_schema`, `async_get_router_info` and `async_get_clients`; optionally `async_excess_privileges`) and register it in `ADAPTERS`.
 

@@ -7,6 +7,11 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .connections import (
+    ConnectionCoordinator,
+    connection_configs,
+    create_connection_adapter,
+)
 from .const import CONF_CVE_ENABLED, CONF_NVD_API_KEY
 from .cve import SIGNAL_CVE_UPDATED, CveChecker
 from .inventory import InventoryManager
@@ -39,6 +44,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
 
         entry.async_on_unload(coordinator.async_add_listener(_on_router_update))
         await coordinator.async_refresh()
+    for config in connection_configs(entry):
+        conn = ConnectionCoordinator(
+            hass, entry, config["id"], create_connection_adapter(hass, config)
+        )
+        manager.connections[config["id"]] = conn
+        entry.async_on_unload(conn.async_add_listener(manager.async_connection_updated))
+        await conn.async_refresh()
+    if manager.connections:
+        manager.async_rebuild()
     manager.cve = None
     if entry.options.get(CONF_CVE_ENABLED):
         checker = CveChecker(hass, manager, entry.options.get(CONF_NVD_API_KEY))

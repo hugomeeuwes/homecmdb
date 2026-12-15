@@ -1,0 +1,137 @@
+"""Generic interface for "connections": logging in on one device for more data.
+
+Besides the router, some devices tell more when HomeCMDB may log in: a
+hypervisor knows its virtual machines and which hardware is passed through
+to them, a switch knows its ports. A connection adapter reads that and
+returns it in a vendor-neutral shape (``DeviceData``). Adding support for
+another device means one subclass of ``DeviceAdapter``, registered in
+``CONNECTION_ADAPTERS``. Adapters only read.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+from urllib.parse import urlparse
+
+import aiohttp
+import voluptuous as vol
+
+#: Kinds of device a connection reads (decides how the data is merged).
+KIND_HYPERVISOR = "hypervisor"
+KIND_SWITCH = "switch"
+
+
+@dataclass(slots=True)
+class PortInfo:
+    """One port of a switch."""
+
+    port: str
+    enabled: bool = True
+    link_up: bool = False
+    speed: str | None = None  # "1000M Full", ...
+    # MACs learned on the port (switches with a MAC table; else empty).
+    macs: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class PciDevice:
+    """A PCI device of a hypervisor host (only those passed through)."""
+
+    pci_id: str  # 0000:01:00.0
+    class_code: str | None = None  # 0x020000 = Ethernet controller
+    vendor: str | None = None
+    device: str | None = None
+
+    @property
+    def is_network(self) -> bool:
+        """Whether it is a network controller (PCI class 0x02xxxx)."""
+        code = (self.class_code or "").lower().removeprefix("0x")
+        return code.startswith("02")
+
+
+@dataclass(slots=True)
+class Guest:
+    """A virtual machine or container on a hypervisor."""
+
+    guest_id: str  # e.g. the VMID
+    name: str
+    kind: str  # "vm" or "container"
+    node: str
+    running: bool | None = None
+    macs: list[str] = field(default_factory=list)  # virtual network cards
+    passthrough: list[PciDevice] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class HostNic:
+    """A network interface of a hypervisor node (physical, bridge, bond)."""
+
+    name: str
+    kind: str  # eth, bridge, bond, vlan, ...
+    address: str | None = None
+    ports: list[str] = field(default_factory=list)  # bridge / bond members
+    active: bool | None = None
+
+
+@dataclass(slots=True)
+class Node:
+    """A hypervisor node."""
+
+    name: str
+    online: bool | None = None
+    nics: list[HostNic] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class DeviceData:
+    """What one poll of a connection returned."""
+
+    kind: str
+    name: str
+    host: str | None = None  # address HomeCMDB used to log in
+    manufacturer: str | None = None
+    model: str | None = None
+    firmware: str | None = None
+    hardware_version: str | None = None
+    mac: str | None = None
+    ports: list[PortInfo] = field(default_factory=list)
+    nodes: list[Node] = field(default_factory=list)
+    guests: list[Guest] = field(default_factory=list)
+    # Rights the credentials have but HomeCMDB does not need.
+    excess_privileges: list[str] = field(default_factory=list)
+
+
+class DeviceAdapter(ABC):
+    """Base class for connection adapters."""
+
+    #: Unique key stored in the connection's options, e.g. "proxmox".
+    adapter_type: ClassVar[str]
+    #: Human-readable name shown in the options flow.
+    name: ClassVar[str]
+    #: What kind of data it returns.
+    kind: ClassVar[str]
+
+    def __init__(self, session: aiohttp.ClientSession, config: dict[str, Any]) -> None:
+        """Store the HTTP session and the connection's options."""
+        self.session = session
+        self.config = config
+
+    @property
+    def host(self) -> str | None:
+        """The host part of the configured URL."""
+        url = str(self.config.get("url") or "")
+        try:
+            return urlparse(url if "://" in url else f"http://{url}").hostname
+        except ValueError:
+            return None
+
+    @classmethod
+    @abstractmethod
+    def options_schema(cls, defaults: dict[str, Any]) -> vol.Schema:
+        """Form fields for the options flow, pre-filled with ``defaults``."""
+
+    @abstractmethod
+    async def async_get_data(self) -> DeviceData:
+        """Log in, read everything, log out. Also used to test the settings."""
