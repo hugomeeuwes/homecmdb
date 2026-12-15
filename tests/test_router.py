@@ -87,6 +87,15 @@ def _mock_opnsense(aioclient_mock: AiohttpClientMocker, read_only: bool = True) 
         f"{URL}/api/diagnostics/system/system_information", json=SYSTEM_INFO
     )
     aioclient_mock.get(f"{URL}/api/diagnostics/interface/search_arp", json=ARP)
+    aioclient_mock.get(
+        f"{URL}/api/diagnostics/interface/search_ndp",
+        json={
+            "rows": [
+                {"mac": "aa:aa:aa:00:00:01", "ip": "fe80::1%igb1", "intf": "igb1"},
+                {"mac": "aa:aa:aa:00:00:01", "ip": "2001:db8::20", "intf": "igb1"},
+            ]
+        },
+    )
     # Old-style ISC and dnsmasq are not installed on this router.
     aioclient_mock.get(f"{URL}/api/dhcpv4/leases/search_lease", status=404)
     aioclient_mock.get(f"{URL}/api/dhcpv4/leases/searchLease", status=404)
@@ -120,7 +129,9 @@ async def test_opnsense_adapter(
         "aa:aa:aa:00:00:03",
     }
     nas = clients["aa:aa:aa:00:00:01"]
-    assert nas.online and nas.ips == ["192.168.1.20"] and nas.vendor == "Synology"
+    assert nas.online and nas.vendor == "Synology"
+    assert nas.ips == ["192.168.1.20", "fe80::1", "2001:db8::20"]
+    assert nas.active_ips == ["192.168.1.20"]  # IPv6 neighbours: addresses only
     plug = clients["aa:aa:aa:00:00:02"]
     assert plug.hostname == "tuya-plug"
     assert plug.static_lease and plug.seen_in == ["arp", "dhcp"]
@@ -194,7 +205,8 @@ async def test_router_options_and_merge(
 
     nas_ci = by_mac["aa:aa:aa:00:00:01"]
     assert nas_ci.ha_device_id == nas.id
-    assert nas_ci.ip_addresses == ["192.168.1.20"]
+    # IPv4 first, then global IPv6, link-local last.
+    assert nas_ci.ip_addresses == ["192.168.1.20", "2001:db8::20", "fe80::1"]
     assert nas_ci.online is True and nas_ci.last_seen
 
     plug_ci = by_mac["aa:aa:aa:00:00:02"]

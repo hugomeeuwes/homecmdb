@@ -64,7 +64,14 @@ SIGNATURES: tuple[Signature, ...] = (
         integrations=("opnsense",),
         per_system=True,
     ),
-    Signature("pi_hole", HOW_INTEGRATION, _p(r"pi-?hole"), integration="pi_hole"),
+    Signature(
+        "pi_hole",
+        HOW_CONNECTION,
+        _p(r"pi-?hole"),
+        adapter="pihole",
+        integrations=("pi_hole",),
+        per_system=True,
+    ),
     Signature(
         "synology",
         HOW_INTEGRATION,
