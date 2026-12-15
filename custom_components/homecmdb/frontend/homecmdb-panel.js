@@ -144,6 +144,10 @@ const TEXT = {
     desc_offline_home_assistant: "All entities unavailable (started {since}).",
     desc_new_device: "First seen {since}. Not known in Home Assistant.",
     desc_ip_conflict: "{ip} is used by more than one device.",
+    rule_update_available: "Update available",
+    desc_update_available: "{title}: {installed} → {latest}",
+    release_notes: "Release notes",
+    ignore_version: "Until the next version",
     sev_info: "info",
     sev_warning: "warning",
     sev_error: "error",
@@ -307,6 +311,10 @@ const TEXT = {
     desc_offline_home_assistant: "Alle entiteiten onbeschikbaar (begonnen {since}).",
     desc_new_device: "Voor het eerst gezien {since}. Onbekend in Home Assistant.",
     desc_ip_conflict: "{ip} wordt door meer dan één apparaat gebruikt.",
+    rule_update_available: "Update beschikbaar",
+    desc_update_available: "{title}: {installed} → {latest}",
+    release_notes: "Release-opmerkingen",
+    ignore_version: "Negeren tot de volgende versie",
     sev_info: "info",
     sev_warning: "waarschuwing",
     sev_error: "fout",
@@ -571,7 +579,17 @@ class HomeCMDBPanel extends HTMLElement {
   _problemItem(p, withNames) {
     const since = this._relative(p.since);
     const descKey = p.rule === "offline" ? `desc_offline_${p.details.source}` : `desc_${p.rule}`;
-    const desc = TEXT.en[descKey] ? this._t(descKey, { since, ip: p.details.ip || "" }) : "";
+    const d = p.details;
+    const desc = TEXT.en[descKey]
+      ? this._t(descKey, {
+          since,
+          ip: d.ip || "",
+          title: d.title || d.entity_id || "",
+          installed: d.installed_version || "?",
+          latest: d.latest_version || "?",
+        })
+      : "";
+    const isUpdate = p.rule === "update_available";
     const names = withNames
       ? p.ci_ids
           .map((id) => {
@@ -582,6 +600,10 @@ class HomeCMDBPanel extends HTMLElement {
       : "";
     const rule = TEXT.en[`rule_${p.rule}`] ? this._t(`rule_${p.rule}`) : p.rule;
     const status = p.status === "open" ? "" : ` <span class="badge">${esc(this._t(`status_${p.status}`))}</span>`;
+    const release =
+      isUpdate && /^https?:\/\//.test(d.release_url || "")
+        ? `<a href="${esc(d.release_url)}" target="_blank" rel="noreferrer">${esc(this._t("release_notes"))}</a>`
+        : "";
     const reason = p.reason ? ` <span class="sub">— ${esc(p.reason)}</span>` : "";
     const hints = p.details.same_device || [];
     const sameDevice = hints.length
@@ -609,7 +631,12 @@ class HomeCMDBPanel extends HTMLElement {
     const form =
       this._ignoreForm === p.key
         ? `<form class="ignore-form" data-key="${esc(p.key)}">
-            <label class="check"><input type="radio" name="scope" value="once" checked>${esc(this._t("ignore_once"))}</label>
+            ${
+              isUpdate
+                ? `<label class="check"><input type="radio" name="scope" value="version" checked>${esc(this._t("ignore_version"))}</label>`
+                : ""
+            }
+            <label class="check"><input type="radio" name="scope" value="once" ${isUpdate ? "" : "checked"}>${esc(this._t("ignore_once"))}</label>
             <label class="check"><input type="radio" name="scope" value="exception">${esc(this._t("ignore_exception"))}</label>
             ${devices}
             <input type="text" data-field="reason" placeholder="${esc(this._t("ignore_reason"))}">
@@ -623,7 +650,7 @@ class HomeCMDBPanel extends HTMLElement {
     return `<li class="${p.status === "open" ? "" : "muted"}">
       <div><span class="sev ${esc(p.severity)}">${esc(this._t(`sev_${p.severity}`))}</span>
         <strong>${esc(rule)}</strong>${names ? ` · ${names}` : ""}${status}${reason}</div>
-      ${desc ? `<div class="sub">${esc(desc)}</div>` : ""}
+      ${desc || release ? `<div class="sub">${esc(desc)} ${release}</div>` : ""}
       ${sameDevice ? `<div class="sub">${esc(sameDevice)}</div>` : ""}
       ${(p.details.clients || [])
         .map((c) => `<div class="sub">${esc(

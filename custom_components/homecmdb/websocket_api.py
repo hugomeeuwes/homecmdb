@@ -17,7 +17,12 @@ from homeassistant.util import dt as dt_util
 from .const import CI_CLASSES, DOMAIN, MANUAL_REL_TYPES
 from .export import build_sheets, to_csv, to_xlsx
 from .inventory import SIGNAL_INVENTORY_UPDATED
-from .problems import SCOPE_EXCEPTION, SCOPE_ONCE, SIGNAL_PROBLEMS_UPDATED
+from .problems import (
+    SCOPE_EXCEPTION,
+    SCOPE_ONCE,
+    SCOPE_VERSION,
+    SIGNAL_PROBLEMS_UPDATED,
+)
 
 DATA_WS_REGISTERED = f"{DOMAIN}_ws_registered"
 
@@ -222,7 +227,7 @@ def ws_problems(
     {
         vol.Required("type"): f"{DOMAIN}/problems/ignore",
         vol.Required("key"): str,
-        vol.Required("scope"): vol.In([SCOPE_ONCE, SCOPE_EXCEPTION]),
+        vol.Required("scope"): vol.In([SCOPE_ONCE, SCOPE_EXCEPTION, SCOPE_VERSION]),
         vol.Optional("reason", default=""): str,
         vol.Optional("ci_id"): str,
         vol.Optional("until"): vol.Any(str, None),

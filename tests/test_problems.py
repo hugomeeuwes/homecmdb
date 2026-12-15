@@ -309,3 +309,46 @@ async def test_decisions_survive_restart(
     problems = entry.runtime_data.problems
     assert problems._baseline == baseline
     assert problems.exceptions[0]["reason"] == "test"
+
+
+async def test_update_available_ignored_until_next_version(
+    hass: HomeAssistant,
+) -> None:
+    """An update is a warning; ignoring it lasts until a newer version is offered."""
+    manager = await _setup(hass)
+    device = _esp_device(hass, MAC_A)
+    entity = er.async_get(hass).async_get_or_create(
+        "update", "esphome", "fw", device_id=device.id
+    )
+    manager.async_rebuild()
+    ci = next(c for c in manager.cis.values() if c.ha_device_id == device.id)
+    attrs = {"installed_version": "1.0", "latest_version": "1.1", "title": "Firmware"}
+    hass.states.async_set(entity.entity_id, "on", attrs)
+    manager.problems.async_evaluate()
+
+    key = f"update_available:{entity.entity_id}"
+    problem = manager.problems.problems[key]
+    assert problem.ci_ids == [ci.ci_id]
+    assert problem.severity == "warning"
+    assert problem.details["latest_version"] == "1.1"
+
+    manager.problems.async_ignore(key, "version", "later")
+    assert manager.problems.problems[key].status == "ignored"
+
+    # Briefly unavailable (e.g. at startup): the decision stays.
+    hass.states.async_set(entity.entity_id, "unavailable")
+    manager.problems.async_evaluate()
+    assert key not in manager.problems.problems
+    hass.states.async_set(entity.entity_id, "on", attrs)
+    manager.problems.async_evaluate()
+    assert manager.problems.problems[key].status == "ignored"
+
+    # A newer version is offered: the warning is back.
+    hass.states.async_set(entity.entity_id, "on", {**attrs, "latest_version": "1.2"})
+    manager.problems.async_evaluate()
+    assert manager.problems.problems[key].status == "open"
+
+    # Up to date: no problem.
+    hass.states.async_set(entity.entity_id, "off", attrs)
+    manager.problems.async_evaluate()
+    assert key not in manager.problems.problems
