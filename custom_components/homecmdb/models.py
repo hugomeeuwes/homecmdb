@@ -82,6 +82,12 @@ class ConfigurationItem:
     access_point: str | None = None  # CI id of the access point / mesh node
     wifi_band: str | None = None
     wifi_network: str | None = None  # main / guest / iot / ...
+    # Why the class was guessed (hostname / vendor / model / random_mac).
+    class_reason: str | None = None
+    # How the device talks to the network: wifi, ethernet, thread, zigbee, ...
+    transport: str | None = None
+    # Not seen for longer than the clean-up setting allows (hidden by default).
+    stale: bool = False
     # Which source supplied each field; manual values always win.
     sources: dict[str, str] = field(default_factory=dict)
     # Source devices when several HA devices were merged into this CI.

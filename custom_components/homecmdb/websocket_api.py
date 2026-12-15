@@ -15,6 +15,7 @@ from homeassistant.helpers.dispatcher import (
 from homeassistant.util import dt as dt_util
 
 from .const import CI_CLASSES, DOMAIN, MANUAL_REL_TYPES
+from .cve import SIGNAL_CVE_UPDATED
 from .export import build_sheets, to_csv, to_xlsx
 from .inventory import SIGNAL_INVENTORY_UPDATED
 from .problems import (
@@ -48,6 +49,9 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_remove_manual)
     websocket_api.async_register_command(hass, ws_add_relation)
     websocket_api.async_register_command(hass, ws_remove_relation)
+    websocket_api.async_register_command(hass, ws_cve_status)
+    websocket_api.async_register_command(hass, ws_cve_set_cpe)
+    websocket_api.async_register_command(hass, ws_cve_check)
 
 
 def _manager(hass: HomeAssistant):
@@ -187,7 +191,11 @@ def ws_subscribe_inventory(
 
     unsubs = [
         async_dispatcher_connect(hass, signal, _forward)
-        for signal in (SIGNAL_INVENTORY_UPDATED, SIGNAL_PROBLEMS_UPDATED)
+        for signal in (
+            SIGNAL_INVENTORY_UPDATED,
+            SIGNAL_PROBLEMS_UPDATED,
+            SIGNAL_CVE_UPDATED,
+        )
     ]
 
     @callback
@@ -404,3 +412,64 @@ def ws_remove_relation(
             msg["from_ci"], msg["rel_type"], msg["to_ci"]
         ),
     )
+
+
+def _cve(hass: HomeAssistant, connection, msg) -> Any:
+    manager = _manager(hass)
+    checker = manager.cve if manager is not None else None
+    if checker is None:
+        connection.send_error(
+            msg["id"], "not_enabled", "The vulnerability check is switched off"
+        )
+    return checker
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/cve/status"})
+@websocket_api.require_admin
+@callback
+def ws_cve_status(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Vulnerability check: state, CPE per CI and CVEs found."""
+    manager = _manager(hass)
+    if manager is None or manager.cve is None:
+        connection.send_result(msg["id"], {"enabled": False})
+        return
+    connection.send_result(msg["id"], {"enabled": True, **manager.cve.status()})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/cve/set_cpe",
+        vol.Required("ci_id"): str,
+        vol.Optional("cpe"): vol.Any(str, None),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_cve_set_cpe(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Set or clear the CPE product of a CI by hand."""
+    if (checker := _cve(hass, connection, msg)) is None:
+        return
+    try:
+        checker.async_set_cpe(msg["ci_id"], msg.get("cpe"))
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_cpe", str(err))
+        return
+    checker.async_start()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/cve/check"})
+@websocket_api.require_admin
+@callback
+def ws_cve_check(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Run the vulnerability check now (in the background)."""
+    if (checker := _cve(hass, connection, msg)) is None:
+        return
+    checker.async_start()
+    connection.send_result(msg["id"])

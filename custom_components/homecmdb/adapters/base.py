@@ -127,6 +127,15 @@ class RouterAdapter(ABC):
     async def async_get_clients(self) -> dict[str, NetworkClient]:
         """Return all clients the router knows about, keyed by MAC."""
 
+    async def async_excess_privileges(self) -> list[str]:
+        """Rights the credentials have but HomeCMDB does not need.
+
+        HomeCMDB only reads; a key with more rights (an admin or root key)
+        works, but is a risk if it leaks. Adapters that can tell, return the
+        extra rights they found, so HomeCMDB can advise a read-only user.
+        """
+        return []
+
     async def async_get_snapshot(self) -> NetworkSnapshot:
         """Return router info and clients in one go."""
         return NetworkSnapshot(

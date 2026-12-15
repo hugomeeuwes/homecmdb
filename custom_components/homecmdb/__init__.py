@@ -5,7 +5,10 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .const import CONF_CVE_ENABLED, CONF_NVD_API_KEY
+from .cve import SIGNAL_CVE_UPDATED, CveChecker
 from .inventory import InventoryManager
 from .panel import async_register_panel, async_unregister_panel
 from .problems import ProblemManager
@@ -36,9 +39,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
 
         entry.async_on_unload(coordinator.async_add_listener(_on_router_update))
         await coordinator.async_refresh()
+    manager.cve = None
+    if entry.options.get(CONF_CVE_ENABLED):
+        checker = CveChecker(hass, manager, entry.options.get(CONF_NVD_API_KEY))
+        await checker.async_setup()
+        manager.cve = checker
     problems = ProblemManager(hass, manager)
     await problems.async_setup()
     manager.problems = problems
+    if manager.cve is not None:
+        entry.async_on_unload(
+            async_dispatcher_connect(hass, SIGNAL_CVE_UPDATED, problems.async_evaluate)
+        )
     async_register_websocket_commands(hass)
     await async_register_panel(hass)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
@@ -61,6 +73,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) ->
         manager = entry.runtime_data
         manager.problems.async_shutdown()
         await manager.problems.async_flush()
+        if manager.cve is not None:
+            manager.cve.async_shutdown()
+            await manager.cve.async_flush()
         manager.async_shutdown()
         await manager.async_flush()
     return unloaded

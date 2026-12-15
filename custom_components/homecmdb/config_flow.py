@@ -23,12 +23,20 @@ from .const import (
     ADAPTER_NONE,
     CONF_ADAPTER,
     CONF_CHECK_INTERVAL,
+    CONF_CVE_ENABLED,
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
+    CONF_NVD_API_KEY,
     CONF_ROUTER,
+    CONF_STALE_ACTION,
+    CONF_STALE_DAYS,
     DOMAIN,
     INTERVAL_CHOICES,
+    STALE_DAY_CHOICES,
+    STALE_HIDE,
+    STALE_REMOVE,
     scan_interval,
+    stale_days,
 )
 from .router import create_adapter
 
@@ -65,7 +73,8 @@ class HomeCMDBOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Show the options menu."""
         return self.async_show_menu(
-            step_id="init", menu_options=["sources", "router", "schedule"]
+            step_id="init",
+            menu_options=["sources", "router", "schedule", "cleanup", "modules"],
         )
 
     def _save(self, **changes: Any) -> ConfigFlowResult:
@@ -124,6 +133,74 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                         key, default=str(scan_interval(options, key))
                     ): selector
                     for key in (CONF_DISCOVERY_INTERVAL, CONF_CHECK_INTERVAL)
+                }
+            ),
+        )
+
+    async def async_step_cleanup(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """When to hide or forget items that are gone."""
+        if user_input is not None:
+            return self._save(
+                **{
+                    CONF_STALE_DAYS: int(user_input[CONF_STALE_DAYS]),
+                    CONF_STALE_ACTION: user_input[CONF_STALE_ACTION],
+                }
+            )
+        options = self.config_entry.options
+        return self.async_show_form(
+            step_id="cleanup",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_STALE_DAYS, default=str(stale_days(options))
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[str(d) for d in STALE_DAY_CHOICES],
+                            translation_key=CONF_STALE_DAYS,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_STALE_ACTION,
+                        default=options.get(CONF_STALE_ACTION, STALE_HIDE),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[STALE_HIDE, STALE_REMOVE],
+                            translation_key=CONF_STALE_ACTION,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    ),
+                }
+            ),
+        )
+
+    async def async_step_modules(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Optional modules that use the internet (off by default)."""
+        if user_input is not None:
+            return self._save(
+                **{
+                    CONF_CVE_ENABLED: bool(user_input.get(CONF_CVE_ENABLED)),
+                    CONF_NVD_API_KEY: (user_input.get(CONF_NVD_API_KEY) or "").strip(),
+                }
+            )
+        options = self.config_entry.options
+        return self.async_show_form(
+            step_id="modules",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_CVE_ENABLED, default=options.get(CONF_CVE_ENABLED, False)
+                    ): bool,
+                    vol.Optional(
+                        CONF_NVD_API_KEY,
+                        description={
+                            "suggested_value": options.get(CONF_NVD_API_KEY, "")
+                        },
+                    ): str,
                 }
             ),
         )

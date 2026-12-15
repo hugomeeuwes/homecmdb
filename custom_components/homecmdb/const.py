@@ -20,12 +20,25 @@ SOURCE_HA: Final = "home_assistant"
 SOURCE_MANUAL: Final = "manual"
 SOURCE_ROUTER: Final = "router"
 SOURCE_WIFI: Final = "wifi"
+SOURCE_GUESS: Final = "guess"  # generic hints: vendor, hostname, MAC type
 
 # How often HomeCMDB looks by itself (seconds; 0 = only with "Scan now").
 CONF_DISCOVERY_INTERVAL: Final = "discovery_interval"  # router poll + wifi
 CONF_CHECK_INTERVAL: Final = "check_interval"  # problem rules
 INTERVAL_CHOICES: Final = (0, 60, 300, 900, 1800, 3600, 21600, 86400)
 DEFAULT_INTERVAL: Final = 300
+
+# Clean-up of items that are gone (old phones with a new private MAC, ...).
+CONF_STALE_DAYS: Final = "stale_days"  # 0 = never
+CONF_STALE_ACTION: Final = "stale_action"
+STALE_HIDE: Final = "hide"  # hidden in the panel, kept in the CMDB
+STALE_REMOVE: Final = "remove"  # forgotten (only items without manual data)
+STALE_DAY_CHOICES: Final = (0, 7, 14, 30, 60, 90, 180, 365)
+DEFAULT_STALE_DAYS: Final = 30
+
+# Optional modules (off by default: they use the internet).
+CONF_CVE_ENABLED: Final = "cve_enabled"
+CONF_NVD_API_KEY: Final = "nvd_api_key"
 
 # CI classes (layered model: hardware, platforms, software, services).
 CLASS_HARDWARE: Final = "hardware"
@@ -131,3 +144,11 @@ def scan_interval(options: Any, key: str) -> int:
     except (TypeError, ValueError):
         return DEFAULT_INTERVAL
     return max(value, 0)
+
+
+def stale_days(options: Any) -> int:
+    """Days after which a gone item counts as stale; 0 = never."""
+    try:
+        return max(int(options.get(CONF_STALE_DAYS, DEFAULT_STALE_DAYS)), 0)
+    except (TypeError, ValueError):
+        return DEFAULT_STALE_DAYS

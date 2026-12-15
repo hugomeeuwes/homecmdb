@@ -72,7 +72,17 @@ KEA = {
 }
 
 
-def _mock_opnsense(aioclient_mock: AiohttpClientMocker) -> None:
+def _mock_opnsense(aioclient_mock: AiohttpClientMocker, read_only: bool = True) -> None:
+    # Pages HomeCMDB does not need: closed for a read-only user.
+    for path in (
+        "/api/firewall/filter/search_rule",
+        "/api/firewall/filter/searchRule",
+        "/api/core/system/status",
+    ):
+        if read_only:
+            aioclient_mock.get(f"{URL}{path}", status=403)
+        else:
+            aioclient_mock.get(f"{URL}{path}", json={"rows": []})
     aioclient_mock.get(
         f"{URL}/api/diagnostics/system/system_information", json=SYSTEM_INFO
     )
@@ -189,7 +199,10 @@ async def test_router_options_and_merge(
 
     plug_ci = by_mac["aa:aa:aa:00:00:02"]
     assert plug_ci.ha_device_id is None
-    assert plug_ci.ci_class == "unknown"
+    # Classified from its hostname, a generic guess.
+    assert plug_ci.ci_class == "iot_device"
+    assert plug_ci.class_reason == "hostname"
+    assert plug_ci.sources["ci_class"] == "guess"
     assert plug_ci.name == "tuya-plug"
     assert plug_ci.manufacturer == "Espressif"
     assert plug_ci.present_in_network
@@ -236,7 +249,9 @@ async def test_ha_device_takes_over_network_only_device(hass: HomeAssistant) -> 
         clients={mac: NetworkClient(mac=mac, ips=["192.168.1.9"], online=True)},
     )
     manager.async_set_network(snapshot)
-    found = next(c for c in manager.cis.values() if c.ci_class == "unknown")
+    found = next(
+        c for c in manager.cis.values() if c.hostname is None and c.ip_addresses
+    )
     manager.async_set_override(found.ci_id, "area", "Zolder")
 
     src = MockConfigEntry(domain="esphome")
@@ -356,3 +371,22 @@ async def test_second_network_card_is_part_of_machine(hass: HomeAssistant) -> No
         f == by_host["other"] and t == "part_of"
         for f, t, _ in [(r[0], r[1], r[2]) for r in rels]
     )
+
+
+async def test_root_key_gives_advice(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A key that can read more than needed is reported with advice."""
+    _mock_opnsense(aioclient_mock, read_only=False)
+    entry = MockConfigEntry(domain=DOMAIN, options={"router": ROUTER})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    assert manager.router.excess_privileges == ["Firewall: Rules", "System: Status"]
+    problems = [
+        p for p in manager.problems.problems.values() if p.rule == "router_privileges"
+    ]
+    assert len(problems) == 1
+    assert problems[0].ci_ids == [manager.router_ci_id]
+    assert problems[0].details["adapter"] == "opnsense"

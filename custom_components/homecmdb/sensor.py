@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -12,6 +14,9 @@ from . import HomeCMDBConfigEntry
 from .const import DOMAIN
 from .inventory import SIGNAL_INVENTORY_UPDATED
 from .problems import SIGNAL_PROBLEMS_UPDATED
+
+MAX_CARD_PROBLEMS = 25
+_SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 
 
 async def async_setup_entry(
@@ -54,7 +59,7 @@ class ConfigurationItemCountSensor(_HomeCMDBSensor):
         return sum(
             1
             for ci in self._manager.cis.values()
-            if ci.present_in_ha or ci.present_in_network
+            if (ci.present_in_ha or ci.present_in_network) and not ci.stale
         )
 
     async def async_added_to_hass(self) -> None:
@@ -70,11 +75,54 @@ class OpenProblemCountSensor(_HomeCMDBSensor):
     """Number of open (not ignored) problems."""
 
     _attr_translation_key = "open_problems"
+    # The list is for the dashboard card; keep it out of the database.
+    _unrecorded_attributes = frozenset({"problems", "by_rule", "by_severity"})
 
     @property
     def native_value(self) -> int:
         """Return the number of open problems."""
         return self._manager.problems.open_count
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Open problems for the dashboard card (most severe first)."""
+        cis = self._manager.cis
+        open_problems = [
+            p for p in self._manager.problems.problems.values() if p.status == "open"
+        ]
+        open_problems.sort(
+            key=lambda p: (_SEVERITY_ORDER.get(p.severity, 9), p.since), reverse=False
+        )
+        by_rule: dict[str, int] = {}
+        by_severity: dict[str, int] = {}
+        for problem in open_problems:
+            by_rule[problem.rule] = by_rule.get(problem.rule, 0) + 1
+            by_severity[problem.severity] = by_severity.get(problem.severity, 0) + 1
+        return {
+            "by_rule": by_rule,
+            "by_severity": by_severity,
+            "problems": [
+                {
+                    "rule": p.rule,
+                    "severity": p.severity,
+                    "since": p.since,
+                    "ci_ids": p.ci_ids,
+                    "names": [cis[c].name for c in p.ci_ids if c in cis],
+                    **{
+                        k: p.details[k]
+                        for k in (
+                            "title",
+                            "installed_version",
+                            "latest_version",
+                            "ip",
+                            "count",
+                        )
+                        if k in p.details
+                    },
+                }
+                for p in open_problems[:MAX_CARD_PROBLEMS]
+            ],
+        }
 
     async def async_added_to_hass(self) -> None:
         """Update when the problems change."""

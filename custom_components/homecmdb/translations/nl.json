@@ -17,7 +17,9 @@
         "menu_options": {
           "sources": "Bronnen voor de inventaris",
           "router": "Router",
-          "schedule": "Scanfrequentie"
+          "schedule": "Scanfrequentie",
+          "cleanup": "Opruimen van oude items",
+          "modules": "Extra modules (internet)"
         }
       },
       "sources": {
@@ -38,7 +40,7 @@
       },
       "router_settings": {
         "title": "{adapter}",
-        "description": "Gebruik een API-sleutel van een aparte gebruiker met alleen-lezen rechten. Nodige rechten: 'Lobby: Dashboard', 'Diagnostics: ARP Table' en de leases-pagina van je DHCP-server.",
+        "description": "HomeCMDB leest alleen. Gebruik daarom liever niet de root-sleutel, maar een aparte gebruiker met alleen leesrechten.\n\nVoor OPNsense:\n1. System > Access > Users > +: gebruikersnaam bv. 'homecmdb', zet 'Generate a scrambled password' aan, Login shell 'None'.\n2. Effective Privileges, alleen: 'Lobby: Dashboard', 'Diagnostics: ARP Table' en de leases-pagina van je DHCP-server: 'Status: DHCP leases' (ISC, vanaf 26.1 'Services: ISC DHCPv4: Leases'), 'Services: DHCP: Kea(v4)' of 'Services: Dnsmasq DNS/DHCP: Settings'.\n3. Opslaan, dan bij API keys op + klikken: er wordt een bestand met key en secret gedownload. Vul die hieronder in.\n\nHeeft de sleutel meer rechten dan nodig, dan meldt HomeCMDB dat als probleem bij de router.",
         "data": {
           "url": "URL",
           "api_key": "API-sleutel",
@@ -60,6 +62,29 @@
         "data_description": {
           "discovery_interval": "Leest de ARP-tabel en DHCP-leases van de router en de wifi-accesspoints.",
           "check_interval": "Offline apparaten, nieuwe apparaten, IP-adresconflicten. Een apparaat telt als offline na 15 minuten."
+        }
+      },
+      "cleanup": {
+        "title": "Opruimen van oude items",
+        "description": "Telefoons, tablets en horloges gebruiken per netwerk vaak een willekeurig (privé) MAC-adres. Daardoor ontstaan oude items die nooit meer terugkomen. Hier kies je wat er gebeurt met items die al een tijd weg zijn: alleen door de router gezien en niet meer online, of verwijderd uit Home Assistant.",
+        "data": {
+          "stale_days": "Weg na",
+          "stale_action": "Wat te doen"
+        },
+        "data_description": {
+          "stale_days": "Na hoeveel dagen afwezigheid een item als oud telt.",
+          "stale_action": "Verbergen is veilig: het item blijft bewaard, komt vanzelf terug als het weer opduikt en is in het paneel te tonen met 'Oude items tonen'. Vergeten verwijdert alleen items waar je niets mee gedaan hebt (geen eigen waarden, samenvoegingen of relaties); de rest wordt verborgen."
+        }
+      },
+      "modules": {
+        "title": "Extra modules",
+        "description": "Deze modules gebruiken internet en staan standaard uit.\n\nKwetsbaarheden (CVE): zoekt één keer per dag bekende kwetsbaarheden voor apparaten met fabrikant, model en firmwareversie, via de NVD (NIST), met CISA KEV (actief misbruikt) en FIRST EPSS (kans op misbruik). Alleen productnamen (fabrikant/model, CPE) en CVE-nummers gaan naar buiten; geen namen, IP- of MAC-adressen. Resultaten worden lokaal bewaard en verschijnen als problemen.",
+        "data": {
+          "cve_enabled": "Kwetsbaarheden (CVE) controleren",
+          "nvd_api_key": "NVD API-sleutel (optioneel)"
+        },
+        "data_description": {
+          "nvd_api_key": "Zonder sleutel is de NVD beperkt tot 5 verzoeken per 30 seconden; de eerste controle duurt dan langer. Een gratis sleutel vraag je aan op nvd.nist.gov/developers/request-an-api-key."
         }
       }
     },
@@ -95,6 +120,24 @@
         "3600": "Elk uur",
         "21600": "Elke 6 uur",
         "86400": "Eén keer per dag"
+      }
+    },
+    "stale_days": {
+      "options": {
+        "0": "Nooit",
+        "7": "7 dagen",
+        "14": "14 dagen",
+        "30": "30 dagen",
+        "60": "60 dagen",
+        "90": "90 dagen",
+        "180": "180 dagen",
+        "365": "1 jaar"
+      }
+    },
+    "stale_action": {
+      "options": {
+        "hide": "Verbergen (aanbevolen)",
+        "remove": "Vergeten (verwijderen)"
       }
     }
   }
