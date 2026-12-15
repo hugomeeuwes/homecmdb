@@ -351,6 +351,7 @@ class CveChecker:
         self._task: asyncio.Task | None = None
         self._last_request = 0.0
         self._retry_not_found = False
+        self._skipped: str | None = None
         self.last_run: str | None = None
         self.last_error: str | None = None
 
@@ -540,6 +541,7 @@ class CveChecker:
         session = async_get_clientsession(self.hass)
         now = dt_util.utcnow()
         self.last_error = None
+        self._skipped = None
         async_dispatcher_send(self.hass, SIGNAL_CVE_UPDATED)
         try:
             await self._lookup_products(session, now)
@@ -551,6 +553,7 @@ class CveChecker:
         except Exception as err:  # noqa: BLE001 - keep what we have
             self.last_error = str(err) or type(err).__name__
             _LOGGER.warning("Vulnerability check incomplete: %s", self.last_error)
+        self.last_error = self.last_error or self._skipped
         current = self.findings()
         for ci_id in current:
             self._data["since"].setdefault(ci_id, now.isoformat())
@@ -577,15 +580,30 @@ class CveChecker:
             url, params=params, headers=headers, timeout=TIMEOUT
         ) as resp:
             nvd = url.startswith("https://services.nvd.nist.gov")
-            if nvd and resp.status in (401, 404) and self.api_key:
-                # The NVD answers an unknown or not yet activated key with 404.
-                raise NvdError(ERROR_API_KEY)
-            if nvd and resp.status in (403, 429, 503):
-                raise NvdError(ERROR_RATE_LIMIT)
+            if nvd and resp.status >= 400:
+                # The NVD explains errors in a "message" header, e.g.
+                # "Invalid apiKey." (with status 404, like a bad request).
+                message = (resp.headers.get("message") or "").strip()
+                if "apikey" in message.lower().replace(" ", ""):
+                    raise NvdError(ERROR_API_KEY)
+                if resp.status in (403, 429, 503):
+                    raise NvdError(ERROR_RATE_LIMIT)
+                endpoint = url.rstrip("/").split("/")[-2]
+                raise NvdError(
+                    f"NVD {endpoint} HTTP {resp.status}: {message or resp.reason}"
+                )
             if resp.status == 404:
                 return {}
             resp.raise_for_status()
             return await resp.json(content_type=None)
+
+    def _soft_error(self, err: NvdError) -> None:
+        """One NVD request failed: skip it, unless the key or limit is the
+        cause (those stop the whole check)."""
+        if str(err) in (ERROR_API_KEY, ERROR_RATE_LIMIT):
+            raise err
+        _LOGGER.warning("NVD request skipped: %s", err)
+        self._skipped = self._skipped or str(err)
 
     async def _lookup_products(
         self, session: aiohttp.ClientSession, now: datetime
@@ -613,9 +631,15 @@ class CveChecker:
             chosen, candidates = None, []
             for term in search_terms(ci.manufacturer, ci.model):
                 terms.append(term)
-                data = await self._get(
-                    session, NVD_CPES, {"keywordSearch": term, "resultsPerPage": 200}
-                )
+                try:
+                    data = await self._get(
+                        session,
+                        NVD_CPES,
+                        {"keywordSearch": term, "resultsPerPage": 200},
+                    )
+                except NvdError as err:
+                    self._soft_error(err)
+                    continue
                 for product in data.get("products", []):
                     cpe = product.get("cpe", {})
                     if cpe.get("deprecated"):
@@ -656,22 +680,28 @@ class CveChecker:
             if not fresh:
                 records: list[dict[str, Any]] = []
                 start = 0
-                while True:
-                    data = await self._get(
-                        session,
-                        NVD_CVES,
-                        {
-                            "virtualMatchString": base,
-                            "noRejected": "",
-                            "startIndex": start,
-                            "resultsPerPage": 2000,
-                        },
-                    )
-                    batch = [v["cve"] for v in data.get("vulnerabilities", [])]
-                    records += batch
-                    start += len(batch)
-                    if not batch or start >= data.get("totalResults", 0):
-                        break
+                try:
+                    while True:
+                        data = await self._get(
+                            session,
+                            NVD_CVES,
+                            {
+                                # Any version; matched locally below.
+                                "virtualMatchString": f"{base}:*:*:*:*:*:*:*:*",
+                                "startIndex": start,
+                                "resultsPerPage": 2000,
+                            },
+                        )
+                        batch = [v["cve"] for v in data.get("vulnerabilities", [])]
+                        records += [
+                            r for r in batch if r.get("vulnStatus") != "Rejected"
+                        ]
+                        start += len(batch)
+                        if not batch or start >= data.get("totalResults", 0):
+                            break
+                except NvdError as err:
+                    self._soft_error(err)
+                    continue
                 product = {
                     "at": now.isoformat(),
                     "records": [
