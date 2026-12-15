@@ -9,6 +9,7 @@ DOMAIN: Final = "homecmdb"
 STORAGE_KEY: Final = f"{DOMAIN}.inventory"
 STORAGE_VERSION: Final = 1
 SAVE_DELAY: Final = 30  # seconds; batches writes (storage profiles come later)
+REBUILD_COOLDOWN: Final = 10  # seconds; batches registry bursts (startup, reloads)
 
 CONF_EXCLUDED_INTEGRATIONS: Final = "excluded_integrations"
 CONF_ROUTER: Final = "router"

@@ -141,7 +141,7 @@ async def test_live_updates_and_removed_devices(hass: HomeAssistant, freezer) ->
     ci = _ci_for(entry, device.id)
 
     dev_reg.async_update_device(device.id, name_by_user="Keukensensor")
-    freezer.tick(5)
+    freezer.tick(11)
     await hass.async_block_till_done()
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -150,7 +150,7 @@ async def test_live_updates_and_removed_devices(hass: HomeAssistant, freezer) ->
     assert entry.runtime_data.cis[ci.ci_id].name == "Keukensensor"
 
     dev_reg.async_remove_device(device.id)
-    freezer.tick(5)
+    freezer.tick(11)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     kept = entry.runtime_data.cis[ci.ci_id]

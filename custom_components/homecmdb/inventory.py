@@ -37,6 +37,7 @@ from .const import (
     DOMAIN,
     HASSIO_SPECIAL,
     INTEGRATION_CLASS_MAP,
+    REBUILD_COOLDOWN,
     REL_CONNECTED_TO,
     SAVE_DELAY,
     SOURCE_HA,
@@ -164,7 +165,7 @@ class InventoryManager:
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
-            cooldown=2,
+            cooldown=REBUILD_COOLDOWN,
             immediate=False,
             function=self._async_rebuild_and_notify,
         )
