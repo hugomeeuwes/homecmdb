@@ -7,6 +7,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 
 from .inventory import InventoryManager
+from .panel import async_register_panel, async_unregister_panel
 from .router import RouterCoordinator, create_adapter, router_config
 from .websocket_api import async_register_websocket_commands
 
@@ -35,6 +36,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
         entry.async_on_unload(coordinator.async_add_listener(_on_router_update))
         await coordinator.async_refresh()
     async_register_websocket_commands(hass)
+    await async_register_panel(hass)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
@@ -51,6 +53,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) ->
     """Unload a config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        async_unregister_panel(hass)
         entry.runtime_data.async_shutdown()
         await entry.runtime_data.async_flush()
     return unloaded
