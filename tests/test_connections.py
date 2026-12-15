@@ -476,3 +476,13 @@ async def test_proxmox_token_without_access(
     assert conn["last_update_success"] is False
     assert "PVEAuditor" in conn["last_error"]
     assert diag["options"]["connections"][0]["token_secret"] == "**REDACTED**"
+
+
+def test_generic_models_not_searched() -> None:
+    """A model like "VM" or "Node" is a kind, not a product."""
+    from custom_components.homecmdb.cve import is_generic_model
+
+    assert is_generic_model("VM") and is_generic_model("Node")
+    assert is_generic_model("Virtual Machine")
+    assert not is_generic_model("Deco M5")
+    assert not is_generic_model(None)
