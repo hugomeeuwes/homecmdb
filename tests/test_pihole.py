@@ -66,9 +66,12 @@ async def test_pihole_without_router(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    ci = next(
-        c for c in entry.runtime_data.cis.values() if c.hostname == "esp-keuken"
-    )
+    cis = entry.runtime_data.cis
+    ci = next(c for c in cis.values() if c.hostname == "esp-keuken")
+    # The Pi-hole itself: an application at the connection's address.
+    app = next(c for c in cis.values() if c.connection == "pihole")
+    assert app.ci_class == "application" and app.ip_addresses == ["192.168.1.2"]
+    assert app.firmware == "v6.1"
     assert ci.ip_addresses == ["192.168.1.50", "2001:db8::50"]
     assert ci.online is True
     calls = [(m, str(u)) for m, u, *_ in aioclient_mock.mock_calls]
@@ -93,3 +96,34 @@ async def test_pihole_wrong_password(
     )
     with pytest.raises(AdapterAuthError):
         await create_connection_adapter(hass, PIHOLE).async_get_data()
+
+
+async def test_pihole_ha_device_gets_address(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The Pi-hole device of its HA integration gets the connection's IP."""
+    from homeassistant.helpers import device_registry as dr
+
+    src = MockConfigEntry(domain="pi_hole")
+    src.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=src.entry_id,
+        identifiers={("pi_hole", "ph")},
+        name="Pi-hole",
+        configuration_url=f"{URL}/admin",
+    )
+    aioclient_mock.post(
+        f"{URL}/api/auth", json={"session": {"valid": True, "sid": None}}
+    )
+    aioclient_mock.get(f"{URL}/api/network/devices", json={"devices": []})
+    aioclient_mock.get(f"{URL}/api/info/version", json={})
+    entry = MockConfigEntry(domain=DOMAIN, options={"connections": [PIHOLE]})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    app = next(
+        c for c in entry.runtime_data.cis.values() if c.ha_device_id == device.id
+    )
+    assert app.ip_addresses == ["192.168.1.2"]
+    assert app.connection == "pihole"
+    assert sum(1 for c in entry.runtime_data.cis.values() if c.connection) == 1
