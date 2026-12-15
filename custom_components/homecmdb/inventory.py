@@ -180,6 +180,25 @@ def capabilities(entries: list[er.RegistryEntry]) -> list[str]:
     return sorted(caps)
 
 
+def device_entry_ids(device: dr.DeviceEntry) -> list[str]:
+    """Config entry ids of a device, primary first.
+
+    Newer Home Assistant versions give a device a single ``config_entry_id``
+    and deprecate ``config_entries``/``primary_config_entry`` (removed in
+    2027.10). Older versions only have the latter.
+    """
+    # Look on the class, so the deprecated attributes are never touched.
+    if hasattr(type(device), "config_entry_id"):
+        entry_id = device.config_entry_id
+        return [entry_id] if entry_id else []
+    entry_ids = list(device.config_entries)
+    primary = device.primary_config_entry
+    if primary in entry_ids:
+        entry_ids.remove(primary)
+        entry_ids.insert(0, primary)
+    return entry_ids
+
+
 @dataclass(slots=True)
 class _Part:
     """One HA device and what was read for it during a rebuild."""
@@ -927,7 +946,7 @@ class InventoryManager(ConnectionMergeMixin):
                     continue
                 host = None
                 if kind == KIND_NODE:
-                    for entry_id in device.config_entries:
+                    for entry_id in device_entry_ids(device):
                         entry = self.hass.config_entries.async_get_entry(entry_id)
                         if entry and entry.domain == DOMAIN_PROXMOX:
                             host = entry.data.get("host")
@@ -1629,11 +1648,7 @@ class InventoryManager(ConnectionMergeMixin):
     def _device_domains(self, device: dr.DeviceEntry) -> list[str]:
         """Integration domains of a device, primary first."""
         domains: list[str] = []
-        entry_ids = list(device.config_entries)
-        if device.primary_config_entry in entry_ids:
-            entry_ids.remove(device.primary_config_entry)
-            entry_ids.insert(0, device.primary_config_entry)
-        for entry_id in entry_ids:
+        for entry_id in device_entry_ids(device):
             entry = self.hass.config_entries.async_get_entry(entry_id)
             if entry and entry.domain not in domains:
                 domains.append(entry.domain)
