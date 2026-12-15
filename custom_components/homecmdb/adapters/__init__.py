@@ -16,6 +16,7 @@ from .base import (
 from .devices import DeviceAdapter, DeviceData
 from .easy_smart import EasySmartSwitchAdapter
 from .opnsense import OPNsenseAdapter
+from .pihole import PiHoleAdapter
 from .proxmox_api import ProxmoxApiAdapter
 
 ADAPTERS: dict[str, type[RouterAdapter]] = {
@@ -25,6 +26,7 @@ ADAPTERS: dict[str, type[RouterAdapter]] = {
 CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     ProxmoxApiAdapter.adapter_type: ProxmoxApiAdapter,
     EasySmartSwitchAdapter.adapter_type: EasySmartSwitchAdapter,
+    PiHoleAdapter.adapter_type: PiHoleAdapter,
 }
 
 __all__ = [

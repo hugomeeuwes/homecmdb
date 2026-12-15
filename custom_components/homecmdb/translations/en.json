@@ -159,6 +159,18 @@
           "offline_grace": "How long a device must be gone before it counts as offline.",
           "conflict_grace": "Routers keep ARP entries up to 20 minutes; shorter can give false conflicts."
         }
+      },
+      "connection_pihole": {
+        "title": "Pi-hole",
+        "description": "For Pi-hole 6 or newer. HomeCMDB reads the network table (devices that ask Pi-hole for DNS, with MAC, IPv4 and IPv6 addresses and host names) and logs out again. Use an app password (Settings, Web interface / API, Configure app password); leave empty if your Pi-hole has no password. Pi-hole has no read-only login.\n\nWith a router connection the router decides whether a device is online; Pi-hole only adds addresses (such as IPv6) and devices the router does not show.",
+        "data": {
+          "url": "Address",
+          "password": "App password",
+          "verify_ssl": "Check certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.2 or https://pi.hole"
+        }
       }
     },
     "error": {
@@ -223,7 +235,8 @@
     "connection_adapter": {
       "options": {
         "proxmox": "Proxmox VE (API token, read only)",
-        "tplink_easy_smart": "TP-Link Easy Smart switch (TL-SG108E, ...)"
+        "tplink_easy_smart": "TP-Link Easy Smart switch (TL-SG108E, ...)",
+        "pihole": "Pi-hole 6 (network table, also IPv6)"
       }
     },
     "rules": {

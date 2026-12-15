@@ -512,6 +512,13 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         self._connection_type = "proxmox"
         return await self.async_step_connection_settings(user_input)
 
+    async def async_step_connection_pihole(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pi-hole login form."""
+        self._connection_type = "pihole"
+        return await self.async_step_connection_settings(user_input)
+
     async def async_step_connection_tplink_easy_smart(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:

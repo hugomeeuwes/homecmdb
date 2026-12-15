@@ -18,9 +18,13 @@ from urllib.parse import urlparse
 import aiohttp
 import voluptuous as vol
 
+from .base import NetworkClient
+
 #: Kinds of device a connection reads (decides how the data is merged).
 KIND_HYPERVISOR = "hypervisor"
 KIND_SWITCH = "switch"
+#: A source of neighbours (MAC + IPv4/IPv6 addresses), like a DNS server.
+KIND_NEIGHBORS = "neighbors"
 
 
 @dataclass(slots=True)
@@ -100,6 +104,8 @@ class DeviceData:
     ports: list[PortInfo] = field(default_factory=list)
     nodes: list[Node] = field(default_factory=list)
     guests: list[Guest] = field(default_factory=list)
+    # Neighbours per MAC (KIND_NEIGHBORS), merged like router clients.
+    clients: dict[str, NetworkClient] = field(default_factory=dict)
     # Rights the credentials have but HomeCMDB does not need.
     excess_privileges: list[str] = field(default_factory=list)
 

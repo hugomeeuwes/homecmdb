@@ -56,6 +56,11 @@ ARP_PATHS = (
     "/api/diagnostics/interface/search_arp",
     "/api/diagnostics/interface/searchArp",
 )
+# IPv6 neighbours (optional: only adds IPv6 addresses to known MACs).
+NDP_PATHS = (
+    "/api/diagnostics/interface/search_ndp",
+    "/api/diagnostics/interface/searchNdp",
+)
 # One entry per DHCP server; the first path that exists is used.
 DHCP_LEASE_PATHS = (
     ("/api/dhcpv4/leases/search_lease", "/api/dhcpv4/leases/searchLease"),
@@ -144,6 +149,7 @@ class OPNsenseAdapter(RouterAdapter):
         checks = (
             ("Lobby: Dashboard", SYSTEM_INFO_PATHS),
             ("Diagnostics: ARP Table", ARP_PATHS),
+            ("Diagnostics: NDP Table (IPv6, optional)", NDP_PATHS),
             *zip(DHCP_LEASE_NAMES, DHCP_LEASE_PATHS, strict=True),
         )
         for label, paths in checks:
@@ -205,9 +211,10 @@ class OPNsenseAdapter(RouterAdapter):
 
         results = await asyncio.gather(
             self._safe_rows(ARP_PATHS),
+            self._safe_rows(NDP_PATHS),
             *(self._safe_rows(paths) for paths in DHCP_LEASE_PATHS),
         )
-        arp_rows, *lease_sets = results
+        arp_rows, ndp_rows, *lease_sets = results
 
         for row in arp_rows:
             if (client := client_for(row.get("mac"))) is None:
@@ -222,6 +229,19 @@ class OPNsenseAdapter(RouterAdapter):
                 # OPNsense lists its own interfaces as permanent entries.
                 own=_truthy(row.get("permanent")),
                 seen_in="arp",
+            )
+
+        # IPv6 neighbours: addresses only. Whether a device is online stays
+        # with ARP and leases (NDP entries linger and include the router's
+        # own link-local addresses).
+        for row in ndp_rows:
+            if (client := client_for(row.get("mac"))) is None:
+                continue
+            client.merge(
+                ip=str(row.get("ip") or "").split("%")[0] or None,
+                vendor=row.get("manufacturer"),
+                interface=row.get("intf_description") or row.get("intf"),
+                seen_in="ndp",
             )
 
         for rows in lease_sets:
