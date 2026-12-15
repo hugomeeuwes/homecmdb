@@ -42,6 +42,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_dismiss)
     websocket_api.async_register_command(hass, ws_problems)
     websocket_api.async_register_command(hass, ws_problem_history)
+    websocket_api.async_register_command(hass, ws_changes)
     websocket_api.async_register_command(hass, ws_ignore_problem)
     websocket_api.async_register_command(hass, ws_unignore_problem)
     websocket_api.async_register_command(hass, ws_delete_exception)
@@ -235,6 +236,33 @@ def ws_problems(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): f"{DOMAIN}/changes",
+        vol.Optional("ci_id"): str,
+        vol.Optional("limit", default=200): vol.All(int, vol.Range(min=1, max=1000)),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_changes(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return what changed per CI (IP, MAC, firmware, room...), newest first."""
+    if (manager := _manager(hass)) is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    log = manager.changes
+    connection.send_result(
+        msg["id"],
+        {
+            "enabled": log.enabled,
+            "days": log.days,
+            "entries": log.as_list(msg.get("ci_id"), msg["limit"]),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): f"{DOMAIN}/problems/history",
         vol.Optional("ci_id"): str,
     }
@@ -410,7 +438,12 @@ def ws_set_overrides(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Change fields of a CI by hand; None or "" goes back to automatic."""
-    _run(hass, connection, msg, lambda m: m.async_set_overrides(msg["ci_id"], msg["values"]))
+    _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.async_set_overrides(msg["ci_id"], msg["values"]),
+    )
 
 
 _RELATION_SCHEMA = {
