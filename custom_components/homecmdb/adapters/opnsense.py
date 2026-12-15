@@ -63,11 +63,22 @@ DHCP_LEASE_PATHS = (
     ("/api/dnsmasq/leases/search",),
 )
 
+DHCP_LEASE_NAMES = (
+    "Status: DHCP leases (ISC)",
+    "Services: DHCP: Kea(v4)",
+    "Services: Dnsmasq DNS/DHCP: Settings",
+)
+
 _VERSION_RE = re.compile(r"OPNsense\s+(\S+?)(?:-\w+)?$")
 
 
 class _NotAvailable(Exception):
     """Endpoint does not exist or the API user may not use it."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        """Keep the HTTP status: 403 = no privilege, 404 = not installed."""
+        super().__init__(message)
+        self.status = status
 
 
 class OPNsenseAdapter(RouterAdapter):
@@ -109,7 +120,7 @@ class OPNsenseAdapter(RouterAdapter):
                 if resp.status == 401:
                     raise AdapterAuthError("OPNsense rejected the API key")
                 if resp.status in (403, 404):
-                    raise _NotAvailable(f"{path}: HTTP {resp.status}")
+                    raise _NotAvailable(f"{path}: HTTP {resp.status}", resp.status)
                 if resp.status != 200:
                     raise AdapterError(f"{path}: HTTP {resp.status}")
                 return await resp.json(content_type=None)
@@ -118,12 +129,31 @@ class OPNsenseAdapter(RouterAdapter):
 
     async def _get_first(self, paths: tuple[str, ...]) -> Any:
         """GET the first of several equivalent paths that exists."""
+        forbidden = False
         for path in paths:
             try:
                 return await self._get(path)
-            except _NotAvailable:
+            except _NotAvailable as err:
+                forbidden = forbidden or err.status == 403
                 continue
-        raise _NotAvailable(paths[0])
+        raise _NotAvailable(paths[0], 403 if forbidden else 404)
+
+    async def async_check_privileges(self) -> dict[str, bool | None]:
+        """Whether each needed privilege works (None = not installed)."""
+        result: dict[str, bool | None] = {}
+        checks = (
+            ("Lobby: Dashboard", SYSTEM_INFO_PATHS),
+            ("Diagnostics: ARP Table", ARP_PATHS),
+            *zip(DHCP_LEASE_NAMES, DHCP_LEASE_PATHS, strict=True),
+        )
+        for label, paths in checks:
+            try:
+                await self._get_first(paths)
+            except _NotAvailable as err:
+                result[label] = False if err.status == 403 else None
+            else:
+                result[label] = True
+        return result
 
     async def async_get_router_info(self) -> RouterInfo:
         """Return the router's identity."""
@@ -189,6 +219,8 @@ class OPNsenseAdapter(RouterAdapter):
                 vendor=row.get("manufacturer"),
                 interface=row.get("intf_description") or row.get("intf"),
                 online=not _truthy(row.get("expired")),
+                # OPNsense lists its own interfaces as permanent entries.
+                own=_truthy(row.get("permanent")),
                 seen_in="arp",
             )
 

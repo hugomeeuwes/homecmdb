@@ -86,6 +86,10 @@ class ConfigurationItem:
     class_reason: str | None = None
     # How the device talks to the network: wifi, ethernet, thread, zigbee, ...
     transport: str | None = None
+    # Data from a device HomeCMDB logs in on (switch ports, ...).
+    connection: str | None = None  # adapter type of that connection
+    ports: list[dict[str, Any]] = field(default_factory=list)  # switch ports
+    switch_port: str | None = None  # "<switch> port 3" (switches with a MAC table)
     # Not seen for longer than the clean-up setting allows (hidden by default).
     stale: bool = False
     # Which source supplied each field; manual values always win.

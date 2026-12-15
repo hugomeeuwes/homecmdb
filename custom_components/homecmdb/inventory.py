@@ -25,6 +25,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .adapters import NetworkClient, NetworkSnapshot, normalize_mac
+from .connection_merge import ConnectionMergeMixin
 from .const import (
     CLASS_APPLICATION,
     CLASS_CLIENT,
@@ -78,6 +79,8 @@ from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 _LOGGER = logging.getLogger(__name__)
 
 SIGNAL_INVENTORY_UPDATED = f"{DOMAIN}_inventory_updated"
+# Record keys of CIs made from a connection's data.
+CONNECTION_RECORD_KEYS = ("connection", "pve_node", "pve_host", "pve_guest", "pci")
 
 # Fields a user may override manually; HA never overwrites these.
 OVERRIDABLE_FIELDS = frozenset(
@@ -236,7 +239,7 @@ def radio_transport(
     return None, None
 
 
-class InventoryManager:
+class InventoryManager(ConnectionMergeMixin):
     """Keeps the CI inventory in sync with the HA registries."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -261,6 +264,8 @@ class InventoryManager:
         self._dirty = False
         self.router: Any = None  # RouterCoordinator when a router is set up
         self.router_ci_id: str | None = None
+        # Connection id -> ConnectionCoordinator (Proxmox VE, switches, ...).
+        self.connections: dict[str, Any] = {}
         self.cve: Any = None  # CveChecker when the vulnerability module is on
         # CI id -> entity with the name of the Thread network it is in.
         self._thread_entities: dict[str, str] = {}
@@ -327,12 +332,19 @@ class InventoryManager:
 
     async def async_scan(self) -> None:
         """Scan now: poll the router (if any), then rebuild and notify."""
+        for coordinator in self.connections.values():
+            await coordinator.async_refresh()
         if self.router is not None:
             # The coordinator listener rebuilds when the poll succeeds.
             await self.router.async_refresh()
             if self.router.last_update_success:
                 return
         await self._async_rebuild_and_notify()
+
+    @callback
+    def async_connection_updated(self) -> None:
+        """A connection has new data: rebuild soon (batched)."""
+        self._debouncer.async_schedule_call()
 
     @callback
     def async_set_network(self, snapshot: NetworkSnapshot | None) -> None:
@@ -493,6 +505,8 @@ class InventoryManager:
                 continue
             if "proxmox_host" in record:
                 continue
+            if any(key in record for key in CONNECTION_RECORD_KEYS):
+                continue  # made from a connection's data (rebuilt each time)
             if record.get("manual"):
                 continue
             if ci_id in self._member_of:
@@ -511,6 +525,7 @@ class InventoryManager:
         self._merge_network(now)
         self._clean_names()
         self._merge_proxmox(dev_reg, now)
+        self._merge_connections(now)
         self._link_home_assistant(dev_reg)
         self._link_extra_interfaces()
         self._link_thread(now)
@@ -1176,6 +1191,8 @@ class InventoryManager:
                 )
 
         self.router_ci_id = router_ci_id
+        if snapshot is not None and router_ci_id is not None:
+            self._fold_router_interfaces(snapshot, clients, ci_by_mac, router_ci_id)
         # Network-only devices, from the snapshot and from earlier runs.
         ci_by_record_mac = {
             rec["mac"]: ci_id for ci_id, rec in self._records.items() if "mac" in rec
@@ -1251,7 +1268,11 @@ class InventoryManager:
             elif ci.online is not True:
                 ci.online = False
                 ci.last_seen = self._records[ci.ci_id].get("last_seen")
-            if router_ci_id and ci.ci_id not in has_parent:
+            if (
+                router_ci_id
+                and ci.ci_id not in has_parent
+                and ci.ci_id != router_ci_id
+            ):
                 self.relationships.append(
                     Relationship(
                         ci.ci_id, router_ci_id, REL_CONNECTED_TO, SOURCE_ROUTER
@@ -1271,6 +1292,50 @@ class InventoryManager:
             if ci.online is None and any(i.kind == "mac" for i in ci.interfaces):
                 ci.online = False
                 ci.last_seen = self._records.get(ci.ci_id, {}).get("last_seen")
+
+    def _fold_router_interfaces(
+        self,
+        snapshot: NetworkSnapshot,
+        clients: dict[str, NetworkClient],
+        ci_by_mac: dict[str, str],
+        router_ci_id: str,
+    ) -> None:
+        """The router's own network cards belong to the router CI.
+
+        Own = what the router marks as its own (permanent ARP entry), or the
+        address of its web interface. A network card with a MAC next to an
+        own one (same prefix, last byte at most NEAR_MAC_DISTANCE apart),
+        that no DHCP lease mentions, is one more port of the same router
+        (multi-port cards have consecutive MACs; a device of the same brand
+        bought together would have a lease).
+        """
+        host = url_host(snapshot.router.configuration_url)
+        own = {
+            mac
+            for mac, c in clients.items()
+            if mac not in ci_by_mac and (c.own or (host and host in c.ips))
+        }
+        if not own:
+            return
+        for mac, client in clients.items():
+            if mac in own or mac in ci_by_mac or "dhcp" in client.seen_in:
+                continue
+            if any(_near_mac(mac, o) for o in own):
+                own.add(mac)
+        router = self.cis[router_ci_id]
+        target = self._records.get(router_ci_id)
+        net_records = {
+            rec["mac"]: rid for rid, rec in self._records.items() if "mac" in rec
+        }
+        for mac in sorted(own):
+            ci_by_mac[mac] = router_ci_id
+            if not any(i.kind == "mac" and i.address == mac for i in router.interfaces):
+                router.interfaces.append(Interface("mac", mac))
+            net_id = net_records.get(mac)
+            if net_id and net_id != router_ci_id and target is not None:
+                # It was a separate item before: keep its history and edits.
+                self._absorb_record(target, self._records.pop(net_id))
+                self.cis.pop(net_id, None)
 
     @staticmethod
     def _network_clients(
@@ -1597,3 +1662,13 @@ class InventoryManager:
     async def async_flush(self) -> None:
         """Write pending changes to disk now."""
         await self._store.async_save(self._data_to_save())
+
+
+def _near_mac(a: str, b: str) -> bool:
+    """Same MAC prefix, last byte at most NEAR_MAC_DISTANCE apart (not equal)."""
+    if a[:-3] != b[:-3]:
+        return False
+    try:
+        return 0 < abs(int(a[-2:], 16) - int(b[-2:], 16)) <= NEAR_MAC_DISTANCE
+    except ValueError:
+        return False

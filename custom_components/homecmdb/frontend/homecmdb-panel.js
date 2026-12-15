@@ -8,6 +8,9 @@ let mapModule = null;
 const loadMap = async () =>
   (mapModule ||= await import(new URL(`./homecmdb-map.js${VERSION}`, import.meta.url).href));
 
+// Rules that are advice, not problems (not counted, shown apart).
+const ADVICE_RULES = new Set(["connect_suggestion"]);
+
 const TEXT = {
   en: {
     title: "HomeCMDB",
@@ -176,6 +179,27 @@ const TEXT = {
     rule_router_privileges: "Router key has more rights than needed",
     desc_router_privileges: "The API key can also read: {privileges}. HomeCMDB only reads; use a separate read-only user (Settings → HomeCMDB → Configure → Router shows how).",
     rule_vulnerability: "Known vulnerabilities",
+    rule_connect_suggestion: "Logging in gives more information",
+    rule_connection_privileges: "Login has more rights than needed",
+    desc_connection_privileges: "The login can also: {privileges}. HomeCMDB only reads; give it a read-only role (Settings → HomeCMDB → Configure → Connections shows how).",
+    connect_proxmox: "Proxmox VE: with a read-only API token HomeCMDB sees the network cards of each VM and container, and which hardware (e.g. network cards) is passed through to them.",
+    connect_tplink_easy_smart: "TP-Link Easy Smart switch: logging in shows model, firmware and which ports have a cable (and at what speed).",
+    connect_opnsense: "OPNsense: as router adapter HomeCMDB reads the ARP table and DHCP leases (IP addresses, online status, unknown devices).",
+    connect_pi_hole: "Pi-hole: the Home Assistant integration shows whether it still handles DNS traffic. If not, it can be cleaned up.",
+    connect_synology: "Synology: the Home Assistant integration shows disks, volumes, temperatures and updates.",
+    connect_openmediavault: "OpenMediaVault: the integration (custom) shows disks, file systems and services.",
+    connect_unifi: "UniFi: the Home Assistant integration shows clients per access point and switch port.",
+    connect_fritzbox: "FRITZ!Box: the Home Assistant integration shows connected devices and the internet connection.",
+    connect_printer: "Printer: the Internet Printing Protocol (IPP) integration shows ink/toner levels and status.",
+    connect_alarm_panel: "Alarm panel: check whether a Home Assistant integration or local API exists for it, keep its firmware up to date and do not expose it to the internet.",
+    connect_setup: "Set up",
+    connect_ignore_hint: "Not useful? Ignore it.",
+    suggestions: "Suggestions ({count})",
+    f_connection_source: "Read via login",
+    f_switch_port: "Switch port",
+    f_ports: "Ports",
+    port_down: "no cable",
+    port_disabled: "off",
     desc_vulnerability: "{count} known vulnerabilities for {cpe}.",
     transport: "Connection",
     all_transports: "All connections",
@@ -402,6 +426,27 @@ const TEXT = {
     rule_router_privileges: "Routersleutel heeft meer rechten dan nodig",
     desc_router_privileges: "De API-sleutel kan ook lezen: {privileges}. HomeCMDB leest alleen; gebruik een aparte gebruiker met alleen leesrechten (Instellingen → HomeCMDB → Configureren → Router legt uit hoe).",
     rule_vulnerability: "Bekende kwetsbaarheden",
+    rule_connect_suggestion: "Inloggen levert meer informatie op",
+    rule_connection_privileges: "Login heeft meer rechten dan nodig",
+    desc_connection_privileges: "De login kan ook: {privileges}. HomeCMDB leest alleen; geef een rol met alleen leesrechten (Instellingen → HomeCMDB → Configureren → Koppelingen legt uit hoe).",
+    connect_proxmox: "Proxmox VE: met een API-token met alleen leesrechten ziet HomeCMDB de netwerkkaarten van elke VM en container, en welke hardware (bijv. netwerkkaarten) aan ze is doorgegeven.",
+    connect_tplink_easy_smart: "TP-Link Easy Smart-switch: inloggen toont model, firmware en op welke poorten een kabel zit (en met welke snelheid).",
+    connect_opnsense: "OPNsense: als routeradapter leest HomeCMDB de ARP-tabel en DHCP-leases (IP-adressen, online-status, onbekende apparaten).",
+    connect_pi_hole: "Pi-hole: de Home Assistant-integratie laat zien of er nog DNS-verkeer doorheen gaat. Zo niet, dan kan hij worden opgeruimd.",
+    connect_synology: "Synology: de Home Assistant-integratie toont schijven, volumes, temperaturen en updates.",
+    connect_openmediavault: "OpenMediaVault: de (custom) integratie toont schijven, bestandssystemen en diensten.",
+    connect_unifi: "UniFi: de Home Assistant-integratie toont clients per access point en switchpoort.",
+    connect_fritzbox: "FRITZ!Box: de Home Assistant-integratie toont verbonden apparaten en de internetverbinding.",
+    connect_printer: "Printer: de integratie Internet Printing Protocol (IPP) toont inkt/toner en status.",
+    connect_alarm_panel: "Alarmpaneel: kijk of er een Home Assistant-integratie of lokale API voor is, houd de firmware actueel en maak hem niet bereikbaar vanaf internet.",
+    connect_setup: "Instellen",
+    connect_ignore_hint: "Niet nuttig? Negeer de suggestie.",
+    suggestions: "Suggesties ({count})",
+    f_connection_source: "Gelezen via login",
+    f_switch_port: "Switchpoort",
+    f_ports: "Poorten",
+    port_down: "geen kabel",
+    port_disabled: "uit",
     desc_vulnerability: "{count} bekende kwetsbaarheden voor {cpe}.",
     transport: "Verbinding",
     all_transports: "Alle verbindingen",
@@ -748,7 +793,9 @@ class HomeCMDBPanel extends HTMLElement {
   }
 
   _openProblemCis() {
-    return new Set(this._problems.filter((p) => p.status === "open").flatMap((p) => p.ci_ids));
+    return new Set(
+      this._problems.filter((p) => p.status === "open" && !ADVICE_RULES.has(p.rule)).flatMap((p) => p.ci_ids),
+    );
   }
 
   // Re-rendering must not throw away what the user is typing in a form.
@@ -777,7 +824,9 @@ class HomeCMDBPanel extends HTMLElement {
     const since = this._relative(p.since);
     const descKey = p.rule === "offline" ? `desc_offline_${p.details.source}` : `desc_${p.rule}`;
     const d = p.details;
-    const desc = TEXT.en[descKey]
+    const desc = p.rule === "connect_suggestion"
+      ? (TEXT.en[`connect_${p.details.target}`] ? this._t(`connect_${p.details.target}`) : p.details.target)
+      : TEXT.en[descKey]
       ? this._t(descKey, {
           since,
           ip: d.ip || "",
@@ -804,6 +853,12 @@ class HomeCMDBPanel extends HTMLElement {
       isUpdate && /^https?:\/\//.test(d.release_url || "")
         ? `<a href="${esc(d.release_url)}" target="_blank" rel="noreferrer">${esc(this._t("release_notes"))}</a>`
         : "";
+    let setup = "";
+    if (p.rule === "connect_suggestion" && p.details.how !== "integration") {
+      setup = `<a href="/config/integrations/integration/homecmdb">${esc(this._t("connect_setup"))}</a>`;
+    } else if (p.rule === "connect_suggestion" && /^[a-z0-9_]+$/.test(p.details.integration || "")) {
+      setup = `<a href="/config/integrations/dashboard/add?domain=${esc(p.details.integration)}">${esc(this._t("connect_setup"))}</a>`;
+    }
     const reason = p.reason ? ` <span class="sub">— ${esc(p.reason)}</span>` : "";
     const hints = p.details.same_device || [];
     const sameDevice = hints.length
@@ -850,7 +905,7 @@ class HomeCMDBPanel extends HTMLElement {
     return `<li class="${p.status === "open" ? "" : "muted"}">
       <div><span class="sev ${esc(p.severity)}">${esc(this._t(`sev_${p.severity}`))}</span>
         <strong>${esc(rule)}</strong>${names ? ` · ${names}` : ""}${status}${reason}</div>
-      ${desc || release ? `<div class="sub">${esc(desc)} ${release}</div>` : ""}
+      ${desc || release || setup ? `<div class="sub">${esc(desc)} ${release}${setup}</div>` : ""}
       ${sameDevice ? `<div class="sub">${esc(sameDevice)}</div>` : ""}
       ${(p.details.clients || [])
         .map((c) => `<div class="sub">${esc(
@@ -871,7 +926,8 @@ class HomeCMDBPanel extends HTMLElement {
     const sorted = [...this._problems].sort(
       (a, b) => order[a.severity] - order[b.severity] || (a.since < b.since ? 1 : -1),
     );
-    const open = sorted.filter((p) => p.status === "open");
+    const advice = sorted.filter((p) => p.status === "open" && ADVICE_RULES.has(p.rule));
+    const open = sorted.filter((p) => p.status === "open" && !ADVICE_RULES.has(p.rule));
     const ignored = sorted.filter((p) => p.status !== "open");
     box.hidden = !sorted.length;
     if (!sorted.length) return;
@@ -888,7 +944,13 @@ class HomeCMDBPanel extends HTMLElement {
           ? `<button class="link" data-action="toggle-ignored">${esc(this._t(this._showIgnored ? "hide_ignored" : "show_ignored"))}</button>`
           : ""
       }
-    </details>`));
+    </details>
+    ${
+      advice.length
+        ? `<details class="advice"><summary>${esc(this._t("suggestions", { count: advice.length }))}</summary>
+            <ul class="problems">${advice.map((p) => this._problemItem(p, true)).join("")}</ul></details>`
+        : ""
+    }`));
   }
 
   _onProblemClick(ev) {
@@ -1448,7 +1510,7 @@ class HomeCMDBPanel extends HTMLElement {
     const severityRank = { error: 3, warning: 2, info: 1 };
     const worst = new Map();
     for (const p of this._problems) {
-      if (p.status !== "open") continue;
+      if (p.status !== "open" || ADVICE_RULES.has(p.rule)) continue;
       for (const id of p.ci_ids) {
         if ((severityRank[p.severity] || 0) > (severityRank[worst.get(id)] || 0)) worst.set(id, p.severity);
       }
@@ -1712,6 +1774,14 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_wifi_network", ci.wifi_network ? (TEXT.en[`net_${ci.wifi_network}`] ? this._t(`net_${ci.wifi_network}`) : ci.wifi_network) : null)}
         ${ap ? `<dt>${esc(this._t("f_access_point"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(ap.ci_id)}">${esc(ap.name)}</button></dd>` : ""}
         ${field("f_interfaces", ci.interfaces.map((i) => `${i.kind}: ${i.address}`))}
+        ${field("f_switch_port", ci.switch_port)}
+        ${field(
+          "f_ports",
+          (ci.ports || []).map(
+            (pt) => `${pt.port}: ${!pt.enabled ? this._t("port_disabled") : pt.link_up ? pt.speed || "up" : this._t("port_down")}`,
+          ),
+        )}
+        ${field("f_connection_source", ci.connection)}
         ${field("col_last_seen", this._absolute(ci.last_seen))}
       </dl>
       ${this._cveSection(ci)}

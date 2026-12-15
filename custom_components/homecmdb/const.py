@@ -15,12 +15,15 @@ CONF_EXCLUDED_INTEGRATIONS: Final = "excluded_integrations"
 CONF_ROUTER: Final = "router"
 CONF_ADAPTER: Final = "adapter"
 ADAPTER_NONE: Final = "none"
+# Other devices HomeCMDB may log in on (Proxmox VE, switches, ...).
+CONF_CONNECTIONS: Final = "connections"
 
 SOURCE_HA: Final = "home_assistant"
 SOURCE_MANUAL: Final = "manual"
 SOURCE_ROUTER: Final = "router"
 SOURCE_WIFI: Final = "wifi"
 SOURCE_GUESS: Final = "guess"  # generic hints: vendor, hostname, MAC type
+SOURCE_CONNECTION: Final = "connection"  # a device HomeCMDB logs in on
 
 # How often HomeCMDB looks by itself (seconds; 0 = only with "Scan now").
 CONF_DISCOVERY_INTERVAL: Final = "discovery_interval"  # router poll + wifi

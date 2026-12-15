@@ -1,0 +1,473 @@
+"""Merge what connections (devices HomeCMDB logs in on) report.
+
+Generic per kind of device, never per network:
+
+* Switch: the CI of the switch (found by MAC, IP or hostname; made when
+  unknown) gets model, firmware and its ports. Switches with a MAC table
+  place each MAC on the port where it is most specific: the port with the
+  fewest MACs (an uplink sees everything behind it).
+* Hypervisor: nodes, guests (VMs, containers) and the physical host form
+  the stack ``guest -> runs_on -> node -> runs_on -> host``. Network items
+  with the MAC of a guest's virtual network card run on that guest. PCI
+  devices passed through to a guest become hardware CIs: part of the host,
+  ``passthrough_to`` the guest. When the guest's own network faces (MACs of
+  what runs on it, minus its virtual cards) are exactly as many as the
+  passed-through network cards, they are paired in order (ports of one
+  card have consecutive MACs and PCI functions).
+"""
+
+from __future__ import annotations
+
+import ipaddress
+from dataclasses import asdict
+from typing import Any
+
+from .adapters.devices import KIND_HYPERVISOR, KIND_SWITCH, DeviceData, Guest
+from .const import (
+    CLASS_CONTAINER,
+    CLASS_HARDWARE,
+    CLASS_HYPERVISOR,
+    CLASS_NETWORK_DEVICE,
+    CLASS_UNKNOWN,
+    CLASS_VIRTUAL_MACHINE,
+    REL_CONNECTED_TO,
+    REL_PART_OF,
+    REL_PASSTHROUGH,
+    REL_RUNS_ON,
+    SOURCE_CONNECTION,
+    SOURCE_GUESS,
+    SOURCE_MANUAL,
+    SOURCE_ROUTER,
+)
+from .models import ConfigurationItem, Interface, Relationship
+from .proxmox import DOMAIN_PROXMOX, host_matches, same_name, url_host
+
+# Fields a connection may fill in (never over a manual value).
+_IDENTITY = ("manufacturer", "model", "firmware", "hardware_version")
+
+
+def _ip_only(address: str | None) -> str | None:
+    """ "192.168.100.2/24" -> "192.168.100.2"; None when not an IP."""
+    if not address:
+        return None
+    try:
+        return str(ipaddress.ip_interface(address.strip()).ip)
+    except ValueError:
+        return None
+
+
+class ConnectionMergeMixin:
+    """Part of InventoryManager: merging connection data."""
+
+    cis: dict[str, ConfigurationItem]
+    relationships: list[Relationship]
+    _records: dict[str, dict[str, Any]]
+    connections: dict[str, Any]
+
+    def _merge_connections(self, now: str) -> None:
+        """Merge the latest data of every connection."""
+        switches: list[tuple[ConfigurationItem, DeviceData]] = []
+        for conn_id, coordinator in sorted(self.connections.items()):
+            data: DeviceData | None = coordinator.data
+            if data is None:
+                continue
+            if data.kind == KIND_SWITCH:
+                ci = self._connection_ci(conn_id, data, CLASS_NETWORK_DEVICE, now)
+                ci.ports = [
+                    {k: v for k, v in asdict(p).items() if k != "macs"}
+                    for p in data.ports
+                ]
+                switches.append((ci, data))
+            elif data.kind == KIND_HYPERVISOR:
+                self._merge_hypervisor(conn_id, data, now)
+        if switches:
+            self._place_on_switch_ports(switches)
+
+    # --- Finding and making CIs -------------------------------------------
+
+    def _find_device_ci(
+        self, host: str | None, mac: str | None, exclude: set[str] | None = None
+    ) -> ConfigurationItem | None:
+        """The CI of a device by MAC, then by address or hostname."""
+        exclude = exclude or set()
+        candidates = sorted(
+            (c for c in self.cis.values() if c.ci_id not in exclude),
+            key=lambda c: (not c.present_in_ha, not c.present_in_network),
+        )
+        if mac:
+            for ci in candidates:
+                if any(i.kind == "mac" and i.address == mac for i in ci.interfaces):
+                    return ci
+        if host:
+            for ci in candidates:
+                if host_matches(host, ci.ip_addresses, ci.hostname):
+                    return ci
+            for ci in candidates:
+                if url_host(ci.configuration_url) == host:
+                    return ci
+        return None
+
+    def _record_ci(
+        self, key: str, value: str, values: dict[str, Any], now: str, **extra: Any
+    ) -> ConfigurationItem:
+        """The CI of a record made by a connection (made once, kept)."""
+        record_id = next(
+            (i for i, r in self._records.items() if r.get(key) == value), None
+        ) or self._new_record(now, **{key: value})
+        record = self._records[record_id]
+        sources = {k: SOURCE_CONNECTION for k, v in values.items() if v}
+        self._apply_overrides(record, values, sources)
+        ci = self.cis[record_id] = ConfigurationItem(
+            ci_id=record_id,
+            first_seen=record["first_seen"],
+            present_in_ha=False,
+            sources=sources,
+            **values,
+            **extra,
+        )
+        return ci
+
+    def _connection_ci(
+        self, conn_id: str, data: DeviceData, ci_class: str, now: str
+    ) -> ConfigurationItem:
+        """The CI of the device a connection logs in on (enriched or made)."""
+        ci = self._find_device_ci(data.host, data.mac)
+        if ci is None:
+            values: dict[str, Any] = {
+                "name": data.name,
+                "ci_class": ci_class,
+                **{k: getattr(data, k) for k in _IDENTITY},
+            }
+            ci = self._record_ci(
+                "connection",
+                conn_id,
+                values,
+                now,
+                ip_addresses=[data.host] if _ip_only(data.host) else [],
+                interfaces=[Interface("mac", data.mac)] if data.mac else [],
+            )
+        else:
+            for key in _IDENTITY:
+                val = getattr(data, key)
+                if val and ci.sources.get(key) != SOURCE_MANUAL:
+                    setattr(ci, key, val)
+                    ci.sources[key] = SOURCE_CONNECTION
+            if ci.ci_class == CLASS_UNKNOWN or ci.sources.get("ci_class") in (
+                SOURCE_GUESS,
+                SOURCE_ROUTER,
+            ):
+                ci.ci_class = ci_class
+                ci.sources["ci_class"] = SOURCE_CONNECTION
+                ci.class_reason = None
+            # Made before the device was known on the network: fold it in.
+            old = next(
+                (
+                    i
+                    for i, r in self._records.items()
+                    if r.get("connection") == conn_id and i != ci.ci_id
+                ),
+                None,
+            )
+            target = self._records.get(ci.ci_id)
+            if old is not None and target is not None:
+                self._absorb_record(target, self._records.pop(old))
+                self.cis.pop(old, None)
+        ci.connection = self.connections[conn_id].adapter.adapter_type
+        return ci
+
+    # --- Switches -----------------------------------------------------------
+
+    def _place_on_switch_ports(
+        self, switches: list[tuple[ConfigurationItem, DeviceData]]
+    ) -> None:
+        """Link CIs to the switch port where their MAC is most specific."""
+        best: dict[str, tuple[int, ConfigurationItem, str]] = {}
+        switch_ids = {ci.ci_id for ci, _ in switches}
+        for switch, data in switches:
+            for port in data.ports:
+                for mac in port.macs:
+                    count = len(port.macs)
+                    if mac not in best or count < best[mac][0]:
+                        best[mac] = (count, switch, port.port)
+        if not best:
+            return
+        ci_by_mac = {
+            i.address: ci.ci_id
+            for ci in self.cis.values()
+            for i in ci.interfaces
+            if i.kind == "mac"
+        }
+        wifi_linked = {
+            r.from_ci
+            for r in self.relationships
+            if r.type == REL_CONNECTED_TO and r.source == "wifi"
+        }
+        placed: dict[str, str] = {}
+        for mac, (_, switch, port) in best.items():
+            ci_id = ci_by_mac.get(mac)
+            if (
+                ci_id is None
+                or ci_id == switch.ci_id
+                or ci_id in wifi_linked
+                or ci_id in placed
+            ):
+                continue
+            placed[ci_id] = switch.ci_id
+            self.cis[ci_id].switch_port = f"{switch.name} · {port}"
+        # A switch placed on another switch is not also behind the router.
+        self.relationships = [
+            r
+            for r in self.relationships
+            if not (
+                r.type == REL_CONNECTED_TO
+                and r.from_ci in placed
+                and r.source in (SOURCE_ROUTER, "home_assistant")
+            )
+        ]
+        for ci_id, switch_id in placed.items():
+            if ci_id in switch_ids and self._is_ancestor(ci_id, switch_id):
+                continue
+            self.relationships.append(
+                Relationship(ci_id, switch_id, REL_CONNECTED_TO, SOURCE_CONNECTION)
+            )
+
+    def _is_ancestor(self, ancestor: str, ci_id: str) -> bool:
+        """Whether ``ancestor`` is upstream of ``ci_id`` (avoids loops)."""
+        seen: set[str] = set()
+        todo = [ci_id]
+        while todo:
+            current = todo.pop()
+            if current == ancestor:
+                return True
+            if current in seen:
+                continue
+            seen.add(current)
+            todo.extend(
+                r.to_ci
+                for r in self.relationships
+                if r.from_ci == current and r.type == REL_CONNECTED_TO
+            )
+        return False
+
+    # --- Hypervisors ----------------------------------------------------------
+
+    def _merge_hypervisor(self, conn_id: str, data: DeviceData, now: str) -> None:
+        """Nodes, guests, host hardware and passthrough from a hypervisor."""
+        runs_on = {
+            r.from_ci: r.to_ci for r in self.relationships if r.type == REL_RUNS_ON
+        }
+        ha_cis = [
+            ci
+            for ci in self.cis.values()
+            if ci.present_in_ha and DOMAIN_PROXMOX in ci.integrations
+        ]
+        node_ci: dict[str, ConfigurationItem] = {}
+        host_ci: dict[str, ConfigurationItem] = {}
+        for node in data.nodes:
+            ci = next(
+                (
+                    c
+                    for c in ha_cis
+                    if c.ci_class == CLASS_HYPERVISOR and same_name(c.name, node.name)
+                ),
+                None,
+            ) or self._record_ci(
+                "pve_node",
+                f"{conn_id}/{node.name}",
+                {
+                    "name": node.name,
+                    "ci_class": CLASS_HYPERVISOR,
+                    "manufacturer": data.manufacturer,
+                    "model": data.model,
+                },
+                now,
+            )
+            if data.firmware and ci.sources.get("firmware") != SOURCE_MANUAL:
+                ci.firmware = data.firmware
+                ci.sources["firmware"] = SOURCE_CONNECTION
+            ci.connection = self.connections[conn_id].adapter.adapter_type
+            if node.online is not None and not ci.present_in_ha:
+                ci.online = node.online
+            node_ci[node.name] = ci
+            # The physical machine: what the node already runs on, or the
+            # network item with one of the node's addresses.
+            addresses = [a for nic in node.nics if (a := _ip_only(nic.address))]
+            if len(data.nodes) == 1 and data.host:
+                addresses.append(data.host)
+            host = self.cis.get(runs_on.get(ci.ci_id, ""))
+            if host is None:
+                for address in addresses:
+                    host = self._find_device_ci(address, None, exclude={ci.ci_id})
+                    if host is not None:
+                        break
+            if host is None:
+                host = self._record_ci(
+                    "pve_host",
+                    f"{conn_id}/{node.name}",
+                    {"name": f"{node.name} (host)", "ci_class": CLASS_HARDWARE},
+                    now,
+                    ip_addresses=addresses[:1],
+                )
+            elif host.ci_class == CLASS_UNKNOWN or host.sources.get("ci_class") in (
+                SOURCE_GUESS,
+            ):
+                host.ci_class = CLASS_HARDWARE
+                host.sources["ci_class"] = SOURCE_CONNECTION
+                host.class_reason = None
+            host_ci[node.name] = host
+            if runs_on.get(ci.ci_id) != host.ci_id:
+                self._set_runs_on(ci.ci_id, host.ci_id, runs_on)
+
+        guest_ci: dict[str, ConfigurationItem] = {}
+        ha_guests = [
+            c for c in ha_cis if c.ci_class in (CLASS_VIRTUAL_MACHINE, CLASS_CONTAINER)
+        ]
+        for guest in data.guests:
+            node = node_ci.get(guest.node)
+            ci = next((c for c in ha_guests if same_name(c.name, guest.name)), None)
+            if ci is None:
+                ci = self._record_ci(
+                    "pve_guest",
+                    f"{conn_id}/{guest.guest_id}",
+                    {
+                        "name": guest.name,
+                        "ci_class": CLASS_VIRTUAL_MACHINE
+                        if guest.kind == "vm"
+                        else CLASS_CONTAINER,
+                    },
+                    now,
+                    online=guest.running,
+                )
+            ci.connection = self.connections[conn_id].adapter.adapter_type
+            guest_ci[guest.guest_id] = ci
+            if node is not None and runs_on.get(ci.ci_id) != node.ci_id:
+                self._set_runs_on(ci.ci_id, node.ci_id, runs_on)
+            self._link_guest_macs(guest, ci, runs_on)
+
+        # What the network or HA knows under a guest's name runs on it
+        # (when the Proxmox VE integration in HA did not link it already).
+        skip = {c.ci_id for c in node_ci.values()} | {c.ci_id for c in host_ci.values()}
+        for ci in list(self.cis.values()):
+            if (
+                ci.ci_id in runs_on
+                or ci.ci_id in skip
+                or ci.ci_class
+                in (CLASS_HYPERVISOR, CLASS_VIRTUAL_MACHINE, CLASS_CONTAINER)
+            ):
+                continue
+            for gci in guest_ci.values():
+                if same_name(gci.name, ci.name) or same_name(gci.name, ci.hostname):
+                    self._set_runs_on(ci.ci_id, gci.ci_id, runs_on)
+                    break
+
+        for guest in data.guests:
+            host = host_ci.get(guest.node)
+            if guest.passthrough and host is not None:
+                self._merge_passthrough(
+                    conn_id, guest, guest_ci[guest.guest_id], host, runs_on, now
+                )
+
+    def _set_runs_on(self, from_ci: str, to_ci: str, runs_on: dict[str, str]) -> None:
+        """Make ``from_ci`` run on ``to_ci`` (replacing a guessed parent)."""
+        if from_ci == to_ci or self._runs_on_chain(to_ci, from_ci, runs_on):
+            return
+        self.relationships = [
+            r
+            for r in self.relationships
+            if not (
+                r.from_ci == from_ci
+                and r.type == REL_RUNS_ON
+                and r.source != SOURCE_MANUAL
+            )
+        ]
+        self.relationships.append(
+            Relationship(from_ci, to_ci, REL_RUNS_ON, SOURCE_CONNECTION)
+        )
+        runs_on[from_ci] = to_ci
+
+    @staticmethod
+    def _runs_on_chain(start: str, target: str, runs_on: dict[str, str]) -> bool:
+        """Whether ``target`` is on the runs_on chain below ``start``."""
+        seen: set[str] = set()
+        current: str | None = start
+        while current is not None and current not in seen:
+            if current == target:
+                return True
+            seen.add(current)
+            current = runs_on.get(current)
+        return False
+
+    def _link_guest_macs(
+        self, guest: Guest, guest_ci: ConfigurationItem, runs_on: dict[str, str]
+    ) -> None:
+        """What the network knows under a guest's virtual MAC runs on it."""
+        macs = set(guest.macs)
+        if not macs:
+            return
+        for ci in list(self.cis.values()):
+            if ci.ci_id == guest_ci.ci_id or ci.ci_class in (
+                CLASS_HYPERVISOR,
+                CLASS_VIRTUAL_MACHINE,
+                CLASS_CONTAINER,
+            ):
+                continue
+            if runs_on.get(ci.ci_id) != guest_ci.ci_id and any(
+                i.kind == "mac" and i.address in macs for i in ci.interfaces
+            ):
+                self._set_runs_on(ci.ci_id, guest_ci.ci_id, runs_on)
+
+    def _merge_passthrough(
+        self,
+        conn_id: str,
+        guest: Guest,
+        guest_ci: ConfigurationItem,
+        host: ConfigurationItem,
+        runs_on: dict[str, str],
+        now: str,
+    ) -> None:
+        """Passed-through PCI devices: part of the host, given to the guest."""
+        nics: list[ConfigurationItem] = []
+        for dev in sorted(guest.passthrough, key=lambda d: d.pci_id):
+            label = dev.device or ("Network card" if dev.is_network else "PCI device")
+            ci = self._record_ci(
+                "pci",
+                f"{conn_id}/{guest.node}/{dev.pci_id}",
+                {
+                    "name": f"{label} ({dev.pci_id})",
+                    "ci_class": CLASS_HARDWARE,
+                    "manufacturer": dev.vendor,
+                    "model": dev.device,
+                },
+                now,
+                interfaces=[Interface("pci", dev.pci_id)],
+                area=host.area,
+                floor=host.floor,
+            )
+            ci.connection = self.connections[conn_id].adapter.adapter_type
+            self.relationships.append(
+                Relationship(ci.ci_id, host.ci_id, REL_PART_OF, SOURCE_CONNECTION)
+            )
+            self.relationships.append(
+                Relationship(
+                    ci.ci_id, guest_ci.ci_id, REL_PASSTHROUGH, SOURCE_CONNECTION
+                )
+            )
+            if dev.is_network:
+                nics.append(ci)
+        if not nics:
+            return
+        virtual = set(guest.macs)
+        faces = sorted(
+            {
+                i.address
+                for ci_id, parent in runs_on.items()
+                if parent == guest_ci.ci_id and (ci := self.cis.get(ci_id))
+                for i in ci.interfaces
+                if i.kind == "mac" and i.address not in virtual
+            }
+        )
+        if len(faces) == len(nics):
+            for nic, mac in zip(nics, faces, strict=True):
+                # Shown on the card; the MAC itself stays with the system
+                # that uses it (its IP, online state and problems).
+                nic.interfaces.append(Interface("mac_in_guest", mac))

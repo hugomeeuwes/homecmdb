@@ -17,6 +17,7 @@
         "menu_options": {
           "sources": "Bronnen voor de inventaris",
           "router": "Router",
+          "connections": "Koppelingen (inloggen op apparaten)",
           "schedule": "Scanfrequentie",
           "cleanup": "Opruimen van oude items",
           "modules": "Extra modules (internet)"
@@ -86,11 +87,67 @@
         "data_description": {
           "nvd_api_key": "Zonder sleutel is de NVD beperkt tot 5 verzoeken per 30 seconden; de eerste controle duurt dan langer. Een gratis sleutel vraag je aan op nvd.nist.gov/developers/request-an-api-key."
         }
+      },
+      "router_check": {
+        "title": "Rechtentest",
+        "description": "De verbinding werkt. Resultaat per recht (✅ werkt, ❌ ontbreekt, ➖ niet nodig: die DHCP-server is niet geïnstalleerd, of een andere is leesbaar):\n\n{checks}\n\nMeer rechten dan nodig: {excess}\n\nVoeg ontbrekende rechten toe in OPNsense (System > Access > Users > de gebruiker > Effective Privileges) en zet 'Toch opslaan' uit om opnieuw te testen.",
+        "data": {
+          "save_anyway": "Toch opslaan"
+        }
+      },
+      "connections": {
+        "title": "Koppelingen",
+        "description": "Sommige apparaten vertellen meer als HomeCMDB mag inloggen (alleen lezen): een hypervisor zijn virtuele machines, netwerkkaarten en doorgegeven hardware; een switch zijn poorten.\n\nIngesteld:\n{current}\n\nVoorgesteld (ook zichtbaar in het paneel):\n{suggestions}",
+        "menu_options": {
+          "connection_add": "Koppeling toevoegen",
+          "connection_remove": "Koppelingen verwijderen"
+        }
+      },
+      "connection_add": {
+        "title": "Koppeling toevoegen",
+        "data": {
+          "adapter": "Soort apparaat"
+        }
+      },
+      "connection_proxmox": {
+        "title": "Proxmox VE",
+        "description": "Gebruik een API-token met alleen leesrechten:\n1. Datacenter > Permissions > Users > Add: gebruiker 'homecmdb', realm 'Proxmox VE authentication server' (pve). Wachtwoord is niet nodig.\n2. Datacenter > Permissions > API Tokens > Add: gebruiker homecmdb@pve, token-id bijv. 'homecmdb'. Laat 'Privilege Separation' aan. Kopieer het secret (wordt één keer getoond).\n3. Datacenter > Permissions > Add > API Token Permission: pad '/', token homecmdb@pve!homecmdb, rol 'PVEAuditor', Propagate aan.\n\nPVEAuditor kan alleen lezen (.Audit-rechten). Kan het token meer, dan meldt HomeCMDB dat.",
+        "data": {
+          "url": "Adres",
+          "token_id": "Token-ID",
+          "token_secret": "Secret",
+          "verify_ssl": "SSL-certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld https://192.168.100.2:8006 (poort 8006 wordt aangevuld als die ontbreekt).",
+          "token_id": "gebruiker@realm!tokenid, bijvoorbeeld homecmdb@pve!homecmdb",
+          "verify_ssl": "Laat uit voor het standaard zelfondertekende certificaat van Proxmox."
+        }
+      },
+      "connection_tplink_easy_smart": {
+        "title": "TP-Link Easy Smart-switch",
+        "description": "Voor TL-SG105E, TL-SG108E, TL-SG116E, TL-SG1016DE en vergelijkbare. Deze switches hebben geen gebruiker met alleen leesrechten; HomeCMDB logt in met het admin-account, leest de systeempagina en de poortstatus en logt meteen weer uit (de switch staat één sessie tegelijk toe).\n\nDeze switches laten niet zien welk apparaat op welke poort zit; HomeCMDB toont per poort of er een kabel in zit en met welke snelheid. Koppel apparaten in het paneel met de hand aan de switch.\n\nDe webinterface gebruikt gewoon HTTP: het wachtwoord gaat onversleuteld over je netwerk.",
+        "data": {
+          "url": "Adres",
+          "username": "Gebruikersnaam",
+          "password": "Wachtwoord"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.30"
+        }
+      },
+      "connection_remove": {
+        "title": "Koppelingen verwijderen",
+        "data": {
+          "connections": "Te verwijderen koppelingen"
+        }
       }
     },
     "error": {
       "cannot_connect": "Kan geen verbinding maken met de router.",
-      "invalid_auth": "De router weigert de API-sleutel of de gebruiker mist rechten."
+      "invalid_auth": "De router weigert de API-sleutel of de gebruiker mist rechten.",
+      "invalid_auth_device": "Het apparaat weigerde de login of de gebruiker heeft te weinig rechten.",
+      "cannot_connect_device": "Kan geen verbinding maken met het apparaat."
     }
   },
   "entity": {
@@ -138,6 +195,12 @@
       "options": {
         "hide": "Verbergen (aanbevolen)",
         "remove": "Vergeten (verwijderen)"
+      }
+    },
+    "connection_adapter": {
+      "options": {
+        "proxmox": "Proxmox VE (API-token, alleen lezen)",
+        "tplink_easy_smart": "TP-Link Easy Smart-switch (TL-SG108E, ...)"
       }
     }
   }

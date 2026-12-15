@@ -65,6 +65,8 @@ class NetworkClient:
     # IPs backed by live evidence (non-expired ARP entry, online lease). None
     # when the source cannot tell; then all ips count while online.
     active_ips: list[str] | None = None
+    # An interface of the router itself (e.g. a permanent ARP entry).
+    own: bool = False
 
     def merge(
         self,
@@ -75,6 +77,7 @@ class NetworkClient:
         interface: str | None = None,
         online: bool = False,
         static_lease: bool = False,
+        own: bool = False,
         seen_in: str,
     ) -> None:
         """Add what one source says about this client."""
@@ -89,6 +92,7 @@ class NetworkClient:
         self.interface = self.interface or interface or None
         self.online = self.online or online
         self.static_lease = self.static_lease or static_lease
+        self.own = self.own or own
         if seen_in not in self.seen_in:
             self.seen_in.append(seen_in)
 
@@ -135,6 +139,12 @@ class RouterAdapter(ABC):
         extra rights they found, so HomeCMDB can advise a read-only user.
         """
         return []
+
+    async def async_check_privileges(self) -> dict[str, bool | None]:
+        """Each privilege HomeCMDB needs: True = works, False = missing,
+        None = not applicable (e.g. that DHCP server is not installed).
+        Adapters that cannot tell return an empty dict."""
+        return {}
 
     async def async_get_snapshot(self) -> NetworkSnapshot:
         """Return router info and clients in one go."""

@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import HomeCMDBConfigEntry
 from .const import DOMAIN
 from .inventory import SIGNAL_INVENTORY_UPDATED
-from .problems import SIGNAL_PROBLEMS_UPDATED
+from .problems import ADVICE_RULES, SIGNAL_PROBLEMS_UPDATED
 
 MAX_CARD_PROBLEMS = 25
 _SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
@@ -88,7 +88,9 @@ class OpenProblemCountSensor(_HomeCMDBSensor):
         """Open problems for the dashboard card (most severe first)."""
         cis = self._manager.cis
         open_problems = [
-            p for p in self._manager.problems.problems.values() if p.status == "open"
+            p
+            for p in self._manager.problems.problems.values()
+            if p.status == "open" and p.rule not in ADVICE_RULES
         ]
         open_problems.sort(
             key=lambda p: (_SEVERITY_ORDER.get(p.severity, 9), p.since), reverse=False

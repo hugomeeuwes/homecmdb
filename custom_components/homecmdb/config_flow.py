@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import voluptuous as vol
@@ -18,11 +19,13 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .adapters import ADAPTERS, AdapterAuthError, AdapterError
+from .adapters import ADAPTERS, CONNECTION_ADAPTERS, AdapterAuthError, AdapterError
+from .connections import create_connection_adapter
 from .const import (
     ADAPTER_NONE,
     CONF_ADAPTER,
     CONF_CHECK_INTERVAL,
+    CONF_CONNECTIONS,
     CONF_CVE_ENABLED,
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
@@ -67,6 +70,9 @@ class HomeCMDBOptionsFlow(OptionsFlow):
     def __init__(self) -> None:
         """Initialise the flow."""
         self._adapter_type: str | None = None
+        self._connection_type: str | None = None
+        self._router_config: dict[str, Any] | None = None
+        self._router_report: dict[str, Any] = {}
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -74,7 +80,14 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         """Show the options menu."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["sources", "router", "schedule", "cleanup", "modules"],
+            menu_options=[
+                "sources",
+                "router",
+                "connections",
+                "schedule",
+                "cleanup",
+                "modules",
+            ],
         )
 
     def _save(self, **changes: Any) -> ConfigFlowResult:
@@ -246,14 +259,21 @@ class HomeCMDBOptionsFlow(OptionsFlow):
 
         if user_input is not None:
             config = {CONF_ADAPTER: self._adapter_type, **user_input}
+            adapter = create_adapter(self.hass, config)
             try:
-                await create_adapter(self.hass, config).async_get_router_info()
+                await adapter.async_get_router_info()
+                checks = await adapter.async_check_privileges()
+                excess = await adapter.async_excess_privileges()
             except AdapterAuthError:
                 errors["base"] = "invalid_auth"
             except AdapterError:
                 errors["base"] = "cannot_connect"
             else:
-                return self._save(**{CONF_ROUTER: config})
+                self._router_config = config
+                self._router_report = _privilege_report(checks, excess)
+                if self._router_report["ok"] and not excess:
+                    return self._save(**{CONF_ROUTER: config})
+                return await self.async_step_router_check()
             defaults = user_input
 
         return self.async_show_form(
@@ -262,3 +282,227 @@ class HomeCMDBOptionsFlow(OptionsFlow):
             description_placeholders={"adapter": adapter_cls.name},
             errors=errors,
         )
+
+    async def async_step_router_check(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Result of the privilege test; save anyway or go back."""
+        assert self._router_config is not None
+        if user_input is not None:
+            if user_input.get("save_anyway"):
+                return self._save(**{CONF_ROUTER: self._router_config})
+            return await self.async_step_router_settings()
+        report = self._router_report
+        return self.async_show_form(
+            step_id="router_check",
+            data_schema=vol.Schema(
+                {vol.Required("save_anyway", default=report["ok"]): bool}
+            ),
+            description_placeholders={
+                "checks": report["text"],
+                "excess": report["excess"],
+            },
+        )
+
+    # --- Connections (devices HomeCMDB may log in on) ----------------------
+
+    def _connections(self) -> list[dict[str, Any]]:
+        return list(self.config_entry.options.get(CONF_CONNECTIONS) or [])
+
+    def _suggestions(self) -> list[dict[str, Any]]:
+        """Open connection suggestions with names and addresses."""
+        manager = getattr(self.config_entry, "runtime_data", None)
+        problems = getattr(manager, "problems", None)
+        if problems is None:
+            return []
+        out: list[dict[str, Any]] = []
+        for problem in problems.problems.values():
+            if problem.rule != "connect_suggestion" or problem.status != "open":
+                continue
+            cis = [manager.cis[c] for c in problem.ci_ids if c in manager.cis]
+            out.append(
+                {
+                    **problem.details,
+                    "names": [c.name for c in cis],
+                    "ips": [ip for c in cis for ip in c.ip_addresses[:1]],
+                }
+            )
+        return sorted(out, key=lambda s: (s["how"], s["target"]))
+
+    async def async_step_connections(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Overview of connections and suggestions; add or remove."""
+        current = [
+            f"- {CONNECTION_ADAPTERS[c['adapter']].name}: {c.get('url', '')}"
+            for c in self._connections()
+            if c.get("adapter") in CONNECTION_ADAPTERS
+        ]
+        suggested = [
+            f"- {', '.join(s['names'][:3])}"
+            + (f" ({', '.join(s['ips'][:3])})" if s["ips"] else "")
+            + f": {_how_text(s)}"
+            for s in self._suggestions()
+        ]
+        options = ["connection_add"]
+        if current:
+            options.append("connection_remove")
+        return self.async_show_menu(
+            step_id="connections",
+            menu_options=options,
+            description_placeholders={
+                "current": "\n".join(current) or "-",
+                "suggestions": "\n".join(suggested) or "-",
+            },
+        )
+
+    async def async_step_connection_add(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the kind of device."""
+        if user_input is not None:
+            self._connection_type = user_input[CONF_ADAPTER]
+            return await self.async_step_connection_settings()
+        return self.async_show_form(
+            step_id="connection_add",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_ADAPTER): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(CONNECTION_ADAPTERS),
+                            translation_key="connection_adapter",
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_connection_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Login of the device; tested (read once) before saving."""
+        assert self._connection_type is not None
+        adapter_cls = CONNECTION_ADAPTERS[self._connection_type]
+        errors: dict[str, str] = {}
+        defaults: dict[str, Any] = {}
+        # Pre-fill the address of a suggested device of this kind.
+        taken = {c.get("url") for c in self._connections()}
+        for sug in self._suggestions():
+            if sug.get("adapter") == self._connection_type:
+                ip = next((i for i in sug["ips"] if i not in taken), None)
+                if ip:
+                    defaults["url"] = ip
+                    break
+        if user_input is not None:
+            config = {
+                "id": uuid.uuid4().hex[:8],
+                CONF_ADAPTER: self._connection_type,
+                **user_input,
+            }
+            try:
+                await create_connection_adapter(self.hass, config).async_get_data()
+            except AdapterAuthError:
+                errors["base"] = "invalid_auth_device"
+            except AdapterError:
+                errors["base"] = "cannot_connect_device"
+            else:
+                return self._save(**{CONF_CONNECTIONS: [*self._connections(), config]})
+            defaults = user_input
+        return self.async_show_form(
+            step_id=f"connection_{self._connection_type}",
+            data_schema=adapter_cls.options_schema(defaults),
+            errors=errors,
+        )
+
+    async def async_step_connection_proxmox(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Proxmox VE login form (own step for its help text)."""
+        self._connection_type = "proxmox"
+        return await self.async_step_connection_settings(user_input)
+
+    async def async_step_connection_tplink_easy_smart(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """TP-Link Easy Smart switch login form."""
+        self._connection_type = "tplink_easy_smart"
+        return await self.async_step_connection_settings(user_input)
+
+    async def async_step_connection_remove(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Remove connections."""
+        connections = self._connections()
+        if user_input is not None:
+            drop = set(user_input.get(CONF_CONNECTIONS) or [])
+            return self._save(
+                **{
+                    CONF_CONNECTIONS: [
+                        c for c in connections if c.get("id") not in drop
+                    ]
+                }
+            )
+        return self.async_show_form(
+            step_id="connection_remove",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_CONNECTIONS, default=[]): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": c["id"],
+                                    "label": f"{CONNECTION_ADAPTERS[c['adapter']].name}"
+                                    f" {c.get('url', '')}"
+                                    if c.get("adapter") in CONNECTION_ADAPTERS
+                                    else c["id"],
+                                }
+                                for c in connections
+                                if c.get("id")
+                            ],
+                            multiple=True,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
+
+
+def _how_text(suggestion: dict[str, Any]) -> str:
+    """Short, language-neutral hint of what to set up."""
+    if suggestion.get("how") == "connection":
+        return CONNECTION_ADAPTERS[suggestion["adapter"]].name
+    if suggestion.get("how") == "router":
+        return f"Router: {ADAPTERS[suggestion['adapter']].name}"
+    if suggestion.get("integration"):
+        return f"Home Assistant: {suggestion['integration']}"
+    return suggestion.get("target", "")
+
+
+def _privilege_report(
+    checks: dict[str, bool | None], excess: list[str]
+) -> dict[str, Any]:
+    """Text per privilege (✅ works, ❌ missing, ➖ not installed) and verdict.
+
+    A DHCP server that is not installed is fine; at least the dashboard,
+    the ARP table and one DHCP server that is installed must be readable.
+    """
+    dhcp = {k: v for k, v in checks.items() if "DHCP" in k}
+    dhcp_used = any(dhcp.values())
+    lines = []
+    for label, ok in checks.items():
+        if ok:
+            mark = "✅"
+        elif label in dhcp and (dhcp_used or ok is None):
+            mark = "➖"  # another DHCP server is readable / not installed
+        else:
+            mark = "❌"
+        lines.append(f"{mark} {label}")
+    core_ok = all(v for k, v in checks.items() if k not in dhcp)
+    dhcp_ok = not dhcp or dhcp_used or all(v is None for v in dhcp.values())
+    return {
+        "ok": core_ok and dhcp_ok,
+        "text": "\n".join(lines) or "-",
+        "excess": ", ".join(excess) or "-",
+    }

@@ -14,6 +14,11 @@ Fixed rules look at the inventory and report problems:
   problem says so, so it can be solved by merging the CIs.
 * ``update_available``: a Home Assistant update entity of the CI (firmware,
   app/add-on, operating system) reports a newer version.
+* ``connect_suggestion`` (info): a device where logging in would tell more
+  (a HomeCMDB connection, the router adapter or a Home Assistant
+  integration); see suggestions.py. Not counted as an open problem.
+* ``connection_privileges`` (info): the login of a connection can do more
+  than read.
 
 A problem can be ignored once (until it goes away by itself) or with an
 exception for one CI and one rule (optionally until a date). An update can
@@ -45,12 +50,14 @@ from .const import (
     CLASS_CLIENT,
     CLASS_UNKNOWN,
     CONF_CHECK_INTERVAL,
+    CONF_CONNECTIONS,
     DOMAIN,
     SOURCE_GUESS,
     scan_interval,
 )
 from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
 from .models import ConfigurationItem
+from .suggestions import find_suggestions
 
 SIGNAL_PROBLEMS_UPDATED = f"{DOMAIN}_problems_updated"
 EVENT_PROBLEM_OPENED = f"{DOMAIN}_problem_opened"
@@ -65,6 +72,10 @@ RULE_IP_CONFLICT = "ip_conflict"
 RULE_UPDATE = "update_available"
 RULE_ROUTER_PRIVILEGES = "router_privileges"
 RULE_VULNERABILITY = "vulnerability"
+RULE_CONNECT = "connect_suggestion"
+RULE_CONNECTION_PRIVILEGES = "connection_privileges"
+#: Rules that are advice, not problems (not counted, not on the card).
+ADVICE_RULES = frozenset({RULE_CONNECT})
 RULES = (
     RULE_OFFLINE,
     RULE_NEW_DEVICE,
@@ -72,6 +83,8 @@ RULES = (
     RULE_UPDATE,
     RULE_ROUTER_PRIVILEGES,
     RULE_VULNERABILITY,
+    RULE_CONNECT,
+    RULE_CONNECTION_PRIVILEGES,
 )
 
 SEVERITY_INFO = "info"
@@ -185,6 +198,8 @@ class ProblemManager:
             *self._check_updates(cis),
             *self._check_router_privileges(),
             *self._check_vulnerabilities(cis),
+            *self._check_connection_privileges(),
+            *self._check_suggestions(cis),
         ):
             old = self.problems.get(problem.key)
             if old is not None:
@@ -207,7 +222,11 @@ class ProblemManager:
             self._save()
 
         for key, problem in found.items():
-            if key not in self.problems and problem.status == STATUS_OPEN:
+            if (
+                key not in self.problems
+                and problem.status == STATUS_OPEN
+                and problem.rule not in ADVICE_RULES
+            ):
                 self.hass.bus.async_fire(
                     EVENT_PROBLEM_OPENED,
                     {
@@ -419,6 +438,64 @@ class ProblemManager:
             )
         ]
 
+    def _check_connection_privileges(self) -> list[Problem]:
+        """A connection's login can do more than read."""
+        problems: list[Problem] = []
+        for conn_id, coordinator in self.inventory.connections.items():
+            data = coordinator.data
+            if data is None or not data.excess_privileges:
+                continue
+            ci_id = next(
+                (
+                    ci.ci_id
+                    for ci in self.inventory.cis.values()
+                    if ci.connection == coordinator.adapter.adapter_type
+                    and ci.ci_class in ("hypervisor", "network_device")
+                ),
+                None,
+            )
+            if ci_id is None:
+                continue
+            problems.append(
+                Problem(
+                    key=f"{RULE_CONNECTION_PRIVILEGES}:{conn_id}",
+                    rule=RULE_CONNECTION_PRIVILEGES,
+                    severity=SEVERITY_INFO,
+                    ci_ids=[ci_id],
+                    since=self._baseline,
+                    details={
+                        "adapter": coordinator.adapter.adapter_type,
+                        "privileges": list(data.excess_privileges)[:10],
+                    },
+                )
+            )
+        return problems
+
+    def _check_suggestions(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+        """Devices where logging in would give more information."""
+        router = self.inventory.router
+        found = find_suggestions(
+            self.hass,
+            cis,
+            router_adapter=router.adapter.adapter_type if router else None,
+            connections=list(
+                self.inventory.entry.options.get(CONF_CONNECTIONS) or []
+            ),
+        )
+        return [
+            Problem(
+                key=f"{RULE_CONNECT}:{item['key']}",
+                rule=RULE_CONNECT,
+                severity=SEVERITY_INFO,
+                ci_ids=item["ci_ids"],
+                since=self._baseline,
+                details={
+                    k: item[k] for k in ("target", "how", "adapter", "integration")
+                },
+            )
+            for item in found
+        ]
+
     def _check_vulnerabilities(
         self, cis: dict[str, ConfigurationItem]
     ) -> list[Problem]:
@@ -547,7 +624,11 @@ class ProblemManager:
     @property
     def open_count(self) -> int:
         """Number of problems that are not ignored."""
-        return sum(1 for p in self.problems.values() if p.status == STATUS_OPEN)
+        return sum(
+            1
+            for p in self.problems.values()
+            if p.status == STATUS_OPEN and p.rule not in ADVICE_RULES
+        )
 
     def as_dict(self) -> dict[str, Any]:
         """Problems and exceptions for the panel."""

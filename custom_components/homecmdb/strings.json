@@ -17,6 +17,7 @@
         "menu_options": {
           "sources": "Inventory sources",
           "router": "Router",
+          "connections": "Connections (log in on devices)",
           "schedule": "Scan schedule",
           "cleanup": "Clean up old items",
           "modules": "Extra modules (internet)"
@@ -86,11 +87,67 @@
         "data_description": {
           "nvd_api_key": "Without a key the NVD allows 5 requests per 30 seconds, so the first check takes longer. Request a free key at nvd.nist.gov/developers/request-an-api-key."
         }
+      },
+      "router_check": {
+        "title": "Privilege test",
+        "description": "The connection works. Result per privilege (✅ works, ❌ missing, ➖ not needed: that DHCP server is not installed, or another one is readable):\n\n{checks}\n\nMore rights than needed: {excess}\n\nAdd missing privileges in OPNsense (System > Access > Users > the user > Effective Privileges) and turn 'Save anyway' off to test again.",
+        "data": {
+          "save_anyway": "Save anyway"
+        }
+      },
+      "connections": {
+        "title": "Connections",
+        "description": "Some devices tell more when HomeCMDB may log in (read only): a hypervisor its virtual machines, network cards and passed-through hardware; a switch its ports.\n\nConfigured:\n{current}\n\nSuggested (also shown in the panel):\n{suggestions}",
+        "menu_options": {
+          "connection_add": "Add a connection",
+          "connection_remove": "Remove connections"
+        }
+      },
+      "connection_add": {
+        "title": "Add a connection",
+        "data": {
+          "adapter": "Kind of device"
+        }
+      },
+      "connection_proxmox": {
+        "title": "Proxmox VE",
+        "description": "Use an API token with read-only rights:\n1. Datacenter > Permissions > Users > Add: user 'homecmdb', realm 'Proxmox VE authentication server' (pve). No password needed.\n2. Datacenter > Permissions > API Tokens > Add: user homecmdb@pve, token id e.g. 'homecmdb'. Leave 'Privilege Separation' on. Copy the secret (shown once).\n3. Datacenter > Permissions > Add > API Token Permission: path '/', token homecmdb@pve!homecmdb, role 'PVEAuditor', Propagate on.\n\nPVEAuditor can only read (.Audit rights). If the token can do more, HomeCMDB reports it.",
+        "data": {
+          "url": "Address",
+          "token_id": "Token ID",
+          "token_secret": "Secret",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example https://192.168.100.2:8006 (port 8006 is added when missing).",
+          "token_id": "user@realm!tokenid, for example homecmdb@pve!homecmdb",
+          "verify_ssl": "Leave off for Proxmox's default self-signed certificate."
+        }
+      },
+      "connection_tplink_easy_smart": {
+        "title": "TP-Link Easy Smart switch",
+        "description": "For TL-SG105E, TL-SG108E, TL-SG116E, TL-SG1016DE and similar. These switches have no read-only user, so HomeCMDB logs in with the admin account, reads the system page and the port status, and logs out right away (the switch allows one session at a time).\n\nThese switches do not show which device is on which port; HomeCMDB shows per port whether a cable is connected and at what speed. Link devices to the switch by hand in the panel.\n\nThe web interface uses plain HTTP: the password crosses your network unencrypted.",
+        "data": {
+          "url": "Address",
+          "username": "User name",
+          "password": "Password"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.30"
+        }
+      },
+      "connection_remove": {
+        "title": "Remove connections",
+        "data": {
+          "connections": "Connections to remove"
+        }
       }
     },
     "error": {
       "cannot_connect": "Could not connect to the router.",
-      "invalid_auth": "The router rejected the API key or the user lacks privileges."
+      "invalid_auth": "The router rejected the API key or the user lacks privileges.",
+      "invalid_auth_device": "The device rejected the login or the user lacks rights.",
+      "cannot_connect_device": "Could not connect to the device."
     }
   },
   "entity": {
@@ -138,6 +195,12 @@
       "options": {
         "hide": "Hide (recommended)",
         "remove": "Forget (delete)"
+      }
+    },
+    "connection_adapter": {
+      "options": {
+        "proxmox": "Proxmox VE (API token, read only)",
+        "tplink_easy_smart": "TP-Link Easy Smart switch (TL-SG108E, ...)"
       }
     }
   }
