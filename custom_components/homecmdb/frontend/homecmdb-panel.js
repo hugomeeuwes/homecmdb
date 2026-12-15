@@ -60,6 +60,17 @@ const TEXT = {
     count: "{shown} of {total} items",
     mode_list: "List",
     mode_map: "Map",
+    mode_batteries: "Batteries",
+    bat_level: "Battery",
+    bat_type: "Type",
+    bat_changed: "Changed",
+    bat_none: "No devices with a battery in this selection.",
+    bat_unknown: "unknown",
+    bat_low_flag: "low",
+    bat_ok_flag: "ok",
+    bat_threshold: "Warning at {threshold}% or lower (Settings → HomeCMDB → Configure → Problem rules).",
+    rule_battery_low: "Battery low",
+    desc_battery_low: "{level}{type}",
     map_relayout: "Rearrange",
     map_system: "System",
     map_all_systems: "All systems",
@@ -333,6 +344,17 @@ const TEXT = {
     count: "{shown} van {total} items",
     mode_list: "Lijst",
     mode_map: "Kaart",
+    mode_batteries: "Batterijen",
+    bat_level: "Batterij",
+    bat_type: "Type",
+    bat_changed: "Gewijzigd",
+    bat_none: "Geen apparaten met een batterij in deze selectie.",
+    bat_unknown: "onbekend",
+    bat_low_flag: "laag",
+    bat_ok_flag: "ok",
+    bat_threshold: "Waarschuwing bij {threshold}% of lager (Instellingen → HomeCMDB → Configureren → Probleemregels).",
+    rule_battery_low: "Batterij bijna leeg",
+    desc_battery_low: "{level}{type}",
     map_relayout: "Opnieuw indelen",
     map_system: "Systeem",
     map_all_systems: "Alle systemen",
@@ -773,6 +795,8 @@ class HomeCMDBPanel extends HTMLElement {
       });
       this._problems = problems?.problems || [];
       this._exceptions = problems?.exceptions || [];
+      this._batteries = problems?.batteries || [];
+      this._batteryThreshold = problems?.battery_threshold ?? 20;
       this._cis = data.cis;
       this._byId = new Map(data.cis.map((ci) => [ci.ci_id, ci]));
       this._relations = data.relationships;
@@ -912,6 +936,8 @@ class HomeCMDBPanel extends HTMLElement {
           name: d.name || "",
           host: d.host || "",
           error: d.error || "",
+          level: d.level != null ? `${d.level}%` : this._t("bat_low_flag"),
+          type: d.battery_type ? ` (${d.battery_type})` : "",
         })
       : "";
     const isUpdate = p.rule === "update_available";
@@ -1229,8 +1255,9 @@ class HomeCMDBPanel extends HTMLElement {
       </div>
       <div class="toolbar">
         <div class="seg" id="mode">
-          <button data-mode="list" class="${f.mode === "map" ? "" : "on"}">${esc(this._t("mode_list"))}</button>
+          <button data-mode="list" class="${f.mode === "list" ? "on" : ""}">${esc(this._t("mode_list"))}</button>
           <button data-mode="map" class="${f.mode === "map" ? "on" : ""}">${esc(this._t("mode_map"))}</button>
+          <button data-mode="batteries" class="${f.mode === "batteries" ? "on" : ""}">${esc(this._t("mode_batteries"))}</button>
         </div>
         <input id="search" type="search" placeholder="${esc(this._t("search"))}" value="${esc(f.search)}">
         <label>${esc(this._t("view"))}
@@ -1562,6 +1589,10 @@ class HomeCMDBPanel extends HTMLElement {
       this._renderMap(rows);
       return;
     }
+    if (f.mode === "batteries") {
+      this._renderBatteries(rows);
+      return;
+    }
     if (!rows.length) {
       body.innerHTML = `<tr><td class="empty" colspan="8">${esc(this._t("empty"))}</td></tr>`;
       return;
@@ -1581,6 +1612,64 @@ class HomeCMDBPanel extends HTMLElement {
           <td class="nowrap"><span class="dot ${status}"></span>${esc(this._t(status))}</td>
           <td class="wide">${esc(this._relative(ci.last_seen))}</td>
           <td class="wide">${this._sourceBadges(source)}</td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  _batteryText(ciId) {
+    const b = (this._batteries || []).find((x) => x.ci_id === ciId);
+    if (!b) return null;
+    const value = b.level != null ? `${b.level}%` : b.low != null ? this._t(b.low ? "bat_low_flag" : "bat_ok_flag") : this._t("bat_unknown");
+    return b.battery_type ? `${value} (${b.battery_type})` : value;
+  }
+
+  // Battery overview: the batteries of the CIs that the filters show,
+  // emptiest first.
+  _renderBatteries(rows) {
+    const root = this.shadowRoot;
+    const shown = new Set(rows.map((ci) => ci.ci_id));
+    const items = (this._batteries || []).filter((b) => shown.has(b.ci_id));
+    const threshold = this._batteryThreshold;
+    root.getElementById("head").innerHTML = [
+      ["col_name", ""],
+      ["bat_level", ""],
+      ["bat_type", "wide"],
+      ["col_area", "wide"],
+      ["bat_changed", "wide"],
+    ]
+      .map(([label, cls]) => `<th class="${cls}">${esc(this._t(label))}</th>`)
+      .join("");
+    root.getElementById("count").textContent = this._t("count", {
+      shown: items.length,
+      total: this._cis.length,
+    });
+    const body = root.getElementById("rows");
+    if (!items.length) {
+      body.innerHTML = `<tr><td class="empty" colspan="5">${esc(this._t("bat_none"))}</td></tr>`;
+      return;
+    }
+    const note = `<tr><td class="sub" colspan="5">${esc(this._t("bat_threshold", { threshold }))}</td></tr>`;
+    body.innerHTML = note + items
+      .map((b) => {
+        const ci = this._byId.get(b.ci_id);
+        const level = b.level;
+        const state =
+          level != null
+            ? level <= threshold / 4 ? "error" : level <= threshold ? "warn" : "ok"
+            : b.low ? "warn" : b.low === false ? "ok" : "unknown";
+        const text =
+          level != null ? `${level}%` : b.low != null ? this._t(b.low ? "bat_low_flag" : "bat_ok_flag") : this._t("bat_unknown");
+        const bar =
+          level != null
+            ? `<span class="bat-bar"><span class="bat-fill ${state}" style="width:${Math.max(0, Math.min(100, level))}%"></span></span>`
+            : `<span class="dot ${state === "ok" ? "online" : state === "unknown" ? "unknown" : "offline"}"></span>`;
+        return `<tr data-ci="${esc(b.ci_id)}" class="${b.ci_id === this._selected ? "selected" : ""}">
+          <td class="name">${esc(ci?.name || b.ci_id)}</td>
+          <td class="nowrap">${bar} <span class="bat-text ${state}">${esc(text)}</span></td>
+          <td class="wide">${esc(b.battery_type || "")}</td>
+          <td class="wide">${esc(ci?.area || "")}</td>
+          <td class="wide">${esc(this._relative(b.last_changed))}</td>
         </tr>`;
       })
       .join("");
@@ -1958,6 +2047,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_model", ci.model, "model")}
         ${field("f_firmware", ci.firmware, "firmware")}
         ${field("f_hardware_version", ci.hardware_version, "hardware_version")}
+        ${field("bat_level", this._batteryText(ci.ci_id))}
         ${field("f_serial_number", ci.serial_number, "serial_number")}
         ${field("f_area", ci.area, "area")}
         ${field("f_floor", ci.floor)}
@@ -2131,6 +2221,12 @@ const STYLE = `
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
   .dot.online { background: var(--success-color, #43a047); }
   .dot.offline { background: var(--error-color, #db4437); }
+  .bat-bar { display: inline-block; width: 64px; height: 8px; border-radius: 4px; background: rgba(127, 127, 127, 0.2); vertical-align: middle; overflow: hidden; }
+  .bat-fill { display: block; height: 100%; background: var(--success-color, #43a047); }
+  .bat-fill.warn { background: var(--warning-color, #ffa600); }
+  .bat-fill.error { background: var(--error-color, #db4437); }
+  .bat-text.warn { color: var(--warning-color, #ffa600); }
+  .bat-text.error { color: var(--error-color, #db4437); }
   .dot.unknown { background: var(--disabled-text-color, #9e9e9e); }
   .badge {
     display: inline-block;

@@ -54,6 +54,9 @@ CONF_HISTORY_DAYS: Final = "history_days"  # 0 = keep no history
 DEFAULT_OFFLINE_GRACE: Final = 15
 DEFAULT_CONFLICT_GRACE: Final = 20
 DEFAULT_HISTORY_DAYS: Final = 90
+CONF_BATTERY_THRESHOLD: Final = "battery_threshold"  # percent
+DEFAULT_BATTERY_THRESHOLD: Final = 20
+BATTERY_THRESHOLD_CHOICES: Final = (5, 10, 15, 20, 25, 30, 40, 50)
 GRACE_CHOICES: Final = (0, 5, 10, 15, 20, 30, 60, 120, 240, 720, 1440)
 HISTORY_DAY_CHOICES: Final = (0, 7, 30, 90, 180, 365)
 
