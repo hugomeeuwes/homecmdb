@@ -430,16 +430,25 @@ class InventoryManager:
         self.relationships = self._build_relationships(dev_reg, ci_by_device)
         self.wifi = read_wifi(self.hass, excluded)
         self._merge_network(now)
+        self._clean_names()
         self._merge_proxmox(dev_reg, now)
         self._link_home_assistant(dev_reg)
         self._link_extra_interfaces()
         self._merge_manual()
         self._add_manual_relations()
+        self._clean_names()
         if self._dirty:
             # Only structural changes are saved right away; last_seen and
             # similar volatile data is written on shutdown (storage-friendly).
             self._dirty = False
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    def _clean_names(self) -> None:
+        """Drop control characters and extra spaces that some devices send
+        (e.g. a form feed in a mesh node's name)."""
+        for ci in self.cis.values():
+            if ci.name and (clean := " ".join(ci.name.split())) != ci.name:
+                ci.name = clean or ci.ci_id
 
     def _group_id(
         self, members: list[str], parts: dict[str, _Part], used: set[str]

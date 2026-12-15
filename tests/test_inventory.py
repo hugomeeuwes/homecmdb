@@ -257,3 +257,25 @@ async def test_home_assistant_machine_links(hass: HomeAssistant) -> None:
     assert (ci[stick.id], "connected_to", ci[host.id]) in rels
     assert (ci[coord.id], "connected_to", ci[stick.id]) in rels
     assert (ci[bulb.id], "connected_to", ci[coord.id]) in rels
+
+
+async def test_names_are_cleaned(hass: HomeAssistant) -> None:
+    """Control characters and extra spaces are removed from names."""
+    from homeassistant.helpers import device_registry as dr
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.homecmdb.const import DOMAIN
+
+    src = MockConfigEntry(domain="esphome")
+    src.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=src.entry_id,
+        identifiers={("esphome", "n")},
+        name="  \f\fgarden  node\n",
+    )
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ci = next(c for c in entry.runtime_data.cis.values() if c.ha_device_id == device.id)
+    assert ci.name == "garden node"
