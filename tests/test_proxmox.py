@@ -124,8 +124,7 @@ async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
         config_entry_id=pve.entry_id,
         identifiers={("proxmoxve", f"{pve.entry_id}_vm_101")},
         name="NAS",
-        model="VM",
-        via_device=("proxmoxve", f"{pve.entry_id}_node_node/pve"),
+        model="VM",  # no via_device: some versions do not link guests
     )
     server = dev_reg.async_get_or_create(
         config_entry_id=omv.entry_id,
@@ -142,6 +141,8 @@ async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
     assert manager.cis[by_device[server.id]].ci_class == "hardware"
     rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
     assert (by_device[server.id], "runs_on", by_device[vm.id]) in rels
+    node_ci = next(c.ci_id for c in manager.cis.values() if c.name == "pve")
+    assert (by_device[vm.id], "runs_on", node_ci) in rels
 
     # The router knows the VM by another name, at the web interface's IP.
     from custom_components.homecmdb.adapters import (

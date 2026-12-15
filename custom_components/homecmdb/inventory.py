@@ -57,7 +57,9 @@ from .models import ConfigurationItem, Interface, Member, Relationship, Suggesti
 from .proxmox import (
     DOMAIN_PROXMOX,
     KIND_CLASS,
+    KIND_CONTAINER,
     KIND_NODE,
+    KIND_VM,
     SOURCE_PROXMOX,
     ProxmoxDevice,
     host_matches,
@@ -768,6 +770,13 @@ class InventoryManager:
             parent = by_device.get(p.device.via_device_id or "")
             if p.kind != KIND_NODE and parent and parent.kind == KIND_NODE:
                 guest_rel[p.ci_id] = parent.ci_id
+        # Some versions of the integration do not link guests to their node;
+        # with a single node there is no doubt where they run.
+        nodes = [p for p in found if p.kind == KIND_NODE]
+        if len(nodes) == 1:
+            for p in found:
+                if p.kind in (KIND_VM, KIND_CONTAINER) and p.ci_id not in guest_rel:
+                    guest_rel[p.ci_id] = nodes[0].ci_id
         self.relationships = [
             r
             for r in self.relationships
