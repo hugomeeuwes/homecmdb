@@ -324,3 +324,35 @@ async def test_router_is_its_ha_device(hass: HomeAssistant) -> None:
     rels = {(r.from_ci, r.to_ci) for r in manager.relationships}
     client_ci = next(c for c in manager.cis.values() if "192.168.1.9" in c.ip_addresses)
     assert (client_ci.ci_id, router.ci_id) in rels
+
+
+async def test_second_network_card_is_part_of_machine(hass: HomeAssistant) -> None:
+    """ "box" and "box-wifi" with MACs one apart: the card is part of the box."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    clients = [
+        NetworkClient(
+            "02:00:00:00:00:10", ["192.168.1.5"], hostname="box", online=True
+        ),
+        NetworkClient(
+            "02:00:00:00:00:11", ["192.168.1.6"], hostname="box-wifi", online=True
+        ),
+        NetworkClient(
+            "02:00:00:00:00:12", ["192.168.1.7"], hostname="other", online=True
+        ),
+    ]
+    manager.async_set_network(
+        NetworkSnapshot(
+            router=RouterInfo(name="r"), clients={c.mac: c for c in clients}
+        )
+    )
+    by_host = {c.hostname: c.ci_id for c in manager.cis.values() if c.hostname}
+    rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
+    assert (by_host["box-wifi"], "part_of", by_host["box"]) in rels
+    assert not any(
+        f == by_host["other"] and t == "part_of"
+        for f, t, _ in [(r[0], r[1], r[2]) for r in rels]
+    )

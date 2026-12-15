@@ -65,7 +65,7 @@ from .proxmox import (
     same_name,
     url_host,
 )
-from .reconcile import Fragment, pair, reconcile
+from .reconcile import NEAR_MAC_DISTANCE, Fragment, pair, reconcile
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
 _LOGGER = logging.getLogger(__name__)
@@ -372,6 +372,7 @@ class InventoryManager:
                         ci_id=ci_id,
                         name=record.get("hostname") or "",
                         manufacturer=record.get("vendor"),
+                        connections={("mac", record["mac"])},
                         network_only=True,
                     )
                 )
@@ -431,6 +432,7 @@ class InventoryManager:
         self._merge_network(now)
         self._merge_proxmox(dev_reg, now)
         self._link_home_assistant(dev_reg)
+        self._link_extra_interfaces()
         self._merge_manual()
         self._add_manual_relations()
         if self._dirty:
@@ -1152,6 +1154,38 @@ class InventoryManager:
             Relationship(child, ap_id, REL_CONNECTED_TO, SOURCE_WIFI)
             for child, ap_id in parent.items()
         ]
+
+    def _link_extra_interfaces(self) -> None:
+        """A second network card the router lists as its own device.
+
+        Two network-only items with nearly the same MAC whose hostnames are
+        "name" and "name-<something>" (e.g. "nas" and "nas-wifi") are one
+        machine: the second becomes part of the first. Both clues are needed;
+        consecutive MACs alone also happen for devices bought together.
+        """
+        by_prefix: dict[str, list[tuple[int, ConfigurationItem]]] = {}
+        for ci in self.cis.values():
+            if ci.ha_device_id or not ci.hostname:
+                continue
+            for iface in ci.interfaces:
+                if iface.kind == "mac" and len(mac := iface.address.lower()) == 17:
+                    try:
+                        last = int(mac[-2:], 16)
+                    except ValueError:
+                        continue
+                    by_prefix.setdefault(mac[:-3], []).append((last, ci))
+        for bucket in by_prefix.values():
+            for last_a, a in bucket:
+                for last_b, b in bucket:
+                    if (
+                        a is not b
+                        and 0 < abs(last_a - last_b) <= NEAR_MAC_DISTANCE
+                        and b.hostname.lower().startswith(f"{a.hostname.lower()}-")
+                    ):
+                        # Its own link (e.g. to an access point) stays true.
+                        self.relationships.append(
+                            Relationship(b.ci_id, a.ci_id, REL_PART_OF, SOURCE_ROUTER)
+                        )
 
     def _ha_ci_for_url(self, url: str | None) -> ConfigurationItem | None:
         """The one present HA CI whose web interface has this URL's host."""

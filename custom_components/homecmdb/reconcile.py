@@ -22,6 +22,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 REASON_MANUAL = "manual"
+#: Last-octet distance at which two MACs may belong to one device.
+NEAR_MAC_DISTANCE = 3
 
 _MAC_RE = re.compile(r"^[0-9a-f]{2}([:\-]?[0-9a-f]{2}){5}$")
 _UUID_RE = re.compile(
@@ -232,7 +234,30 @@ def reconcile(
                 if short in long_:
                     pairs.add((a, b))
 
+    # Nearly the same MAC (one network card of a device next to another, e.g.
+    # wired and wifi): only a suggestion, because devices bought together can
+    # have consecutive MACs too. Both may not be network-only (a merge needs a
+    # Home Assistant device).
+    by_prefix: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    for i, frag in enumerate(candidates):
+        for kind, value in frag.connections:
+            if kind == "mac" and (mac := _norm_mac(value)):
+                by_prefix[mac[:-3]].append((int(mac[-2:], 16), i))
+    near_pairs: set[tuple[int, int]] = set()
+    for bucket in by_prefix.values():
+        for n, (last_a, a) in enumerate(bucket):
+            for last_b, b in bucket[n + 1 :]:
+                if a != b and 0 < abs(last_a - last_b) <= NEAR_MAC_DISTANCE:
+                    near_pairs.add((min(a, b), max(a, b)))
+
     suggestions: dict[tuple[str, str], tuple[str, str, str]] = {}
+    for i, j in sorted(near_pairs):
+        a, b = candidates[i], candidates[j]
+        if pair(a.ci_id, b.ci_id) in splits or (a.network_only and b.network_only):
+            continue
+        ga, gb = groups.find(a.ci_id), groups.find(b.ci_id)
+        if ga != gb and pair(ga, gb) not in suggestions:
+            suggestions[pair(ga, gb)] = (a.ci_id, b.ci_id, "near_mac")
     for i, j in sorted(pairs):
         a, b = candidates[i], candidates[j]
         if pair(a.ci_id, b.ci_id) in splits:
