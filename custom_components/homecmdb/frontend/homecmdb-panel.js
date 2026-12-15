@@ -1155,6 +1155,7 @@ class HomeCMDBPanel extends HTMLElement {
 
   _setFilter(key, value) {
     this._filters[key] = value;
+    this._map?.invalidate();
     this._saveFilters();
     this._renderTable();
   }
