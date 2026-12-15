@@ -23,7 +23,9 @@ from .adapters import ADAPTERS, CONNECTION_ADAPTERS, AdapterAuthError, AdapterEr
 from .connections import create_connection_adapter
 from .const import (
     ADAPTER_NONE,
+    BATTERY_THRESHOLD_CHOICES,
     CONF_ADAPTER,
+    CONF_BATTERY_THRESHOLD,
     CONF_CHECK_INTERVAL,
     CONF_CONFLICT_GRACE,
     CONF_CONNECTIONS,
@@ -40,6 +42,7 @@ from .const import (
     CONF_STALE_ACTION,
     CONF_STALE_DAYS,
     CONF_WIFI_ENABLED,
+    DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_OFFLINE_GRACE,
@@ -215,6 +218,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     CONF_RULES_DISABLED: [r for r in RULES if r not in enabled],
                     CONF_OFFLINE_GRACE: int(user_input[CONF_OFFLINE_GRACE]),
                     CONF_CONFLICT_GRACE: int(user_input[CONF_CONFLICT_GRACE]),
+                    CONF_BATTERY_THRESHOLD: int(user_input[CONF_BATTERY_THRESHOLD]),
                     CONF_HISTORY_DAYS: int(user_input[CONF_HISTORY_DAYS]),
                 }
             )
@@ -246,7 +250,9 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     ),
                     vol.Required(
                         CONF_OFFLINE_GRACE,
-                        default=str(options.get(CONF_OFFLINE_GRACE, DEFAULT_OFFLINE_GRACE)),
+                        default=str(
+                            options.get(CONF_OFFLINE_GRACE, DEFAULT_OFFLINE_GRACE)
+                        ),
                     ): choice(GRACE_CHOICES, "grace"),
                     vol.Required(
                         CONF_CONFLICT_GRACE,
@@ -255,8 +261,18 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                         ),
                     ): choice(GRACE_CHOICES, "grace"),
                     vol.Required(
+                        CONF_BATTERY_THRESHOLD,
+                        default=str(
+                            options.get(
+                                CONF_BATTERY_THRESHOLD, DEFAULT_BATTERY_THRESHOLD
+                            )
+                        ),
+                    ): choice(BATTERY_THRESHOLD_CHOICES, "battery_threshold"),
+                    vol.Required(
                         CONF_HISTORY_DAYS,
-                        default=str(options.get(CONF_HISTORY_DAYS, DEFAULT_HISTORY_DAYS)),
+                        default=str(
+                            options.get(CONF_HISTORY_DAYS, DEFAULT_HISTORY_DAYS)
+                        ),
                     ): choice(HISTORY_DAY_CHOICES, "history_days"),
                 }
             ),

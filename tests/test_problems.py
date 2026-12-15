@@ -399,3 +399,45 @@ async def test_history_and_rule_settings(
     manager.problems.async_evaluate()
     assert not manager.problems.problems
     assert not manager.problems.history.enabled
+
+
+async def test_battery_low(hass: HomeAssistant) -> None:
+    """Battery sensors of any integration are listed; low ones are problems."""
+    manager = await _setup(hass)
+    ent_reg = er.async_get(hass)
+    full = _esp_device(hass, MAC_A, "Full")
+    empty = _esp_device(hass, MAC_B, "Empty")
+    flag = _esp_device(hass, "00:11:22:00:00:03", "Flag")
+    level_full = ent_reg.async_get_or_create("sensor", "zha", "b1", device_id=full.id)
+    level_empty = ent_reg.async_get_or_create("sensor", "zha", "b2", device_id=empty.id)
+    kind = ent_reg.async_get_or_create(
+        "sensor", "battery_notes", "x_battery_type", device_id=empty.id
+    )
+    volts = ent_reg.async_get_or_create("sensor", "zha", "v", device_id=flag.id)
+    low = ent_reg.async_get_or_create("binary_sensor", "hue", "low", device_id=flag.id)
+    manager.async_rebuild()
+    pct = {"device_class": "battery", "unit_of_measurement": "%"}
+    hass.states.async_set(level_full.entity_id, "87", pct)
+    hass.states.async_set(level_empty.entity_id, "4", pct)
+    hass.states.async_set(kind.entity_id, "CR2032")
+    hass.states.async_set(
+        volts.entity_id, "2.9", {"device_class": "battery", "unit_of_measurement": "V"}
+    )
+    hass.states.async_set(low.entity_id, "on", {"device_class": "battery"})
+    manager.problems.async_evaluate()
+
+    by_name = {manager.cis[b["ci_id"]].name: b for b in manager.problems.batteries}
+    assert by_name["Full"]["level"] == 87
+    assert by_name["Empty"]["battery_type"] == "CR2032"
+    assert by_name["Flag"]["level"] is None and by_name["Flag"]["low"] is True
+    assert manager.cis[manager.problems.batteries[0]["ci_id"]].name == "Empty"
+
+    battery = {
+        manager.cis[p.ci_ids[0]].name: p
+        for p in manager.problems.problems.values()
+        if p.rule == "battery_low"
+    }
+    assert set(battery) == {"Empty", "Flag"}
+    assert battery["Empty"].severity == "error"  # 4% <= 20 / 4
+    assert battery["Flag"].severity == "warning"
+    assert "batteries" in manager.problems.as_dict()

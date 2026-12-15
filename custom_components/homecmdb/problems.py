@@ -14,6 +14,10 @@ Fixed rules look at the inventory and report problems:
   problem says so, so it can be solved by merging the CIs.
 * ``update_available``: a Home Assistant update entity of the CI (firmware,
   app/add-on, operating system) reports a newer version.
+* ``battery_low``: a battery entity of the CI (sensor with device class
+  battery, in percent) is at or below the threshold (option), or a binary
+  battery sensor says "low". Error at or below a quarter of the threshold.
+  All batteries (also the full ones) are listed for the panel's overview.
 * ``connect_suggestion`` (info): a device where logging in would tell more
   (a HomeCMDB connection, the router adapter or a Home Assistant
   integration); see suggestions.py. Not counted as an open problem.
@@ -33,7 +37,13 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
+from homeassistant.const import (
+    PERCENTAGE,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import (
@@ -49,6 +59,7 @@ from .adapters import NetworkClient
 from .const import (
     CLASS_CLIENT,
     CLASS_UNKNOWN,
+    CONF_BATTERY_THRESHOLD,
     CONF_CHECK_INTERVAL,
     CONF_CONFLICT_GRACE,
     CONF_CONNECTIONS,
@@ -57,6 +68,7 @@ from .const import (
     CONF_PROBLEM_EVENTS,
     CONF_PROBLEMS_ENABLED,
     CONF_RULES_DISABLED,
+    DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_OFFLINE_GRACE,
@@ -85,6 +97,7 @@ RULE_VULNERABILITY = "vulnerability"
 RULE_CONNECT = "connect_suggestion"
 RULE_CONNECTION_PRIVILEGES = "connection_privileges"
 RULE_CONNECTION_FAILED = "connection_failed"
+RULE_BATTERY = "battery_low"
 #: Rules that are advice, not problems (not counted, not on the card).
 ADVICE_RULES = frozenset({RULE_CONNECT})
 RULES = (
@@ -92,6 +105,7 @@ RULES = (
     RULE_NEW_DEVICE,
     RULE_IP_CONFLICT,
     RULE_UPDATE,
+    RULE_BATTERY,
     RULE_ROUTER_PRIVILEGES,
     RULE_VULNERABILITY,
     RULE_CONNECT,
@@ -165,6 +179,11 @@ class ProblemManager:
         self.offline_grace = timedelta(
             minutes=int(options.get(CONF_OFFLINE_GRACE, DEFAULT_OFFLINE_GRACE))
         )
+        self.battery_threshold = int(
+            options.get(CONF_BATTERY_THRESHOLD, DEFAULT_BATTERY_THRESHOLD)
+        )
+        # All battery entities of CIs, for the overview (see _collect_batteries).
+        self.batteries: list[dict[str, Any]] = []
         self.conflict_grace = timedelta(
             minutes=int(options.get(CONF_CONFLICT_GRACE, DEFAULT_CONFLICT_GRACE))
         )
@@ -217,16 +236,24 @@ class ProblemManager:
         cis = self.inventory.cis
         options = self.inventory.entry.options
         enabled = options.get(CONF_PROBLEMS_ENABLED, True)
-        for problem in () if not enabled else (
-            *self._check_offline(cis, now),
-            *self._check_new_devices(cis),
-            *self._check_ip_conflicts(cis, now),
-            *self._check_updates(cis),
-            *self._check_router_privileges(),
-            *self._check_vulnerabilities(cis),
-            *self._check_connection_privileges(),
-            *self._check_connections_failed(),
-            *self._check_suggestions(cis),
+        batteries = self._collect_batteries(cis)
+        batteries_changed = batteries != self.batteries
+        self.batteries = batteries
+        for problem in (
+            ()
+            if not enabled
+            else (
+                *self._check_offline(cis, now),
+                *self._check_new_devices(cis),
+                *self._check_ip_conflicts(cis, now),
+                *self._check_updates(cis),
+                *self._check_batteries(),
+                *self._check_router_privileges(),
+                *self._check_vulnerabilities(cis),
+                *self._check_connection_privileges(),
+                *self._check_connections_failed(),
+                *self._check_suggestions(cis),
+            )
         ):
             if problem.rule in self.disabled_rules:
                 continue
@@ -286,7 +313,7 @@ class ProblemManager:
             k: p.as_dict() for k, p in self.problems.items()
         }
         self.problems = found
-        if changed:
+        if changed or batteries_changed:
             async_dispatcher_send(self.hass, SIGNAL_PROBLEMS_UPDATED)
 
     def _check_offline(
@@ -462,6 +489,108 @@ class ProblemManager:
             )
         return problems
 
+    def _collect_batteries(
+        self, cis: dict[str, ConfigurationItem]
+    ) -> list[dict[str, Any]]:
+        """Battery entities of the CIs' Home Assistant devices.
+
+        Generic: any integration that gives a device a battery sensor (device
+        class battery, percent) or a battery binary sensor (on = low). A
+        sensor "battery type" on the same device (e.g. Battery Notes) is
+        shown with it.
+        """
+        ci_by_device: dict[str, str] = {}
+        for ci in cis.values():
+            if ci.disabled:
+                continue
+            for device_id in ci.ha_device_ids or [ci.ha_device_id]:
+                if device_id:
+                    ci_by_device[device_id] = ci.ci_id
+        if not ci_by_device:
+            return []
+        ent_reg = er.async_get(self.hass)
+        found: dict[str, dict[str, Any]] = {}
+        types: dict[str, str] = {}
+        for state in self.hass.states.async_all(("sensor", "binary_sensor")):
+            entry = ent_reg.async_get(state.entity_id)
+            if entry is None or entry.device_id not in ci_by_device:
+                continue
+            attrs = state.attributes
+            if state.domain == "sensor" and _is_battery_type(entry, attrs):
+                if state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                    types[entry.device_id] = state.state
+                continue
+            if attrs.get("device_class") != "battery":
+                continue
+            level: float | None = None
+            low: bool | None = None
+            if state.domain == "sensor":
+                if attrs.get("unit_of_measurement") != PERCENTAGE:
+                    continue  # a voltage or other reading, not a level
+                try:
+                    level = round(float(state.state), 1)
+                except (TypeError, ValueError):
+                    level = None
+            elif state.state in (STATE_ON, STATE_OFF):
+                low = state.state == STATE_ON
+            ci_id = ci_by_device[entry.device_id]
+            item = found.get(ci_id)
+            # One battery per CI: prefer a level over a low/ok flag.
+            if item is not None and (item["level"] is not None or level is None):
+                if low and item["low"] is None:
+                    item["low"] = True
+                continue
+            found[ci_id] = {
+                "ci_id": ci_id,
+                "device_id": entry.device_id,
+                "entity_id": state.entity_id,
+                "level": level,
+                "low": low if item is None else (low or item["low"]),
+                "last_changed": state.last_changed.isoformat(),
+                "last_reported": getattr(
+                    state, "last_reported", state.last_updated
+                ).isoformat(),
+            }
+        for item in found.values():
+            item["battery_type"] = types.get(item.pop("device_id"))
+        return sorted(
+            found.values(),
+            key=lambda b: (b["level"] if b["level"] is not None else 101, b["ci_id"]),
+        )
+
+    def _check_batteries(self) -> list[Problem]:
+        """Batteries at or below the threshold, or reported low."""
+        threshold = self.battery_threshold
+        problems: list[Problem] = []
+        for item in self.batteries:
+            level = item["level"]
+            if level is not None:
+                if level > threshold:
+                    continue
+                severity = (
+                    SEVERITY_ERROR if level <= threshold / 4 else SEVERITY_WARNING
+                )
+            elif item["low"]:
+                severity = SEVERITY_WARNING
+            else:
+                continue
+            problems.append(
+                Problem(
+                    key=f"{RULE_BATTERY}:{item['ci_id']}",
+                    rule=RULE_BATTERY,
+                    severity=severity,
+                    ci_ids=[item["ci_id"]],
+                    since=item["last_changed"],
+                    details={
+                        "entity_id": item["entity_id"],
+                        "level": level,
+                        "threshold": threshold,
+                        "battery_type": item["battery_type"],
+                    },
+                )
+            )
+        return problems
+
     def _check_router_privileges(self) -> list[Problem]:
         """The router API key has more rights than HomeCMDB needs."""
         router = self.inventory.router
@@ -555,9 +684,7 @@ class ProblemManager:
             self.hass,
             cis,
             router_adapter=router.adapter.adapter_type if router else None,
-            connections=list(
-                self.inventory.entry.options.get(CONF_CONNECTIONS) or []
-            ),
+            connections=list(self.inventory.entry.options.get(CONF_CONNECTIONS) or []),
         )
         return [
             Problem(
@@ -712,6 +839,8 @@ class ProblemManager:
         return {
             "problems": [p.as_dict() for p in self.problems.values()],
             "exceptions": self.exceptions,
+            "batteries": self.batteries,
+            "battery_threshold": self.battery_threshold,
         }
 
     def _save(self) -> None:
@@ -724,6 +853,14 @@ class ProblemManager:
             "acks": self._acks,
             "exceptions": self.exceptions,
         }
+
+
+def _is_battery_type(entry: er.RegistryEntry, attrs: dict[str, Any]) -> bool:
+    """A text sensor that names the battery type (e.g. "CR2032")."""
+    if attrs.get("device_class") or attrs.get("unit_of_measurement"):
+        return False
+    key = entry.translation_key or entry.unique_id or entry.entity_id
+    return "battery_type" in str(key).lower()
 
 
 def _offered_version(problem: Problem) -> str:

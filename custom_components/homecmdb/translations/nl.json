@@ -153,11 +153,13 @@
           "rules_enabled": "Regels aan",
           "offline_grace": "Offline na",
           "conflict_grace": "IP-conflict na",
-          "history_days": "Historie bewaren"
+          "history_days": "Historie bewaren",
+          "battery_threshold": "Batterij bijna leeg bij"
         },
         "data_description": {
           "offline_grace": "Hoe lang een apparaat weg moet zijn voordat het als offline telt.",
-          "conflict_grace": "De router bewaart ARP-regels tot 20 minuten; korter kan valse conflicten geven."
+          "conflict_grace": "De router bewaart ARP-regels tot 20 minuten; korter kan valse conflicten geven.",
+          "battery_threshold": "Een batterij op of onder dit percentage is een waarschuwing, op of onder een kwart ervan een fout. Apparaten met alleen een melding 'batterij laag' tellen als die aan staat."
         }
       },
       "connection_pihole": {
@@ -245,6 +247,7 @@
         "new_device": "Nieuw apparaat op het netwerk",
         "ip_conflict": "IP-conflict",
         "update_available": "Update beschikbaar",
+        "battery_low": "Batterij bijna leeg",
         "router_privileges": "Router-login kan meer dan nodig",
         "vulnerability": "Kwetsbaarheid (CVE-module)",
         "connect_suggestion": "Koppeltips (advies)",
@@ -275,6 +278,18 @@
         "90": "90 dagen",
         "180": "180 dagen",
         "365": "1 jaar"
+      }
+    },
+    "battery_threshold": {
+      "options": {
+        "5": "5%",
+        "10": "10%",
+        "15": "15%",
+        "20": "20%",
+        "25": "25%",
+        "30": "30%",
+        "40": "40%",
+        "50": "50%"
       }
     }
   }
