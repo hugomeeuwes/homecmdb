@@ -182,8 +182,20 @@ def _mock_proxmox(aioclient_mock: AiohttpClientMocker) -> None:
     )
 
 
+LOGIN_PAGE = """<html><head><script>
+var logonInfo = new Array(
+0,
+0,0);
+</script></head><body><form action="/logon.cgi" method="post"></form></body></html>"""
+
+
 def _mock_switch(aioclient_mock: AiohttpClientMocker) -> None:
-    aioclient_mock.post(f"{SWITCH_URL}/logon.cgi", text="ok")
+    aioclient_mock.get(f"{SWITCH_URL}/", text=LOGIN_PAGE)
+    aioclient_mock.post(
+        f"{SWITCH_URL}/logon.cgi",
+        text=LOGIN_PAGE,
+        cookies={"H_P_SSID": "abc123"},
+    )
     aioclient_mock.get(f"{SWITCH_URL}/PortStatisticsRpm.htm", text=PORT_PAGE)
     aioclient_mock.get(f"{SWITCH_URL}/SystemInfoRpm.htm", text=INFO_PAGE)
     aioclient_mock.get(f"{SWITCH_URL}/Logout.htm", text="bye")
@@ -383,3 +395,56 @@ async def test_router_privilege_test(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["router"]["adapter"] == "opnsense"
+
+
+async def test_switch_login_variants(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Cookie sessions work; refusals say why; no password after a reset."""
+    from custom_components.homecmdb.adapters.easy_smart import SwitchError
+    from custom_components.homecmdb.connections import create_connection_adapter
+
+    # Cookie firmware: the session cookie goes along with the next requests.
+    _mock_switch(aioclient_mock)
+    data = await create_connection_adapter(hass, SWITCH).async_get_data()
+    assert data.model == "TL-SG108E"
+    port_call = next(c for c in aioclient_mock.mock_calls if "PortStat" in str(c[1]))
+    assert port_call[3]["Cookie"] == "H_P_SSID=abc123"
+    logon_call = next(c for c in aioclient_mock.mock_calls if "logon.cgi" in str(c[1]))
+    assert logon_call[3]["Referer"].endswith("/Logout.htm")
+
+    async def refused(login_page: str, logon_answer: str) -> SwitchError:
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(f"{SWITCH_URL}/", text=login_page)
+        aioclient_mock.post(f"{SWITCH_URL}/logon.cgi", text=logon_answer)
+        aioclient_mock.get(f"{SWITCH_URL}/Logout.htm", text="bye")
+        try:
+            await create_connection_adapter(hass, SWITCH).async_get_data()
+        except SwitchError as err:
+            return err
+        raise AssertionError("no error")
+
+    def page(err: int) -> str:
+        return LOGIN_PAGE.replace("new Array(\n0,", f"new Array(\n{err},")
+
+    assert (await refused(LOGIN_PAGE, page(1))).code == "rejected"
+    assert (await refused(LOGIN_PAGE, page(3))).code == "busy"
+    assert (await refused(LOGIN_PAGE, page(2))).code == "blocked"
+    # After a factory reset or with encrypted firmware: no POST at all.
+    err = await refused(page(6), LOGIN_PAGE)
+    assert err.code == "restored"
+    assert not any("logon.cgi" in str(c[1]) for c in aioclient_mock.mock_calls)
+    enc = LOGIN_PAGE.replace("<script>", "<script>var encryptType = 1;")
+    assert (await refused(enc, LOGIN_PAGE)).code == "encrypted"
+    # The login is silently ignored: the data page is the login page again.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{SWITCH_URL}/", text=LOGIN_PAGE)
+    aioclient_mock.post(f"{SWITCH_URL}/logon.cgi", text=LOGIN_PAGE)
+    aioclient_mock.get(f"{SWITCH_URL}/PortStatisticsRpm.htm", text=LOGIN_PAGE)
+    aioclient_mock.get(f"{SWITCH_URL}/Logout.htm", text="bye")
+    try:
+        await create_connection_adapter(hass, SWITCH).async_get_data()
+    except SwitchError as err2:
+        assert err2.code == "rejected"
+    else:
+        raise AssertionError("no error")

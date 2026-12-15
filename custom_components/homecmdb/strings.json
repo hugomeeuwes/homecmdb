@@ -147,7 +147,12 @@
       "cannot_connect": "Could not connect to the router.",
       "invalid_auth": "The router rejected the API key or the user lacks privileges.",
       "invalid_auth_device": "The device rejected the login or the user lacks rights.",
-      "cannot_connect_device": "Could not connect to the device."
+      "cannot_connect_device": "Could not connect to the device.",
+      "switch_blocked": "The switch blocks this user, often after several wrong passwords. Wait a few minutes (or restart the switch) and try again.",
+      "switch_busy": "The switch is in use: too many logged-in sessions. Log out of the switch in your browser and try again.",
+      "switch_timeout": "The switch session timed out. Try again.",
+      "switch_restored": "The switch was reset and asks for a new password. Set one in its web interface first.",
+      "switch_encrypted": "This switch firmware encrypts the login, which HomeCMDB does not support yet."
     }
   },
   "entity": {
