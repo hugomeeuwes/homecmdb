@@ -18,6 +18,11 @@ Fixed rules look at the inventory and report problems:
   battery, in percent) is at or below the threshold (option), or a binary
   battery sensor says "low". Error at or below a quarter of the threshold.
   All batteries (also the full ones) are listed for the panel's overview.
+* ``warranty_expiring``: the warranty date of a CI (entered by hand) is
+  within the chosen number of days (warning), or passed less than that many
+  days ago (info).
+* ``end_of_life``: the expected end of life of a CI is near (info) or
+  reached (warning).
 * ``connect_suggestion`` (info): a device where logging in would tell more
   (a HomeCMDB connection, the router adapter or a Home Assistant
   integration); see suggestions.py. Not counted as an open problem.
@@ -34,7 +39,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.const import (
@@ -68,10 +73,12 @@ from .const import (
     CONF_PROBLEM_EVENTS,
     CONF_PROBLEMS_ENABLED,
     CONF_RULES_DISABLED,
+    CONF_WARRANTY_DAYS,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_OFFLINE_GRACE,
+    DEFAULT_WARRANTY_DAYS,
     DOMAIN,
     SOURCE_GUESS,
     scan_interval,
@@ -98,6 +105,8 @@ RULE_CONNECT = "connect_suggestion"
 RULE_CONNECTION_PRIVILEGES = "connection_privileges"
 RULE_CONNECTION_FAILED = "connection_failed"
 RULE_BATTERY = "battery_low"
+RULE_WARRANTY = "warranty_expiring"
+RULE_END_OF_LIFE = "end_of_life"
 #: Rules that are advice, not problems (not counted, not on the card).
 ADVICE_RULES = frozenset({RULE_CONNECT})
 RULES = (
@@ -106,6 +115,8 @@ RULES = (
     RULE_IP_CONFLICT,
     RULE_UPDATE,
     RULE_BATTERY,
+    RULE_WARRANTY,
+    RULE_END_OF_LIFE,
     RULE_ROUTER_PRIVILEGES,
     RULE_VULNERABILITY,
     RULE_CONNECT,
@@ -182,6 +193,7 @@ class ProblemManager:
         self.battery_threshold = int(
             options.get(CONF_BATTERY_THRESHOLD, DEFAULT_BATTERY_THRESHOLD)
         )
+        self.warranty_days = int(options.get(CONF_WARRANTY_DAYS, DEFAULT_WARRANTY_DAYS))
         # All battery entities of CIs, for the overview (see _collect_batteries).
         self.batteries: list[dict[str, Any]] = []
         self.conflict_grace = timedelta(
@@ -248,6 +260,7 @@ class ProblemManager:
                 *self._check_ip_conflicts(cis, now),
                 *self._check_updates(cis),
                 *self._check_batteries(),
+                *self._check_lifecycle(cis),
                 *self._check_router_privileges(),
                 *self._check_vulnerabilities(cis),
                 *self._check_connection_privileges(),
@@ -591,6 +604,50 @@ class ProblemManager:
             )
         return problems
 
+    def _check_lifecycle(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+        """Warranty that ends soon (or just ended) and end of life."""
+        today = dt_util.now().date()
+        window = timedelta(days=self.warranty_days)
+        problems: list[Problem] = []
+        for ci in cis.values():
+            if ci.stale:
+                continue
+            for rule, value in (
+                (RULE_WARRANTY, ci.warranty_until),
+                (RULE_END_OF_LIFE, ci.end_of_life),
+            ):
+                try:
+                    day = date.fromisoformat(value) if value else None
+                except ValueError:
+                    day = None
+                if day is None or today < day - window:
+                    continue
+                passed = today >= day
+                if rule == RULE_WARRANTY:
+                    if today > day + window:
+                        continue
+                    severity = SEVERITY_INFO if passed else SEVERITY_WARNING
+                else:
+                    severity = SEVERITY_WARNING if passed else SEVERITY_INFO
+                start = datetime.combine(
+                    day - window, time(), dt_util.get_default_time_zone()
+                )
+                problems.append(
+                    Problem(
+                        key=f"{rule}:{ci.ci_id}",
+                        rule=rule,
+                        severity=severity,
+                        ci_ids=[ci.ci_id],
+                        since=dt_util.as_utc(start).isoformat(),
+                        details={
+                            "date": day.isoformat(),
+                            "days": (day - today).days,
+                            "passed": passed,
+                        },
+                    )
+                )
+        return problems
+
     def _check_router_privileges(self) -> list[Problem]:
         """The router API key has more rights than HomeCMDB needs."""
         router = self.inventory.router
@@ -841,6 +898,7 @@ class ProblemManager:
             "exceptions": self.exceptions,
             "batteries": self.batteries,
             "battery_threshold": self.battery_threshold,
+            "warranty_days": self.warranty_days,
         }
 
     def _save(self) -> None:

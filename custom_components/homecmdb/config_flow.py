@@ -43,12 +43,14 @@ from .const import (
     CONF_RULES_DISABLED,
     CONF_STALE_ACTION,
     CONF_STALE_DAYS,
+    CONF_WARRANTY_DAYS,
     CONF_WIFI_ENABLED,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_CHANGE_DAYS,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_OFFLINE_GRACE,
+    DEFAULT_WARRANTY_DAYS,
     DOMAIN,
     GRACE_CHOICES,
     HISTORY_DAY_CHOICES,
@@ -56,6 +58,7 @@ from .const import (
     STALE_DAY_CHOICES,
     STALE_HIDE,
     STALE_REMOVE,
+    WARRANTY_DAY_CHOICES,
     scan_interval,
     stale_days,
 )
@@ -222,6 +225,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     CONF_OFFLINE_GRACE: int(user_input[CONF_OFFLINE_GRACE]),
                     CONF_CONFLICT_GRACE: int(user_input[CONF_CONFLICT_GRACE]),
                     CONF_BATTERY_THRESHOLD: int(user_input[CONF_BATTERY_THRESHOLD]),
+                    CONF_WARRANTY_DAYS: int(user_input[CONF_WARRANTY_DAYS]),
                     CONF_HISTORY_DAYS: int(user_input[CONF_HISTORY_DAYS]),
                 }
             )
@@ -271,6 +275,12 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                             )
                         ),
                     ): choice(BATTERY_THRESHOLD_CHOICES, "battery_threshold"),
+                    vol.Required(
+                        CONF_WARRANTY_DAYS,
+                        default=str(
+                            options.get(CONF_WARRANTY_DAYS, DEFAULT_WARRANTY_DAYS)
+                        ),
+                    ): choice(WARRANTY_DAY_CHOICES, "warranty_days"),
                     vol.Required(
                         CONF_HISTORY_DAYS,
                         default=str(

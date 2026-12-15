@@ -15,6 +15,7 @@ from .connections import (
 from .const import CONF_CVE_ENABLED, CONF_MESH_ENABLED, CONF_NVD_API_KEY
 from .cve import SIGNAL_CVE_UPDATED, CveChecker
 from .inventory import InventoryManager
+from .manuals import async_register_views
 from .mesh import Zigbee2MqttMesh
 from .panel import async_register_panel, async_unregister_panel
 from .problems import ProblemManager
@@ -72,6 +73,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
             async_dispatcher_connect(hass, SIGNAL_CVE_UPDATED, problems.async_evaluate)
         )
     async_register_websocket_commands(hass)
+    async_register_views(hass)
     await async_register_panel(hass)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
