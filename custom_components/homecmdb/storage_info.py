@@ -1,0 +1,41 @@
+"""How much HomeCMDB keeps on disk, for the advice in the module settings."""
+
+from __future__ import annotations
+
+import os
+
+from homeassistant.core import HomeAssistant
+
+from .const import DOMAIN
+
+# Store keys of HomeCMDB, with the module each belongs to.
+STORE_KEYS: tuple[tuple[str, str], ...] = (
+    (f"{DOMAIN}.inventory", "inventory"),
+    (f"{DOMAIN}.problems", "problems"),
+    (f"{DOMAIN}.history", "history"),
+    (f"{DOMAIN}.cve", "cve"),
+)
+
+
+def _sizes(hass: HomeAssistant) -> dict[str, int]:
+    sizes: dict[str, int] = {}
+    for key, module in STORE_KEYS:
+        try:
+            sizes[module] = os.path.getsize(hass.config.path(".storage", key))
+        except OSError:
+            continue
+    return sizes
+
+
+async def async_storage_sizes(hass: HomeAssistant) -> dict[str, int]:
+    """Size in bytes of each HomeCMDB file in .storage (missing = not used)."""
+    return await hass.async_add_executor_job(_sizes, hass)
+
+
+def format_sizes(sizes: dict[str, int]) -> str:
+    """One line per file, e.g. "inventory: 48 kB"; total last."""
+    if not sizes:
+        return "-"
+    lines = [f"{module}: {max(size // 1024, 1)} kB" for module, size in sizes.items()]
+    lines.append(f"= {max(sum(sizes.values()) // 1024, 1)} kB")
+    return ", ".join(lines)

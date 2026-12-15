@@ -39,6 +39,7 @@ from .const import (
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
     CONF_STALE_ACTION,
+    CONF_WIFI_ENABLED,
     DOMAIN,
     HASSIO_SPECIAL,
     INTEGRATION_CLASS_MAP,
@@ -580,7 +581,11 @@ class InventoryManager(ConnectionMergeMixin):
 
         self.cis = cis
         self.relationships = self._build_relationships(dev_reg, ci_by_device)
-        self.wifi = read_wifi(self.hass, excluded)
+        self.wifi = (
+            read_wifi(self.hass, excluded)
+            if self.entry.options.get(CONF_WIFI_ENABLED, True)
+            else None
+        )
         self._merge_network(now)
         self._clean_names()
         self._merge_proxmox(dev_reg, now)

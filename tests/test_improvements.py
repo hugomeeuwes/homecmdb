@@ -399,8 +399,23 @@ async def test_options_cleanup_and_modules(hass: HomeAssistant) -> None:
     )
     assert result["type"] == "create_entry"
     assert entry.options["cve_enabled"] is True
+    assert entry.options["problems_enabled"] is True
     await hass.async_block_till_done()
     assert entry.runtime_data.cve is not None
+
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "modules"}
+    )
+    assert "storage" in flow["description_placeholders"]
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        {"problems_enabled": False, "problem_events": False, "wifi_enabled": False},
+    )
+    await hass.async_block_till_done()
+    assert entry.options["problems_enabled"] is False
+    entry.runtime_data.problems.async_evaluate()
+    assert entry.runtime_data.problems.problems == {}
 
 
 async def test_cve_bad_api_key(
