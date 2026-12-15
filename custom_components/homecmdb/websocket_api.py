@@ -17,7 +17,7 @@ from homeassistant.util import dt as dt_util
 from .const import CI_CLASSES, DOMAIN, MANUAL_REL_TYPES
 from .cve import SIGNAL_CVE_UPDATED
 from .export import build_sheets, to_csv, to_xlsx
-from .inventory import SIGNAL_INVENTORY_UPDATED
+from .inventory import OVERRIDABLE_FIELDS, SIGNAL_INVENTORY_UPDATED
 from .problems import (
     SCOPE_EXCEPTION,
     SCOPE_ONCE,
@@ -47,6 +47,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_export)
     websocket_api.async_register_command(hass, ws_add_manual)
     websocket_api.async_register_command(hass, ws_remove_manual)
+    websocket_api.async_register_command(hass, ws_set_overrides)
     websocket_api.async_register_command(hass, ws_add_relation)
     websocket_api.async_register_command(hass, ws_remove_relation)
     websocket_api.async_register_command(hass, ws_cve_status)
@@ -369,6 +370,22 @@ def ws_remove_manual(
 ) -> None:
     """Delete a device that was added by hand."""
     _run(hass, connection, msg, lambda m: m.async_remove_manual(msg["ci_id"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_overrides",
+        vol.Required("ci_id"): str,
+        vol.Required("values"): {vol.In(OVERRIDABLE_FIELDS): vol.Any(str, None)},
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_set_overrides(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Change fields of a CI by hand; None or "" goes back to automatic."""
+    _run(hass, connection, msg, lambda m: m.async_set_overrides(msg["ci_id"], msg["values"]))
 
 
 _RELATION_SCHEMA = {

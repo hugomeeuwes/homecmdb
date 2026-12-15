@@ -27,6 +27,7 @@ from homeassistant.util import dt as dt_util
 from .adapters import NetworkClient, NetworkSnapshot, normalize_mac
 from .connection_merge import ConnectionMergeMixin
 from .const import (
+    CI_CLASSES,
     CLASS_APPLICATION,
     CLASS_CLIENT,
     CLASS_HARDWARE,
@@ -396,6 +397,37 @@ class InventoryManager(ConnectionMergeMixin):
             overrides.pop(field, None)
         else:
             overrides[field] = value
+        self._dirty = True
+        self.async_rebuild()
+
+    @callback
+    def async_set_overrides(self, ci_id: str, values: dict[str, Any]) -> None:
+        """Set or clear (None/"") several manual values of a CI at once.
+
+        For a merged CI the value is stored on the CI's own record; clearing
+        a field also clears it on the other members, so that "automatic"
+        really shows what the sources say again.
+        """
+        members = self._members(ci_id)
+        for field, value in values.items():
+            if field not in OVERRIDABLE_FIELDS:
+                raise ValueError(f"Field {field} cannot be overridden")
+            if field == "ci_class" and value and value not in CI_CLASSES:
+                raise ValueError(f"Unknown class {value}")
+        record = self._records[ci_id]
+        for field, value in values.items():
+            if isinstance(value, str):
+                value = value.strip()
+            for member in members:
+                if member != ci_id:
+                    self._records[member].get("overrides", {}).pop(field, None)
+            overrides = record.setdefault("overrides", {})
+            if value in (None, ""):
+                overrides.pop(field, None)
+            else:
+                overrides[field] = value
+            if not overrides:
+                record.pop("overrides", None)
         self._dirty = True
         self.async_rebuild()
 
