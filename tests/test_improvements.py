@@ -302,6 +302,7 @@ async def test_cve_check(
         name="Camera 2",
         manufacturer="Acme",
         model="Cam 1",
+        connections={(dr.CONNECTION_NETWORK_MAC, "00:11:22:33:44:56")},
     )
     aioclient_mock.get(
         cve_mod.NVD_CPES,
@@ -431,6 +432,7 @@ async def test_cve_bad_api_key(
         name="Hub",
         manufacturer="Acme",
         model="Hub",
+        sw_version="1.0",
     )
     aioclient_mock.get(
         cve_mod.NVD_CPES, status=404, headers={"message": "Invalid apiKey."}
@@ -460,3 +462,43 @@ async def test_cve_bad_api_key(
     status = manager.cve.status()
     assert status["last_error"] == "NVD cpes HTTP 404: Invalid parameter"
     assert manager.cve.last_run is not None
+
+
+def test_cpe_picking_is_strict() -> None:
+    """Rather no product than a wrong one."""
+    assert cve_mod.model_fit("cam_10", "Cam 1") == 0  # no partial numbers
+    assert cve_mod.model_fit("hue_bridge_v2", "Hue Bridge") == 0.8
+    # Same product name, other maker: only offered, never chosen.
+    chosen, cands = cve_mod.pick_cpe(
+        {"cpe:2.3:a:otherco:hub_pro": "Otherco Hub Pro"}, "Acme", "Hub Pro"
+    )
+    assert chosen is None and [c["cpe"] for c in cands] == ["cpe:2.3:a:otherco:hub_pro"]
+    # Shared words with another maker's product are not enough to offer it.
+    chosen, cands = cve_mod.pick_cpe(
+        {"cpe:2.3:a:otherco:pro_suite": "Otherco Pro Suite"}, "Acme", "Hub Pro"
+    )
+    assert chosen is None and cands == []
+    # A user label in the model: the model is shortened from the end.
+    plan = cve_mod.search_plan("Samsung", "SmartTag 2b skis")
+    assert [p[0] for p in plan] == [
+        "samsung smarttag 2b skis",
+        "smarttag 2b skis",
+        "samsung smarttag 2b",
+        "samsung smarttag",
+    ]
+    assert plan[-1][1:] == ("smarttag", True)
+    assert cve_mod.is_generic_model("2") and cve_mod.is_generic_model("v2")
+
+
+def test_tracker_tag_class() -> None:
+    """A tracker tag is an IoT device, not a phone or computer."""
+    from custom_components.homecmdb.inventory import classify
+
+    assert (
+        classify(["x"], None, set(), {"device_tracker", "sensor"}, "SmartTag 2b")
+        == "iot_device"
+    )
+    assert (
+        classify(["x"], None, set(), {"device_tracker", "sensor"}, "Galaxy S23")
+        == "client"
+    )
