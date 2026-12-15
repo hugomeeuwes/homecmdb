@@ -12,9 +12,10 @@ from .connections import (
     connection_configs,
     create_connection_adapter,
 )
-from .const import CONF_CVE_ENABLED, CONF_NVD_API_KEY
+from .const import CONF_CVE_ENABLED, CONF_MESH_ENABLED, CONF_NVD_API_KEY
 from .cve import SIGNAL_CVE_UPDATED, CveChecker
 from .inventory import InventoryManager
+from .mesh import Zigbee2MqttMesh
 from .panel import async_register_panel, async_unregister_panel
 from .problems import ProblemManager
 from .router import RouterCoordinator, create_adapter, router_config
@@ -44,6 +45,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
 
         entry.async_on_unload(coordinator.async_add_listener(_on_router_update))
         await coordinator.async_refresh()
+    if entry.options.get(CONF_MESH_ENABLED, True):
+        z2m = Zigbee2MqttMesh(hass, manager.async_schedule_rebuild)
+        await z2m.async_setup()
+        manager.z2m_mesh = z2m
+        entry.async_on_unload(z2m.async_shutdown)
     for config in connection_configs(entry):
         conn = ConnectionCoordinator(
             hass, entry, config["id"], create_connection_adapter(hass, config)

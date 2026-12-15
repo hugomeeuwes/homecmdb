@@ -33,6 +33,7 @@ from .const import (
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
     CONF_HISTORY_DAYS,
+    CONF_MESH_ENABLED,
     CONF_NVD_API_KEY,
     CONF_OFFLINE_GRACE,
     CONF_PROBLEM_EVENTS,
@@ -583,7 +584,12 @@ class HomeCMDBOptionsFlow(OptionsFlow):
 
 
 # Modules that are on by default and can be switched off.
-_MODULE_TOGGLES = (CONF_WIFI_ENABLED, CONF_PROBLEMS_ENABLED, CONF_PROBLEM_EVENTS)
+_MODULE_TOGGLES = (
+    CONF_WIFI_ENABLED,
+    CONF_MESH_ENABLED,
+    CONF_PROBLEMS_ENABLED,
+    CONF_PROBLEM_EVENTS,
+)
 
 
 def _how_text(suggestion: dict[str, Any]) -> str:

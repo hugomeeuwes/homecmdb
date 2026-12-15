@@ -22,6 +22,7 @@ SOURCE_HA: Final = "home_assistant"
 SOURCE_MANUAL: Final = "manual"
 SOURCE_ROUTER: Final = "router"
 SOURCE_WIFI: Final = "wifi"
+SOURCE_MESH: Final = "zigbee_mesh"
 SOURCE_GUESS: Final = "guess"  # generic hints: vendor, hostname, MAC type
 SOURCE_CONNECTION: Final = "connection"  # a device HomeCMDB logs in on
 
@@ -44,6 +45,7 @@ CONF_CVE_ENABLED: Final = "cve_enabled"
 CONF_NVD_API_KEY: Final = "nvd_api_key"
 # Modules that can be switched off (all on by default, except CVE).
 CONF_WIFI_ENABLED: Final = "wifi_enabled"
+CONF_MESH_ENABLED: Final = "mesh_enabled"
 CONF_PROBLEMS_ENABLED: Final = "problems_enabled"
 CONF_PROBLEM_EVENTS: Final = "problem_events"
 # Problem rules (options step "rules").
