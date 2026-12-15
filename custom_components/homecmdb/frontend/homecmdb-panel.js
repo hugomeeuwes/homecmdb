@@ -1,0 +1,817 @@
+// HomeCMDB sidebar panel. Plain web component: no build step, no external
+// dependencies, so it loads straight from the integration folder.
+
+const TEXT = {
+  en: {
+    title: "HomeCMDB",
+    refresh: "Refresh",
+    search: "Search name, IP, MAC, model…",
+    view: "Show",
+    view_devices: "Devices",
+    view_all: "Everything",
+    view_software: "Software & services",
+    class: "Class",
+    all_classes: "All classes",
+    source: "Source",
+    all_sources: "All sources",
+    source_both: "HA and router",
+    source_ha: "Only in HA",
+    source_router: "Only on the network",
+    status: "Status",
+    all_statuses: "Any status",
+    online: "Online",
+    offline: "Offline",
+    unknown: "Unknown",
+    show_removed: "Show removed",
+    show_disabled: "Show disabled",
+    count: "{shown} of {total} items",
+    col_name: "Name",
+    col_class: "Class",
+    col_model: "Manufacturer / model",
+    col_area: "Area",
+    col_ip: "IP address",
+    col_status: "Status",
+    col_last_seen: "Last seen",
+    col_source: "Source",
+    empty: "No items match these filters.",
+    loading: "Loading inventory…",
+    error: "Could not load the inventory: {error}",
+    close: "Close",
+    open_device: "Open device in HA",
+    open_config: "Open device web page",
+    section_general: "General",
+    section_network: "Network",
+    section_ha: "Home Assistant",
+    section_relations: "Relations",
+    f_ci_id: "CI id",
+    f_first_seen: "First seen",
+    f_manufacturer: "Manufacturer",
+    f_model: "Model",
+    f_firmware: "Firmware",
+    f_hardware_version: "Hardware version",
+    f_serial_number: "Serial number",
+    f_area: "Area",
+    f_floor: "Floor",
+    f_labels: "Labels",
+    f_ip: "IP addresses",
+    f_hostname: "Hostname",
+    f_interfaces: "Interfaces",
+    f_integrations: "Integrations",
+    f_capabilities: "Capabilities",
+    f_present: "In Home Assistant",
+    f_disabled: "Disabled",
+    yes: "yes",
+    no: "no",
+    removed: "removed",
+    manual: "manual",
+    rel_out: "{type} →",
+    rel_in: "← {type}",
+    no_relations: "No relations yet.",
+    cls_hardware: "Hardware",
+    cls_network_device: "Network device",
+    cls_iot_device: "Smart-home device",
+    cls_media_device: "Media device",
+    cls_client: "Phone / computer",
+    cls_hypervisor: "Hypervisor",
+    cls_virtual_machine: "Virtual machine",
+    cls_operating_system: "Operating system",
+    cls_application: "Application",
+    cls_service: "Service",
+    cls_unknown: "Unclassified",
+    rel_connected_to: "connected to",
+    rel_runs_on: "runs on",
+  },
+  nl: {
+    title: "HomeCMDB",
+    refresh: "Vernieuwen",
+    search: "Zoek op naam, IP, MAC, model…",
+    view: "Toon",
+    view_devices: "Apparaten",
+    view_all: "Alles",
+    view_software: "Software en services",
+    class: "Klasse",
+    all_classes: "Alle klassen",
+    source: "Bron",
+    all_sources: "Alle bronnen",
+    source_both: "HA en router",
+    source_ha: "Alleen in HA",
+    source_router: "Alleen op het netwerk",
+    status: "Status",
+    all_statuses: "Elke status",
+    online: "Online",
+    offline: "Offline",
+    unknown: "Onbekend",
+    show_removed: "Verwijderde tonen",
+    show_disabled: "Uitgeschakelde tonen",
+    count: "{shown} van {total} items",
+    col_name: "Naam",
+    col_class: "Klasse",
+    col_model: "Fabrikant / model",
+    col_area: "Ruimte",
+    col_ip: "IP-adres",
+    col_status: "Status",
+    col_last_seen: "Laatst gezien",
+    col_source: "Bron",
+    empty: "Geen items die aan deze filters voldoen.",
+    loading: "Inventaris laden…",
+    error: "Kon de inventaris niet laden: {error}",
+    close: "Sluiten",
+    open_device: "Apparaat openen in HA",
+    open_config: "Webpagina van apparaat openen",
+    section_general: "Algemeen",
+    section_network: "Netwerk",
+    section_ha: "Home Assistant",
+    section_relations: "Relaties",
+    f_ci_id: "CI-id",
+    f_first_seen: "Eerst gezien",
+    f_manufacturer: "Fabrikant",
+    f_model: "Model",
+    f_firmware: "Firmware",
+    f_hardware_version: "Hardwareversie",
+    f_serial_number: "Serienummer",
+    f_area: "Ruimte",
+    f_floor: "Verdieping",
+    f_labels: "Labels",
+    f_ip: "IP-adressen",
+    f_hostname: "Hostnaam",
+    f_interfaces: "Interfaces",
+    f_integrations: "Integraties",
+    f_capabilities: "Mogelijkheden",
+    f_present: "In Home Assistant",
+    f_disabled: "Uitgeschakeld",
+    yes: "ja",
+    no: "nee",
+    removed: "verwijderd",
+    manual: "handmatig",
+    rel_out: "{type} →",
+    rel_in: "← {type}",
+    no_relations: "Nog geen relaties.",
+    cls_hardware: "Hardware",
+    cls_network_device: "Netwerkapparaat",
+    cls_iot_device: "Slim apparaat",
+    cls_media_device: "Media-apparaat",
+    cls_client: "Telefoon / computer",
+    cls_hypervisor: "Hypervisor",
+    cls_virtual_machine: "Virtuele machine",
+    cls_operating_system: "Besturingssysteem",
+    cls_application: "Applicatie",
+    cls_service: "Service",
+    cls_unknown: "Niet geclassificeerd",
+    rel_connected_to: "verbonden met",
+    rel_runs_on: "draait op",
+  },
+};
+
+// Classes that are software or HA-internal rather than a physical device.
+const SOFTWARE_CLASSES = new Set([
+  "service",
+  "application",
+  "operating_system",
+]);
+
+const STORAGE_KEY = "homecmdb-panel-filters";
+const DEFAULT_FILTERS = {
+  search: "",
+  view: "devices",
+  ciClass: "",
+  source: "",
+  status: "",
+  showRemoved: false,
+  showDisabled: false,
+  sort: "name",
+  desc: false,
+};
+
+const esc = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+
+// Sort IPv4 addresses numerically, everything else as text.
+const ipKey = (ip) =>
+  /^\d+\.\d+\.\d+\.\d+$/.test(ip || "")
+    ? ip.split(".").map((p) => p.padStart(3, "0")).join(".")
+    : `~${ip || "~"}`;
+
+const statusOf = (ci) =>
+  ci.online === true ? "online" : ci.online === false ? "offline" : "unknown";
+
+const sourceOf = (ci) => {
+  const inHa = Boolean(ci.ha_device_id) && ci.present_in_ha;
+  if (inHa && ci.present_in_network) return "both";
+  if (ci.present_in_network) return "router";
+  if (inHa) return "ha";
+  return "removed";
+};
+
+class HomeCMDBPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._cis = [];
+    this._byId = new Map();
+    this._relations = [];
+    this._selected = null;
+    this._error = null;
+    this._loaded = false;
+    this._filters = { ...DEFAULT_FILTERS, ...this._loadFilters() };
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) {
+      this._lang = (hass.language || "en").startsWith("nl") ? "nl" : "en";
+      this._renderShell();
+      this._fetch();
+      this._subscribe();
+    }
+    const menu = this.shadowRoot.querySelector("ha-menu-button");
+    if (menu) menu.hass = hass;
+  }
+
+  set narrow(narrow) {
+    this._narrow = narrow;
+    const menu = this.shadowRoot.querySelector("ha-menu-button");
+    if (menu) menu.narrow = narrow;
+  }
+
+  disconnectedCallback() {
+    this._unsubscribe?.then((unsub) => unsub()).catch(() => {});
+    this._unsubscribe = null;
+  }
+
+  connectedCallback() {
+    if (this._hass && !this._unsubscribe) {
+      this._subscribe();
+      this._fetch();
+    }
+  }
+
+  _t(key, vars = {}) {
+    const text = TEXT[this._lang]?.[key] ?? TEXT.en[key] ?? key;
+    return text.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+  }
+
+  _className(cls) {
+    const key = `cls_${cls}`;
+    return TEXT.en[key] ? this._t(key) : cls;
+  }
+
+  _loadFilters() {
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+    } catch (err) {
+      return {};
+    }
+  }
+
+  _saveFilters() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this._filters));
+    } catch (err) {
+      // Private mode or full storage: filters just are not remembered.
+    }
+  }
+
+  async _fetch() {
+    try {
+      const data = await this._hass.callWS({ type: "homecmdb/inventory" });
+      this._cis = data.cis;
+      this._byId = new Map(data.cis.map((ci) => [ci.ci_id, ci]));
+      this._relations = data.relationships;
+      this._error = null;
+    } catch (err) {
+      this._error = err.message || err.code || String(err);
+    }
+    this._loaded = true;
+    this._renderClassOptions();
+    this._renderTable();
+    this._renderDetail();
+  }
+
+  _subscribe() {
+    // Refetch (debounced) whenever the backend reports a change.
+    this._unsubscribe = this._hass.connection
+      .subscribeMessage(() => {
+        clearTimeout(this._refetchTimer);
+        this._refetchTimer = setTimeout(() => this._fetch(), 500);
+      }, { type: "homecmdb/subscribe" })
+      .catch(() => () => {});
+  }
+
+  // --- Filtering and sorting ------------------------------------------------
+
+  _visible() {
+    const f = this._filters;
+    const words = f.search.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = this._cis.filter((ci) => {
+      const source = sourceOf(ci);
+      if (!f.showRemoved && source === "removed") return false;
+      if (!f.showDisabled && ci.disabled) return false;
+      const software = SOFTWARE_CLASSES.has(ci.ci_class);
+      if (f.view === "devices" && software) return false;
+      if (f.view === "software" && !software) return false;
+      if (f.ciClass && ci.ci_class !== f.ciClass) return false;
+      if (f.source && source !== f.source) return false;
+      if (f.status && statusOf(ci) !== f.status) return false;
+      if (words.length) {
+        const hay = [
+          ci.name,
+          ci.manufacturer,
+          ci.model,
+          ci.area,
+          ci.hostname,
+          ci.serial_number,
+          this._className(ci.ci_class),
+          ...ci.ip_addresses,
+          ...ci.labels,
+          ...ci.integrations,
+          ...ci.interfaces.map((i) => i.address),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!words.every((w) => hay.includes(w))) return false;
+      }
+      return true;
+    });
+    const key = {
+      name: (ci) => (ci.name || "").toLowerCase(),
+      class: (ci) => this._className(ci.ci_class).toLowerCase(),
+      model: (ci) => `${ci.manufacturer || "~"} ${ci.model || ""}`.toLowerCase(),
+      area: (ci) => (ci.area || "~").toLowerCase(),
+      ip: (ci) => ipKey(ci.ip_addresses[0]),
+      status: (ci) => ({ online: 0, offline: 1, unknown: 2 })[statusOf(ci)],
+      last_seen: (ci) => ci.last_seen || "",
+      source: (ci) => sourceOf(ci),
+    }[f.sort] || ((ci) => ci.name);
+    rows.sort((a, b) => {
+      const ka = key(a);
+      const kb = key(b);
+      const cmp = ka < kb ? -1 : ka > kb ? 1 : 0;
+      return f.desc ? -cmp : cmp;
+    });
+    return rows;
+  }
+
+  // --- Rendering --------------------------------------------------------------
+
+  _renderShell() {
+    const f = this._filters;
+    const opt = (value, label, current) =>
+      `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(label)}</option>`;
+    this.shadowRoot.innerHTML = `
+      <style>${STYLE}</style>
+      <div class="header">
+        <ha-menu-button></ha-menu-button>
+        <div class="title">${esc(this._t("title"))}</div>
+        <span class="count" id="count"></span>
+        <button class="icon" id="refresh" title="${esc(this._t("refresh"))}">⟳</button>
+      </div>
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="${esc(this._t("search"))}" value="${esc(f.search)}">
+        <label>${esc(this._t("view"))}
+          <select id="view">
+            ${opt("devices", this._t("view_devices"), f.view)}
+            ${opt("all", this._t("view_all"), f.view)}
+            ${opt("software", this._t("view_software"), f.view)}
+          </select>
+        </label>
+        <label>${esc(this._t("class"))}<select id="ciClass"></select></label>
+        <label>${esc(this._t("source"))}
+          <select id="source">
+            ${opt("", this._t("all_sources"), f.source)}
+            ${opt("both", this._t("source_both"), f.source)}
+            ${opt("ha", this._t("source_ha"), f.source)}
+            ${opt("router", this._t("source_router"), f.source)}
+          </select>
+        </label>
+        <label>${esc(this._t("status"))}
+          <select id="status">
+            ${opt("", this._t("all_statuses"), f.status)}
+            ${opt("online", this._t("online"), f.status)}
+            ${opt("offline", this._t("offline"), f.status)}
+            ${opt("unknown", this._t("unknown"), f.status)}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="showDisabled" ${f.showDisabled ? "checked" : ""}>${esc(this._t("show_disabled"))}</label>
+        <label class="check"><input type="checkbox" id="showRemoved" ${f.showRemoved ? "checked" : ""}>${esc(this._t("show_removed"))}</label>
+      </div>
+      <div class="content">
+        <table>
+          <thead><tr id="head"></tr></thead>
+          <tbody id="rows"><tr><td class="empty" colspan="8">${esc(this._t("loading"))}</td></tr></tbody>
+        </table>
+      </div>
+      <div class="scrim" id="scrim" hidden></div>
+      <aside class="detail" id="detail" hidden></aside>
+    `;
+    const root = this.shadowRoot;
+    const menu = root.querySelector("ha-menu-button");
+    menu.hass = this._hass;
+    menu.narrow = this._narrow;
+
+    root.getElementById("refresh").addEventListener("click", () => this._fetch());
+    root.getElementById("search").addEventListener("input", (ev) => {
+      this._setFilter("search", ev.target.value);
+    });
+    for (const id of ["view", "ciClass", "source", "status"]) {
+      root.getElementById(id).addEventListener("change", (ev) => {
+        this._setFilter(id, ev.target.value);
+      });
+    }
+    for (const id of ["showRemoved", "showDisabled"]) {
+      root.getElementById(id).addEventListener("change", (ev) => {
+        this._setFilter(id, ev.target.checked);
+      });
+    }
+    root.getElementById("head").addEventListener("click", (ev) => {
+      const col = ev.target.closest("th")?.dataset.col;
+      if (!col) return;
+      if (this._filters.sort === col) this._filters.desc = !this._filters.desc;
+      else Object.assign(this._filters, { sort: col, desc: false });
+      this._saveFilters();
+      this._renderTable();
+    });
+    root.getElementById("rows").addEventListener("click", (ev) => {
+      const id = ev.target.closest("tr")?.dataset.ci;
+      if (id) this._select(id);
+    });
+    root.getElementById("scrim").addEventListener("click", () => this._select(null));
+    root.getElementById("detail").addEventListener("click", (ev) => {
+      const target = ev.target.closest("[data-action]");
+      if (!target) return;
+      const { action, value } = target.dataset;
+      if (action === "close") this._select(null);
+      else if (action === "ci") this._select(value);
+      else if (action === "navigate") this._navigate(value);
+    });
+    this.shadowRoot.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && this._selected) this._select(null);
+    });
+    this._renderClassOptions();
+    this._renderTable();
+  }
+
+  _setFilter(key, value) {
+    this._filters[key] = value;
+    this._saveFilters();
+    this._renderTable();
+  }
+
+  _renderClassOptions() {
+    const select = this.shadowRoot.getElementById("ciClass");
+    if (!select) return;
+    const counts = new Map();
+    for (const ci of this._cis) counts.set(ci.ci_class, (counts.get(ci.ci_class) || 0) + 1);
+    const current = this._filters.ciClass;
+    if (current) counts.set(current, counts.get(current) || 0);
+    const classes = [...counts.keys()].sort((a, b) =>
+      this._className(a).localeCompare(this._className(b)),
+    );
+    select.innerHTML =
+      `<option value="">${esc(this._t("all_classes"))}</option>` +
+      classes
+        .map(
+          (cls) =>
+            `<option value="${esc(cls)}" ${cls === current ? "selected" : ""}>${esc(this._className(cls))} (${counts.get(cls)})</option>`,
+        )
+        .join("");
+  }
+
+  _renderTable() {
+    const root = this.shadowRoot;
+    const head = root.getElementById("head");
+    if (!head) return;
+    const f = this._filters;
+    const cols = [
+      ["name", "col_name", ""],
+      ["class", "col_class", "wide"],
+      ["model", "col_model", "wide"],
+      ["area", "col_area", "wide"],
+      ["ip", "col_ip", ""],
+      ["status", "col_status", ""],
+      ["last_seen", "col_last_seen", "wide"],
+      ["source", "col_source", "wide"],
+    ];
+    head.innerHTML = cols
+      .map(
+        ([col, label, cls]) =>
+          `<th data-col="${col}" class="${cls} ${f.sort === col ? "sorted" : ""}">${esc(this._t(label))}${
+            f.sort === col ? (f.desc ? " ▾" : " ▴") : ""
+          }</th>`,
+      )
+      .join("");
+
+    const body = root.getElementById("rows");
+    if (!this._loaded) return;
+    if (this._error) {
+      body.innerHTML = `<tr><td class="empty error" colspan="8">${esc(this._t("error", { error: this._error }))}</td></tr>`;
+      root.getElementById("count").textContent = "";
+      return;
+    }
+    const rows = this._visible();
+    root.getElementById("count").textContent = this._t("count", {
+      shown: rows.length,
+      total: this._cis.length,
+    });
+    if (!rows.length) {
+      body.innerHTML = `<tr><td class="empty" colspan="8">${esc(this._t("empty"))}</td></tr>`;
+      return;
+    }
+    body.innerHTML = rows
+      .map((ci) => {
+        const status = statusOf(ci);
+        const source = sourceOf(ci);
+        const model = [ci.manufacturer, ci.model].filter(Boolean).join(" · ");
+        return `<tr data-ci="${esc(ci.ci_id)}" class="${ci.ci_id === this._selected ? "selected" : ""} ${source === "removed" || ci.disabled ? "muted" : ""}">
+          <td class="name">${esc(ci.name)}${ci.hostname && ci.hostname !== ci.name ? `<div class="sub">${esc(ci.hostname)}</div>` : ""}</td>
+          <td class="wide">${esc(this._className(ci.ci_class))}</td>
+          <td class="wide">${esc(model)}</td>
+          <td class="wide">${esc(ci.area || "")}</td>
+          <td class="mono">${esc(ci.ip_addresses.join(", "))}</td>
+          <td class="nowrap"><span class="dot ${status}"></span>${esc(this._t(status))}</td>
+          <td class="wide">${esc(this._relative(ci.last_seen))}</td>
+          <td class="wide">${this._sourceBadges(source)}</td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  _sourceBadges(source) {
+    if (source === "removed") return `<span class="badge removed">${esc(this._t("removed"))}</span>`;
+    const parts = [];
+    if (source === "both" || source === "ha") parts.push('<span class="badge ha">HA</span>');
+    if (source === "both" || source === "router") parts.push('<span class="badge net">Router</span>');
+    return parts.join(" ");
+  }
+
+  _relative(iso) {
+    if (!iso) return "";
+    const seconds = (new Date(iso).getTime() - Date.now()) / 1000;
+    const rtf = new Intl.RelativeTimeFormat(this._lang, { numeric: "auto" });
+    const abs = Math.abs(seconds);
+    if (abs < 5400) return rtf.format(Math.round(seconds / 60), "minute");
+    if (abs < 129600) return rtf.format(Math.round(seconds / 3600), "hour");
+    return rtf.format(Math.round(seconds / 86400), "day");
+  }
+
+  _absolute(iso) {
+    if (!iso) return "";
+    return new Date(iso).toLocaleString(this._hass?.locale?.language || this._lang);
+  }
+
+  _select(ciId) {
+    this._selected = ciId;
+    for (const tr of this.shadowRoot.querySelectorAll("tr[data-ci]")) {
+      tr.classList.toggle("selected", tr.dataset.ci === ciId);
+    }
+    this._renderDetail();
+  }
+
+  _navigate(path) {
+    history.pushState(null, "", path);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  _renderDetail() {
+    const root = this.shadowRoot;
+    const panel = root.getElementById("detail");
+    if (!panel) return;
+    const ci = this._selected && this._byId.get(this._selected);
+    root.getElementById("scrim").hidden = !ci;
+    panel.hidden = !ci;
+    if (!ci) return;
+
+    const field = (key, value, sourceKey) => {
+      if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) {
+        return "";
+      }
+      const shown = Array.isArray(value) ? value.join(", ") : value;
+      const manual = sourceKey && ci.sources[sourceKey] === "manual"
+        ? ` <span class="badge manual">${esc(this._t("manual"))}</span>`
+        : "";
+      return `<dt>${esc(this._t(key))}</dt><dd>${esc(shown)}${manual}</dd>`;
+    };
+    const status = statusOf(ci);
+    const relations = this._relations
+      .filter((r) => r.from_ci === ci.ci_id || r.to_ci === ci.ci_id)
+      .map((r) => {
+        const out = r.from_ci === ci.ci_id;
+        const other = this._byId.get(out ? r.to_ci : r.from_ci);
+        const type = this._t(`rel_${r.type}`);
+        const label = this._t(out ? "rel_out" : "rel_in", { type: type.startsWith("rel_") ? r.type : type });
+        return `<li><span class="rel">${esc(label)}</span>
+          <button class="link" data-action="ci" data-value="${esc(other?.ci_id || "")}">${esc(other?.name || (out ? r.to_ci : r.from_ci))}</button></li>`;
+      });
+    const actions = [];
+    if (ci.ha_device_id && ci.present_in_ha) {
+      actions.push(
+        `<button class="action" data-action="navigate" data-value="/config/devices/device/${esc(ci.ha_device_id)}">${esc(this._t("open_device"))}</button>`,
+      );
+    }
+    if (ci.configuration_url && /^https?:\/\//.test(ci.configuration_url)) {
+      actions.push(
+        `<a class="action" href="${esc(ci.configuration_url)}" target="_blank" rel="noreferrer">${esc(this._t("open_config"))}</a>`,
+      );
+    }
+
+    panel.innerHTML = `
+      <div class="detail-head">
+        <div>
+          <h2>${esc(ci.name)}</h2>
+          <div class="sub">${esc(this._className(ci.ci_class))} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
+        </div>
+        <button class="icon" data-action="close" title="${esc(this._t("close"))}">✕</button>
+      </div>
+      ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
+      <h3>${esc(this._t("section_general"))}</h3>
+      <dl>
+        ${field("f_manufacturer", ci.manufacturer, "manufacturer")}
+        ${field("f_model", ci.model, "model")}
+        ${field("f_firmware", ci.firmware, "firmware")}
+        ${field("f_hardware_version", ci.hardware_version, "hardware_version")}
+        ${field("f_serial_number", ci.serial_number, "serial_number")}
+        ${field("f_area", ci.area, "area")}
+        ${field("f_floor", ci.floor)}
+        ${field("f_labels", ci.labels)}
+        ${field("f_first_seen", this._absolute(ci.first_seen))}
+        ${field("f_ci_id", ci.ci_id)}
+      </dl>
+      <h3>${esc(this._t("section_network"))}</h3>
+      <dl>
+        ${field("f_ip", ci.ip_addresses)}
+        ${field("f_hostname", ci.hostname)}
+        ${field("f_interfaces", ci.interfaces.map((i) => `${i.kind}: ${i.address}`))}
+        ${field("col_last_seen", this._absolute(ci.last_seen))}
+      </dl>
+      <h3>${esc(this._t("section_ha"))}</h3>
+      <dl>
+        ${field("f_present", this._t(ci.present_in_ha && ci.ha_device_id ? "yes" : "no"))}
+        ${ci.disabled ? field("f_disabled", this._t("yes")) : ""}
+        ${field("f_integrations", ci.integrations)}
+        ${field("f_capabilities", ci.capabilities)}
+      </dl>
+      <h3>${esc(this._t("section_relations"))}</h3>
+      ${relations.length ? `<ul class="relations">${relations.join("")}</ul>` : `<p class="sub">${esc(this._t("no_relations"))}</p>`}
+    `;
+  }
+}
+
+const STYLE = `
+  :host {
+    display: block;
+    height: 100%;
+    background: var(--primary-background-color, #fafafa);
+    color: var(--primary-text-color, #212121);
+    font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif);
+    --hc-border: var(--divider-color, rgba(0, 0, 0, 0.12));
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: var(--header-height, 56px);
+    padding: 0 12px;
+    background: var(--app-header-background-color, var(--primary-color, #03a9f4));
+    color: var(--app-header-text-color, #fff);
+    border-bottom: var(--app-header-border-bottom, none);
+    box-sizing: border-box;
+  }
+  .title { font-size: 20px; flex: 1; margin-left: 4px; }
+  .count { font-size: 14px; opacity: 0.85; }
+  button.icon {
+    background: none;
+    border: none;
+    color: inherit;
+    font-size: 20px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+  button.icon:hover { background: rgba(127, 127, 127, 0.2); }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    align-items: center;
+    padding: 12px 16px;
+    background: var(--card-background-color, #fff);
+    border-bottom: 1px solid var(--hc-border);
+  }
+  .toolbar label { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--secondary-text-color, #727272); }
+  .toolbar input[type="search"] { flex: 1 1 240px; min-width: 180px; }
+  input[type="search"], select {
+    font: inherit;
+    font-size: 14px;
+    padding: 6px 8px;
+    border: 1px solid var(--hc-border);
+    border-radius: 6px;
+    background: var(--primary-background-color, #fafafa);
+    color: var(--primary-text-color, #212121);
+  }
+  .check input { margin: 0; }
+  .content { padding: 0 0 24px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th {
+    position: sticky;
+    top: 0;
+    text-align: left;
+    font-weight: 500;
+    color: var(--secondary-text-color, #727272);
+    background: var(--primary-background-color, #fafafa);
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--hc-border);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+  th.sorted { color: var(--primary-text-color, #212121); }
+  td { padding: 8px 12px; border-bottom: 1px solid var(--hc-border); vertical-align: top; }
+  tbody tr[data-ci] { cursor: pointer; }
+  tbody tr[data-ci]:hover { background: rgba(127, 127, 127, 0.08); }
+  tr.selected { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12) !important; }
+  tr.muted td { opacity: 0.55; }
+  td.name { font-weight: 500; }
+  .sub { font-size: 12px; font-weight: normal; color: var(--secondary-text-color, #727272); }
+  .nowrap { white-space: nowrap; }
+  .mono { font-family: var(--code-font-family, monospace); font-size: 13px; }
+  .empty { text-align: center; padding: 32px; color: var(--secondary-text-color, #727272); }
+  .error { color: var(--error-color, #db4437); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .dot.online { background: var(--success-color, #43a047); }
+  .dot.offline { background: var(--error-color, #db4437); }
+  .dot.unknown { background: var(--disabled-text-color, #9e9e9e); }
+  .badge {
+    display: inline-block;
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    border: 1px solid var(--hc-border);
+    color: var(--secondary-text-color, #727272);
+  }
+  .badge.ha { border-color: var(--primary-color, #03a9f4); color: var(--primary-color, #03a9f4); }
+  .badge.net { border-color: var(--success-color, #43a047); color: var(--success-color, #43a047); }
+  .badge.manual { border-color: var(--warning-color, #ffa600); color: var(--warning-color, #ffa600); }
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.3); z-index: 10; }
+  .detail {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(440px, 100vw);
+    overflow-y: auto;
+    background: var(--card-background-color, #fff);
+    box-shadow: -2px 0 12px rgba(0, 0, 0, 0.25);
+    padding: 16px 20px 32px;
+    box-sizing: border-box;
+    z-index: 11;
+  }
+  [hidden] { display: none !important; }
+  .detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .detail h2 { margin: 4px 0; font-size: 20px; font-weight: 500; }
+  .detail h3 {
+    margin: 20px 0 6px;
+    font-size: 13px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--secondary-text-color, #727272);
+  }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 14px; }
+  dt { color: var(--secondary-text-color, #727272); }
+  dd { margin: 0; word-break: break-word; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .action {
+    font: inherit;
+    font-size: 14px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--primary-color, #03a9f4);
+    color: var(--primary-color, #03a9f4);
+    background: none;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .relations { list-style: none; padding: 0; margin: 0; font-size: 14px; }
+  .relations li { padding: 3px 0; }
+  .rel { color: var(--secondary-text-color, #727272); margin-right: 6px; }
+  button.link {
+    font: inherit;
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--primary-color, #03a9f4);
+    cursor: pointer;
+  }
+  @media (max-width: 870px) {
+    .wide { display: none; }
+  }
+`;
+
+if (!customElements.get("homecmdb-panel")) {
+  customElements.define("homecmdb-panel", HomeCMDBPanel);
+}

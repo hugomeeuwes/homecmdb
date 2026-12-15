@@ -1,4 +1,4 @@
-"""Websocket API used by the (upcoming) HomeCMDB panel."""
+"""Websocket API used by the HomeCMDB panel."""
 
 from __future__ import annotations
 
@@ -7,8 +7,10 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN
+from .inventory import SIGNAL_INVENTORY_UPDATED
 
 DATA_WS_REGISTERED = f"{DOMAIN}_ws_registered"
 
@@ -20,6 +22,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
         return
     hass.data[DATA_WS_REGISTERED] = True
     websocket_api.async_register_command(hass, ws_list_inventory)
+    websocket_api.async_register_command(hass, ws_subscribe_inventory)
 
 
 def _manager(hass: HomeAssistant):
@@ -53,3 +56,25 @@ def ws_list_inventory(
             ],
         },
     )
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
+@websocket_api.require_admin
+@callback
+def ws_subscribe_inventory(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Send an (empty) event whenever the inventory changes.
+
+    The panel then fetches the inventory again, so a change is never sent
+    twice in different shapes.
+    """
+
+    @callback
+    def _forward() -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], {}))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_INVENTORY_UPDATED, _forward
+    )
+    connection.send_result(msg["id"])

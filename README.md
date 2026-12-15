@@ -13,7 +13,8 @@ A configuration management database (CMDB) for your home network, as a Home Assi
 - Creates `connected_to` relations from HA's `via_device` links (for example a Zigbee lamp via its coordinator).
 - Keeps a stable CI id, first-seen date and manual overrides; manual values always win over HA.
 - Keeps CIs whose HA device was removed, flagged as no longer present.
-- Exposes a sensor with the number of CIs and a websocket command `homecmdb/inventory` for the upcoming panel.
+- Adds a **HomeCMDB** page to the sidebar (admins only): a searchable, sortable list of all CIs with filters for class, source (HA, router or both), online status, and a toggle between devices and software/services. Click a row for the details, relations and a link to the device in HA. The list updates live.
+- Exposes a sensor with the number of CIs and the websocket commands `homecmdb/inventory` and `homecmdb/subscribe` used by the panel.
 - Options: leave out devices from chosen integrations.
 - Optional router adapter (v0.2): reads the ARP table and DHCP leases from your router every minute. Adds IP addresses, hostname, online status and last-seen time to known devices, and adds devices that HA does not know as CIs of class `unknown`. Network-only devices are kept across restarts and merged into the HA device when HA later learns the same MAC.
 
