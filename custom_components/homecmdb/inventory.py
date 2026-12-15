@@ -39,8 +39,10 @@ from .const import (
     DOMAIN,
     HASSIO_SPECIAL,
     INTEGRATION_CLASS_MAP,
+    MANUAL_REL_TYPES,
     REBUILD_COOLDOWN,
     REL_CONNECTED_TO,
+    REL_RUNS_ON,
     SAVE_DELAY,
     SOURCE_HA,
     SOURCE_MANUAL,
@@ -51,6 +53,16 @@ from .const import (
     scan_interval,
 )
 from .models import ConfigurationItem, Interface, Member, Relationship, Suggestion
+from .proxmox import (
+    DOMAIN_PROXMOX,
+    KIND_CLASS,
+    KIND_NODE,
+    SOURCE_PROXMOX,
+    ProxmoxDevice,
+    host_matches,
+    proxmox_kind,
+    same_name,
+)
 from .reconcile import Fragment, pair, reconcile
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
@@ -86,8 +98,11 @@ def classify(
     entry_type: dr.DeviceEntryType | None,
     identifiers: set[tuple[str, str]],
     entity_domains: set[str],
+    model: str | None = None,
 ) -> str:
     """Derive a CI class from what HA knows about a device."""
+    if kind := proxmox_kind(identifiers, model):
+        return KIND_CLASS[kind]
     for ident_domain, ident in identifiers:
         if ident_domain == "hassio":
             # Supervisor devices: Core, Supervisor, OS, host, or an app.
@@ -178,6 +193,8 @@ class InventoryManager:
         self._records = (stored or {}).get("records", {})
         self._links = {pair(*p) for p in (stored or {}).get("links", [])}
         self._splits = {pair(*p) for p in (stored or {}).get("splits", [])}
+        # Relations added by hand: [from CI, type, to CI].
+        self._manual_relations: list[list[str]] = (stored or {}).get("relations", [])
         self.async_rebuild()
         for event in (
             dr.EVENT_DEVICE_REGISTRY_UPDATED,
@@ -384,6 +401,8 @@ class InventoryManager:
         for ci_id, record in self._records.items():
             if ci_id in cis or "mac" in record or "router" in record:
                 continue
+            if "proxmox_host" in record:
+                continue
             if record.get("manual"):
                 continue
             if ci_id in self._member_of:
@@ -400,7 +419,9 @@ class InventoryManager:
         self.relationships = self._build_relationships(dev_reg, ci_by_device)
         self.wifi = read_wifi(self.hass, excluded)
         self._merge_network(now)
+        self._merge_proxmox(dev_reg, now)
         self._merge_manual()
+        self._add_manual_relations()
         if self._dirty:
             # Only structural changes are saved right away; last_seen and
             # similar volatile data is written on shutdown (storage-friendly).
@@ -494,6 +515,7 @@ class InventoryManager:
                 dr.DeviceEntryType.SERVICE if all_service else None,
                 identifiers,
                 entity_domains,
+                pick(lambda p: p.device.model),
             ),
             "manufacturer": pick(lambda p: p.device.manufacturer),
             "model": pick(lambda p: p.device.model),
@@ -687,6 +709,149 @@ class InventoryManager:
             if (ip := record.get("ip")) and ip not in ci.ip_addresses:
                 ci.ip_addresses.insert(0, ip)
                 ci.sources.setdefault("ip_addresses", SOURCE_MANUAL)
+
+    def _merge_proxmox(self, dev_reg: dr.DeviceRegistry, now: str) -> None:
+        """Stack Proxmox VE CIs: host hardware, hypervisor, guests."""
+        found: list[ProxmoxDevice] = []
+        for ci in self.cis.values():
+            if not ci.present_in_ha or DOMAIN_PROXMOX not in ci.integrations:
+                continue
+            for device_id in ci.ha_device_ids:
+                device = dev_reg.async_get(device_id)
+                if device is None:
+                    continue
+                kind = proxmox_kind(set(device.identifiers), device.model)
+                if kind is None:
+                    continue
+                host = None
+                if kind == KIND_NODE:
+                    for entry_id in device.config_entries:
+                        entry = self.hass.config_entries.async_get_entry(entry_id)
+                        if entry and entry.domain == DOMAIN_PROXMOX:
+                            host = entry.data.get("host")
+                found.append(ProxmoxDevice(ci.ci_id, kind, device, host))
+                break
+        if not found:
+            return
+
+        by_device = {p.device.id: p for p in found}
+        proxmox_cis = {p.ci_id for p in found}
+        # Guests: the via_device link becomes "runs on" the node.
+        node_ci: dict[str, str] = {}
+        for p in found:
+            if p.kind == KIND_NODE:
+                node_ci[p.device.id] = p.ci_id
+        guest_rel: dict[str, str] = {}
+        for p in found:
+            parent = by_device.get(p.device.via_device_id or "")
+            if p.kind != KIND_NODE and parent and parent.kind == KIND_NODE:
+                guest_rel[p.ci_id] = parent.ci_id
+        self.relationships = [
+            r
+            for r in self.relationships
+            if not (r.type == REL_CONNECTED_TO and guest_rel.get(r.from_ci) == r.to_ci)
+        ]
+        for guest, node in guest_rel.items():
+            self.relationships.append(
+                Relationship(guest, node, REL_RUNS_ON, SOURCE_PROXMOX)
+            )
+
+        # The physical host under each node.
+        for p in found:
+            if p.kind != KIND_NODE:
+                continue
+            node = self.cis[p.ci_id]
+            host_ci = next(
+                (
+                    ci
+                    for ci in self.cis.values()
+                    if ci.ci_id not in proxmox_cis
+                    and host_matches(p.host, ci.ip_addresses, ci.hostname)
+                ),
+                None,
+            )
+            if host_ci is not None:
+                if (
+                    host_ci.ci_class == CLASS_UNKNOWN
+                    and host_ci.sources.get("ci_class") != SOURCE_MANUAL
+                ):
+                    host_ci.ci_class = CLASS_HARDWARE
+                    host_ci.sources["ci_class"] = SOURCE_PROXMOX
+                # Its "connected to router" stays; it is the box on the LAN.
+            else:
+                record_id = next(
+                    (
+                        i
+                        for i, r in self._records.items()
+                        if r.get("proxmox_host") == p.device.id
+                    ),
+                    None,
+                ) or self._new_record(now, proxmox_host=p.device.id)
+                record = self._records[record_id]
+                values: dict[str, Any] = {
+                    "name": f"{node.name} (host)",
+                    "ci_class": CLASS_HARDWARE,
+                }
+                sources = {key: SOURCE_PROXMOX for key in values}
+                self._apply_overrides(record, values, sources)
+                host_ci = self.cis[record_id] = ConfigurationItem(
+                    ci_id=record_id,
+                    first_seen=record["first_seen"],
+                    present_in_ha=False,
+                    area=node.area,
+                    floor=node.floor,
+                    ip_addresses=[p.host] if p.host else [],
+                    sources=sources,
+                    **values,
+                )
+            self.relationships.append(
+                Relationship(p.ci_id, host_ci.ci_id, REL_RUNS_ON, SOURCE_PROXMOX)
+            )
+
+        # What runs inside a VM or container: CIs with the same name.
+        guests = [p for p in found if p.kind != KIND_NODE and p.ci_id in guest_rel]
+        if not guests:
+            return
+        for ci in self.cis.values():
+            if ci.ci_id in proxmox_cis or ci.ci_class == CLASS_HARDWARE:
+                continue
+            for p in guests:
+                guest = self.cis[p.ci_id]
+                if same_name(guest.name, ci.name) or same_name(guest.name, ci.hostname):
+                    self.relationships.append(
+                        Relationship(ci.ci_id, p.ci_id, REL_RUNS_ON, SOURCE_PROXMOX)
+                    )
+                    break
+
+    @callback
+    def async_add_relation(self, from_ci: str, rel_type: str, to_ci: str) -> None:
+        """Add a relation by hand (e.g. a NIC passed through to a VM)."""
+        if rel_type not in MANUAL_REL_TYPES:
+            raise ValueError(f"Unknown relation type {rel_type}")
+        if from_ci == to_ci or from_ci not in self.cis or to_ci not in self.cis:
+            raise ValueError("Pick two different, existing items")
+        item = [from_ci, rel_type, to_ci]
+        if item not in self._manual_relations:
+            self._manual_relations.append(item)
+            self._dirty = True
+        self.async_rebuild()
+
+    @callback
+    def async_remove_relation(self, from_ci: str, rel_type: str, to_ci: str) -> None:
+        """Remove a relation that was added by hand."""
+        item = [from_ci, rel_type, to_ci]
+        if item not in self._manual_relations:
+            raise ValueError("Only relations added by hand can be removed")
+        self._manual_relations.remove(item)
+        self._dirty = True
+        self.async_rebuild()
+
+    def _add_manual_relations(self) -> None:
+        for from_ci, rel_type, to_ci in self._manual_relations:
+            if from_ci in self.cis and to_ci in self.cis:
+                self.relationships.append(
+                    Relationship(from_ci, to_ci, rel_type, SOURCE_MANUAL)
+                )
 
     def _new_record(self, now: str, **data: Any) -> str:
         ci_id = f"ci_{uuid.uuid4().hex[:12]}"
@@ -962,6 +1127,7 @@ class InventoryManager:
             "records": self._records,
             "links": sorted(self._links),
             "splits": sorted(self._splits),
+            "relations": self._manual_relations,
         }
 
     async def async_flush(self) -> None:

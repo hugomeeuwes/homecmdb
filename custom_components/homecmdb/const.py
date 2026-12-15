@@ -35,6 +35,7 @@ CLASS_MEDIA_DEVICE: Final = "media_device"
 CLASS_CLIENT: Final = "client"
 CLASS_HYPERVISOR: Final = "hypervisor"
 CLASS_VIRTUAL_MACHINE: Final = "virtual_machine"
+CLASS_CONTAINER: Final = "container"
 CLASS_OPERATING_SYSTEM: Final = "operating_system"
 CLASS_APPLICATION: Final = "application"
 CLASS_SERVICE: Final = "service"
@@ -47,6 +48,7 @@ CI_CLASSES: Final = (
     CLASS_CLIENT,
     CLASS_HYPERVISOR,
     CLASS_VIRTUAL_MACHINE,
+    CLASS_CONTAINER,
     CLASS_OPERATING_SYSTEM,
     CLASS_APPLICATION,
     CLASS_SERVICE,
@@ -56,6 +58,17 @@ CI_CLASSES: Final = (
 # Relationship types.
 REL_CONNECTED_TO: Final = "connected_to"
 REL_RUNS_ON: Final = "runs_on"
+REL_PART_OF: Final = "part_of"
+REL_PASSTHROUGH: Final = "passthrough_to"  # e.g. a NIC passed through to a VM
+REL_DEPENDS_ON: Final = "depends_on"
+# Types a user can add by hand in the panel.
+MANUAL_REL_TYPES: Final = (
+    REL_CONNECTED_TO,
+    REL_RUNS_ON,
+    REL_PART_OF,
+    REL_PASSTHROUGH,
+    REL_DEPENDS_ON,
+)
 
 # Integration domain -> CI class. Only a starting point; users can override
 # per CI, and unknown integrations fall back to entity-based heuristics.

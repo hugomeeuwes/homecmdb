@@ -1,0 +1,95 @@
+"""Tests for the Proxmox VE layers and relations added by hand."""
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.homecmdb.const import DOMAIN
+from custom_components.homecmdb.proxmox import host_matches, proxmox_kind
+
+
+def test_kind_and_host() -> None:
+    """Core and custom integration identifiers are recognised."""
+    assert proxmox_kind({("proxmoxve", "abc_node_node/pve")}, "Node") == "node"
+    assert proxmox_kind({("proxmoxve", "abc_vm_101")}, "VM") == "vm"
+    assert proxmox_kind({("proxmoxve", "abc_container_200")}, None) == "container"
+    assert proxmox_kind({("proxmoxve", "abc_storage_local")}, None) == "storage"
+    assert proxmox_kind({("proxmoxve", "x_LXC_200")}, None) == "container"
+    assert proxmox_kind({("proxmoxve", "x")}, "QEMU") == "vm"
+    assert proxmox_kind({("hue", "abc_vm_1")}, "VM") is None
+    assert host_matches("192.168.100.10", ["192.168.100.10"], None)
+    assert host_matches("pve.lan", [], "PVE")
+    assert not host_matches("pve.lan", ["1.2.3.4"], "other")
+
+
+async def test_proxmox_layers(hass: HomeAssistant) -> None:
+    """Host hardware <- node <- VMs/containers <- what runs inside."""
+    pve = MockConfigEntry(domain="proxmoxve", data={"host": "192.168.100.10"})
+    pve.add_to_hass(hass)
+    opn = MockConfigEntry(domain="opnsense")
+    opn.add_to_hass(hass)
+    dev_reg = dr.async_get(hass)
+    node = dev_reg.async_get_or_create(
+        config_entry_id=pve.entry_id,
+        identifiers={("proxmoxve", f"{pve.entry_id}_node_node/pve")},
+        name="pve",
+        model="Node",
+    )
+    vm = dev_reg.async_get_or_create(
+        config_entry_id=pve.entry_id,
+        identifiers={("proxmoxve", f"{pve.entry_id}_vm_100")},
+        name="OPNsense",
+        model="VM",
+        entry_type=dr.DeviceEntryType.SERVICE,
+        via_device=("proxmoxve", f"{pve.entry_id}_node_node/pve"),
+    )
+    ct = dev_reg.async_get_or_create(
+        config_entry_id=pve.entry_id,
+        identifiers={("proxmoxve", f"{pve.entry_id}_container_200")},
+        name="immich",
+        model="Container",
+        entry_type=dr.DeviceEntryType.SERVICE,
+        via_device=("proxmoxve", f"{pve.entry_id}_node_node/pve"),
+    )
+    firewall = dev_reg.async_get_or_create(
+        config_entry_id=opn.entry_id,
+        identifiers={("opnsense", "fw")},
+        name="opnsense",
+    )
+
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+
+    def ci(device):
+        return next(c for c in manager.cis.values() if c.ha_device_id == device.id)
+
+    assert ci(node).ci_class == "hypervisor"
+    assert ci(vm).ci_class == "virtual_machine"
+    assert ci(ct).ci_class == "container"
+    rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
+    assert (ci(vm).ci_id, "runs_on", ci(node).ci_id) in rels
+    assert (ci(ct).ci_id, "runs_on", ci(node).ci_id) in rels
+    assert (ci(vm).ci_id, "connected_to", ci(node).ci_id) not in rels
+    assert (ci(firewall).ci_id, "runs_on", ci(vm).ci_id) in rels
+
+    host = next(c for c in manager.cis.values() if c.name == "pve (host)")
+    assert host.ci_class == "hardware" and host.ip_addresses == ["192.168.100.10"]
+    assert (ci(node).ci_id, "runs_on", host.ci_id) in rels
+
+    # A stable id across rebuilds, so relations by hand keep pointing at it.
+    manager.async_rebuild()
+    assert host.ci_id in manager.cis
+
+    # Relations by hand: a NIC passed through to the OPNsense VM.
+    nic = manager.async_add_manual("NIC WAN", "hardware")
+    manager.async_add_relation(nic, "part_of", host.ci_id)
+    manager.async_add_relation(nic, "passthrough_to", ci(vm).ci_id)
+    rels = {(r.from_ci, r.type, r.to_ci, r.source) for r in manager.relationships}
+    assert (nic, "passthrough_to", ci(vm).ci_id, "manual") in rels
+    manager.async_remove_relation(nic, "part_of", host.ci_id)
+    assert not any(
+        r.type == "part_of" and r.from_ci == nic for r in manager.relationships
+    )

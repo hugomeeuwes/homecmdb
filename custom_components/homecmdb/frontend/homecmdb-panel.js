@@ -103,12 +103,18 @@ const TEXT = {
     cls_client: "Phone / computer",
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtual machine",
+    cls_container: "Container",
     cls_operating_system: "Operating system",
     cls_application: "Application",
     cls_service: "Service",
     cls_unknown: "Unclassified",
     rel_connected_to: "connected to",
     rel_runs_on: "runs on",
+    rel_part_of: "part of",
+    rel_passthrough_to: "passed through to",
+    rel_depends_on: "depends on",
+    add_relation: "Add relation",
+    remove_relation: "Remove relation",
     section_members: "Merged from",
     split: "Split off",
     merge_with: "Merge with another item",
@@ -260,12 +266,18 @@ const TEXT = {
     cls_client: "Telefoon / computer",
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtuele machine",
+    cls_container: "Container",
     cls_operating_system: "Besturingssysteem",
     cls_application: "Applicatie",
     cls_service: "Service",
     cls_unknown: "Niet geclassificeerd",
     rel_connected_to: "verbonden met",
     rel_runs_on: "draait op",
+    rel_part_of: "onderdeel van",
+    rel_passthrough_to: "doorgegeven aan (passthrough)",
+    rel_depends_on: "afhankelijk van",
+    add_relation: "Relatie toevoegen",
+    remove_relation: "Relatie verwijderen",
     section_members: "Samengevoegd uit",
     split: "Loskoppelen",
     merge_with: "Samenvoegen met ander item",
@@ -325,6 +337,9 @@ const SOFTWARE_CLASSES = new Set([
   "operating_system",
 ]);
 
+// Relation types a user can add by hand.
+const REL_TYPES = ["runs_on", "part_of", "passthrough_to", "connected_to", "depends_on"];
+
 // All CI classes, for the "add device" form.
 const CLASSES = [
   "hardware",
@@ -334,6 +349,7 @@ const CLASSES = [
   "client",
   "hypervisor",
   "virtual_machine",
+  "container",
   "operating_system",
   "application",
   "service",
@@ -949,7 +965,15 @@ class HomeCMDBPanel extends HTMLElement {
       if (action === "close") this._select(null);
       else if (action === "ci") this._select(value);
       else if (action === "navigate") this._navigate(value);
-      else if (action === "remove-manual") {
+      else if (action === "add-relation") {
+        const to = root.getElementById("rel-target")?.value;
+        const type = root.getElementById("rel-type")?.value;
+        if (!to) return;
+        this._action({ type: "homecmdb/add_relation", from_ci: this._selected, rel_type: type, to_ci: to });
+      } else if (action === "remove-relation") {
+        const [from, type, to] = JSON.parse(value);
+        this._action({ type: "homecmdb/remove_relation", from_ci: from, rel_type: type, to_ci: to });
+      } else if (action === "remove-manual") {
         const id = this._selected;
         this._select(null);
         this._action({ type: "homecmdb/remove_manual", ci_id: id });
@@ -1121,8 +1145,12 @@ class HomeCMDBPanel extends HTMLElement {
         const other = this._byId.get(out ? r.to_ci : r.from_ci);
         const type = this._t(`rel_${r.type}`);
         const label = this._t(out ? "rel_out" : "rel_in", { type: type.startsWith("rel_") ? r.type : type });
+        const remove =
+          r.source === "manual"
+            ? ` <button class="icon small" data-action="remove-relation" data-value="${esc(JSON.stringify([r.from_ci, r.type, r.to_ci]))}" title="${esc(this._t("remove_relation"))}">✕</button>`
+            : "";
         return `<li><span class="rel">${esc(label)}</span>
-          <button class="link" data-action="ci" data-value="${esc(other?.ci_id || "")}">${esc(other?.name || (out ? r.to_ci : r.from_ci))}</button></li>`;
+          <button class="link" data-action="ci" data-value="${esc(other?.ci_id || "")}">${esc(other?.name || (out ? r.to_ci : r.from_ci))}</button>${remove}</li>`;
       });
     const actions = [];
     if (ci.manual) {
@@ -1155,6 +1183,11 @@ class HomeCMDBPanel extends HTMLElement {
         </div>
       </li>`,
     );
+    const relOptions = this._cis
+      .filter((o) => o.ci_id !== ci.ci_id && sourceOf(o) !== "removed")
+      .sort((a, b) => (a.name || "").localeCompare(b.name || ""))
+      .map((o) => `<option value="${esc(o.ci_id)}">${esc(o.name)}</option>`)
+      .join("");
     const mergeOptions = this._cis
       .filter(
         (o) =>
@@ -1226,6 +1259,11 @@ class HomeCMDBPanel extends HTMLElement {
       ${members.length ? `<h3>${esc(this._t("section_members"))}</h3><ul class="members">${members.join("")}</ul>` : ""}
       <h3>${esc(this._t("section_relations"))}</h3>
       ${relations.length ? `<ul class="relations">${relations.join("")}</ul>` : `<p class="sub">${esc(this._t("no_relations"))}</p>`}
+      <div class="merge">
+        <select id="rel-type">${REL_TYPES.map((t) => `<option value="${t}">${esc(this._t(`rel_${t}`))}</option>`).join("")}</select>
+        <select id="rel-target"><option value=""></option>${relOptions}</select>
+        <button class="action" data-action="add-relation">${esc(this._t("add_relation"))}</button>
+      </div>
       ${
         SOFTWARE_CLASSES.has(ci.ci_class) || sourceOf(ci) === "removed"
           ? ""
@@ -1272,6 +1310,7 @@ const STYLE = `
     cursor: pointer;
   }
   button.icon:hover { background: rgba(127, 127, 127, 0.2); }
+  button.icon.small { width: auto; height: auto; padding: 0 4px; font-size: 12px; }
   button.scan {
     background: none;
     border: 1px solid currentColor;
