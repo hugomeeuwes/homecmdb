@@ -105,6 +105,38 @@ const TEXT = {
     match_identifier: "same device id",
     match_same_name: "same name",
     match_similar_name: "similar name, same manufacturer",
+    problems: "{count} problems",
+    problems_none: "No open problems",
+    problems_ignored: "{count} ignored",
+    show_ignored: "Show ignored",
+    hide_ignored: "Hide ignored",
+    rule_offline: "Offline",
+    rule_new_device: "New device on the network",
+    rule_ip_conflict: "IP address conflict",
+    desc_offline_router: "Last seen by the router {since}.",
+    desc_offline_home_assistant: "All entities unavailable (started {since}).",
+    desc_new_device: "First seen {since}. Not known in Home Assistant.",
+    desc_ip_conflict: "{ip} is used by more than one device.",
+    sev_info: "info",
+    sev_warning: "warning",
+    sev_error: "error",
+    ignore: "Ignore…",
+    ignore_once: "This time (until it is solved)",
+    ignore_exception: "Always for this device and problem type",
+    ignore_reason: "Reason (optional)",
+    ignore_until: "Until (optional)",
+    ignore_device: "Device",
+    save: "Save",
+    cancel: "Cancel",
+    unignore: "Show again",
+    delete_exception: "Remove exception",
+    status_ignored: "ignored",
+    status_exception: "exception",
+    section_problems: "Problems",
+    section_exceptions: "Exceptions",
+    no_problems: "No problems.",
+    until: "until {date}",
+    with_problems: "With problems",
   },
   nl: {
     title: "HomeCMDB",
@@ -209,6 +241,38 @@ const TEXT = {
     match_identifier: "zelfde apparaat-id",
     match_same_name: "zelfde naam",
     match_similar_name: "vergelijkbare naam, zelfde fabrikant",
+    problems: "{count} problemen",
+    problems_none: "Geen open problemen",
+    problems_ignored: "{count} genegeerd",
+    show_ignored: "Toon genegeerde",
+    hide_ignored: "Verberg genegeerde",
+    rule_offline: "Offline",
+    rule_new_device: "Nieuw apparaat op het netwerk",
+    rule_ip_conflict: "IP-adresconflict",
+    desc_offline_router: "Laatst gezien door de router {since}.",
+    desc_offline_home_assistant: "Alle entiteiten onbeschikbaar (begonnen {since}).",
+    desc_new_device: "Voor het eerst gezien {since}. Onbekend in Home Assistant.",
+    desc_ip_conflict: "{ip} wordt door meer dan één apparaat gebruikt.",
+    sev_info: "info",
+    sev_warning: "waarschuwing",
+    sev_error: "fout",
+    ignore: "Negeren…",
+    ignore_once: "Deze keer (tot het is opgelost)",
+    ignore_exception: "Altijd voor dit apparaat en dit soort probleem",
+    ignore_reason: "Reden (optioneel)",
+    ignore_until: "Tot (optioneel)",
+    ignore_device: "Apparaat",
+    save: "Opslaan",
+    cancel: "Annuleren",
+    unignore: "Weer tonen",
+    delete_exception: "Uitzondering verwijderen",
+    status_ignored: "genegeerd",
+    status_exception: "uitzondering",
+    section_problems: "Problemen",
+    section_exceptions: "Uitzonderingen",
+    no_problems: "Geen problemen.",
+    until: "tot {date}",
+    with_problems: "Met problemen",
   },
 };
 
@@ -263,6 +327,10 @@ class HomeCMDBPanel extends HTMLElement {
     this._byId = new Map();
     this._relations = [];
     this._suggestions = [];
+    this._problems = [];
+    this._exceptions = [];
+    this._ignoreForm = null; // problem key whose ignore form is open
+    this._showIgnored = false;
     this._selected = null;
     this._error = null;
     this._loaded = false;
@@ -328,7 +396,12 @@ class HomeCMDBPanel extends HTMLElement {
 
   async _fetch() {
     try {
-      const data = await this._hass.callWS({ type: "homecmdb/inventory" });
+      const [data, problems] = await Promise.all([
+        this._hass.callWS({ type: "homecmdb/inventory" }),
+        this._hass.callWS({ type: "homecmdb/problems" }).catch(() => null),
+      ]);
+      this._problems = problems?.problems || [];
+      this._exceptions = problems?.exceptions || [];
       this._cis = data.cis;
       this._byId = new Map(data.cis.map((ci) => [ci.ci_id, ci]));
       this._relations = data.relationships;
@@ -340,6 +413,7 @@ class HomeCMDBPanel extends HTMLElement {
     this._loaded = true;
     this._renderClassOptions();
     this._renderTable();
+    this._renderProblems();
     this._renderSuggestions();
     this._renderDetail();
   }
@@ -360,6 +434,146 @@ class HomeCMDBPanel extends HTMLElement {
 
   _matchText(reasons) {
     return reasons.map((r) => (TEXT.en[`match_${r}`] ? this._t(`match_${r}`) : r)).join(", ");
+  }
+
+  _openProblemCis() {
+    return new Set(this._problems.filter((p) => p.status === "open").flatMap((p) => p.ci_ids));
+  }
+
+  // Re-rendering must not throw away what the user is typing in a form.
+  _keepForm(container, render) {
+    const form = container.querySelector("form.ignore-form");
+    const state = form && {
+      key: form.dataset.key,
+      values: [...form.querySelectorAll("[data-field]")].map((el) => el.value),
+      scope: form.querySelector("input[name=scope]:checked")?.value,
+    };
+    render();
+    const again = state && container.querySelector(`form.ignore-form[data-key="${CSS.escape(state.key)}"]`);
+    if (!again) return;
+    again.querySelectorAll("[data-field]").forEach((el, i) => {
+      el.value = state.values[i] ?? el.value;
+    });
+    const radio = again.querySelector(`input[name=scope][value="${state.scope}"]`);
+    if (radio) radio.checked = true;
+  }
+
+  _problemsOf(ciId) {
+    return this._problems.filter((p) => p.ci_ids.includes(ciId));
+  }
+
+  _problemItem(p, withNames) {
+    const since = this._relative(p.since);
+    const descKey = p.rule === "offline" ? `desc_offline_${p.details.source}` : `desc_${p.rule}`;
+    const desc = TEXT.en[descKey] ? this._t(descKey, { since, ip: p.details.ip || "" }) : "";
+    const names = withNames
+      ? p.ci_ids
+          .map((id) => {
+            const ci = this._byId.get(id);
+            return `<button class="link" data-action="ci" data-value="${esc(id)}">${esc(ci?.name || id)}</button>`;
+          })
+          .join(", ")
+      : "";
+    const rule = TEXT.en[`rule_${p.rule}`] ? this._t(`rule_${p.rule}`) : p.rule;
+    const status = p.status === "open" ? "" : ` <span class="badge">${esc(this._t(`status_${p.status}`))}</span>`;
+    const reason = p.reason ? ` <span class="sub">— ${esc(p.reason)}</span>` : "";
+    let buttons = "";
+    if (p.status === "open" && this._ignoreForm !== p.key) {
+      buttons = `<button class="link" data-action="ignore-form" data-value="${esc(p.key)}">${esc(this._t("ignore"))}</button>`;
+    } else if (p.status === "ignored") {
+      buttons = `<button class="link" data-action="unignore" data-value="${esc(p.key)}">${esc(this._t("unignore"))}</button>`;
+    } else if (p.status === "exception") {
+      buttons = `<button class="link" data-action="delete-exception" data-value="${esc(p.exception_id)}">${esc(this._t("delete_exception"))}</button>`;
+    }
+    const devices =
+      p.ci_ids.length > 1
+        ? `<label>${esc(this._t("ignore_device"))} <select data-field="ci_id">${p.ci_ids
+            .map((id) => `<option value="${esc(id)}">${esc(this._byId.get(id)?.name || id)}</option>`)
+            .join("")}</select></label>`
+        : "";
+    const form =
+      this._ignoreForm === p.key
+        ? `<form class="ignore-form" data-key="${esc(p.key)}">
+            <label class="check"><input type="radio" name="scope" value="once" checked>${esc(this._t("ignore_once"))}</label>
+            <label class="check"><input type="radio" name="scope" value="exception">${esc(this._t("ignore_exception"))}</label>
+            ${devices}
+            <input type="text" data-field="reason" placeholder="${esc(this._t("ignore_reason"))}">
+            <label>${esc(this._t("ignore_until"))} <input type="date" data-field="until"></label>
+            <div class="buttons">
+              <button class="action" type="submit">${esc(this._t("save"))}</button>
+              <button class="action secondary" type="button" data-action="ignore-cancel">${esc(this._t("cancel"))}</button>
+            </div>
+          </form>`
+        : "";
+    return `<li class="${p.status === "open" ? "" : "muted"}">
+      <div><span class="sev ${esc(p.severity)}">${esc(this._t(`sev_${p.severity}`))}</span>
+        <strong>${esc(rule)}</strong>${names ? ` · ${names}` : ""}${status}${reason}</div>
+      ${desc ? `<div class="sub">${esc(desc)}</div>` : ""}
+      ${buttons ? `<div class="buttons">${buttons}</div>` : ""}
+      ${form}
+    </li>`;
+  }
+
+  _renderProblems() {
+    const box = this.shadowRoot.getElementById("problems");
+    if (!box) return;
+    const order = { error: 0, warning: 1, info: 2 };
+    const sorted = [...this._problems].sort(
+      (a, b) => order[a.severity] - order[b.severity] || (a.since < b.since ? 1 : -1),
+    );
+    const open = sorted.filter((p) => p.status === "open");
+    const ignored = sorted.filter((p) => p.status !== "open");
+    box.hidden = !sorted.length;
+    if (!sorted.length) return;
+    const wasOpen = box.querySelector("details");
+    const expanded = wasOpen ? wasOpen.open : open.length > 0;
+    const shown = this._showIgnored ? [...open, ...ignored] : open;
+    this._keepForm(box, () => (box.innerHTML = `<details ${expanded ? "open" : ""}>
+      <summary class="${open.some((p) => p.severity === "error") ? "error" : ""}">${esc(
+        open.length ? this._t("problems", { count: open.length }) : this._t("problems_none"),
+      )}${ignored.length ? ` <span class="sub">(${esc(this._t("problems_ignored", { count: ignored.length }))})</span>` : ""}</summary>
+      <ul class="problems">${shown.map((p) => this._problemItem(p, true)).join("")}</ul>
+      ${
+        ignored.length
+          ? `<button class="link" data-action="toggle-ignored">${esc(this._t(this._showIgnored ? "hide_ignored" : "show_ignored"))}</button>`
+          : ""
+      }
+    </details>`));
+  }
+
+  _onProblemClick(ev) {
+    const target = ev.target.closest("[data-action]");
+    if (!target) return false;
+    const { action, value } = target.dataset;
+    if (action === "ignore-form") this._ignoreForm = value;
+    else if (action === "ignore-cancel") this._ignoreForm = null;
+    else if (action === "toggle-ignored") this._showIgnored = !this._showIgnored;
+    else if (action === "unignore") this._action({ type: "homecmdb/problems/unignore", key: value });
+    else if (action === "delete-exception") {
+      this._action({ type: "homecmdb/problems/delete_exception", exception_id: value });
+    } else return false;
+    this._renderProblems();
+    this._renderDetail();
+    return true;
+  }
+
+  _onIgnoreSubmit(ev) {
+    const form = ev.target.closest("form.ignore-form");
+    if (!form) return;
+    ev.preventDefault();
+    const get = (name) => form.querySelector(`[data-field="${name}"]`)?.value || "";
+    const message = {
+      type: "homecmdb/problems/ignore",
+      key: form.dataset.key,
+      scope: form.querySelector("input[name=scope]:checked")?.value || "once",
+      reason: get("reason").trim(),
+    };
+    if (message.scope === "exception") {
+      if (get("ci_id")) message.ci_id = get("ci_id");
+      if (get("until")) message.until = get("until");
+    }
+    this._ignoreForm = null;
+    this._action(message);
   }
 
   _renderSuggestions() {
@@ -419,7 +633,9 @@ class HomeCMDBPanel extends HTMLElement {
       if (f.view === "software" && !software) return false;
       if (f.ciClass && ci.ci_class !== f.ciClass) return false;
       if (f.source && source !== f.source) return false;
-      if (f.status && statusOf(ci) !== f.status) return false;
+      if (f.status === "problems") {
+        if (!this._openProblemCis().has(ci.ci_id)) return false;
+      } else if (f.status && statusOf(ci) !== f.status) return false;
       if (words.length) {
         const hay = [
           ci.name,
@@ -500,12 +716,14 @@ class HomeCMDBPanel extends HTMLElement {
             ${opt("online", this._t("online"), f.status)}
             ${opt("offline", this._t("offline"), f.status)}
             ${opt("unknown", this._t("unknown"), f.status)}
+            ${opt("problems", this._t("with_problems"), f.status)}
           </select>
         </label>
         <label class="check"><input type="checkbox" id="showDisabled" ${f.showDisabled ? "checked" : ""}>${esc(this._t("show_disabled"))}</label>
         <label class="check"><input type="checkbox" id="showRemoved" ${f.showRemoved ? "checked" : ""}>${esc(this._t("show_removed"))}</label>
       </div>
       <div class="notice error" id="notice" hidden></div>
+      <div class="suggestion-box problem-box" id="problems" hidden></div>
       <div class="suggestion-box" id="suggestions" hidden></div>
       <div class="content">
         <table>
@@ -548,6 +766,13 @@ class HomeCMDBPanel extends HTMLElement {
       if (id) this._select(id);
     });
     root.getElementById("scrim").addEventListener("click", () => this._select(null));
+    root.getElementById("problems").addEventListener("click", (ev) => {
+      const target = ev.target.closest("[data-action]");
+      if (target?.dataset.action === "ci") this._select(target.dataset.value);
+      else this._onProblemClick(ev);
+    });
+    root.getElementById("problems").addEventListener("submit", (ev) => this._onIgnoreSubmit(ev));
+    root.getElementById("detail").addEventListener("submit", (ev) => this._onIgnoreSubmit(ev));
     root.getElementById("suggestions").addEventListener("click", (ev) => {
       const target = ev.target.closest("[data-action]");
       if (!target) return;
@@ -561,6 +786,7 @@ class HomeCMDBPanel extends HTMLElement {
     root.getElementById("detail").addEventListener("click", (ev) => {
       const target = ev.target.closest("[data-action]");
       if (!target) return;
+      if (this._onProblemClick(ev)) return;
       const { action, value } = target.dataset;
       if (action === "close") this._select(null);
       else if (action === "ci") this._select(value);
@@ -648,13 +874,14 @@ class HomeCMDBPanel extends HTMLElement {
       body.innerHTML = `<tr><td class="empty" colspan="8">${esc(this._t("empty"))}</td></tr>`;
       return;
     }
+    const withProblems = this._openProblemCis();
     body.innerHTML = rows
       .map((ci) => {
         const status = statusOf(ci);
         const source = sourceOf(ci);
         const model = [ci.manufacturer, ci.model].filter(Boolean).join(" · ");
         return `<tr data-ci="${esc(ci.ci_id)}" class="${ci.ci_id === this._selected ? "selected" : ""} ${source === "removed" || ci.disabled ? "muted" : ""}">
-          <td class="name">${esc(ci.name)}${ci.hostname && ci.hostname !== ci.name ? `<div class="sub">${esc(ci.hostname)}</div>` : ""}</td>
+          <td class="name">${withProblems.has(ci.ci_id) ? `<span class="warn" title="${esc(this._t("section_problems"))}">⚠</span> ` : ""}${esc(ci.name)}${ci.hostname && ci.hostname !== ci.name ? `<div class="sub">${esc(ci.hostname)}</div>` : ""}</td>
           <td class="wide">${esc(this._className(ci.ci_class))}</td>
           <td class="wide">${esc(model)}</td>
           <td class="wide">${esc(ci.area || "")}</td>
@@ -772,7 +999,16 @@ class HomeCMDBPanel extends HTMLElement {
       .map((o) => `<option value="${esc(o.ci_id)}">${esc(o.name)}${o.integrations.length ? ` (${esc(o.integrations.join(", "))})` : ""}</option>`)
       .join("");
 
-    panel.innerHTML = `
+    const ciProblems = this._problemsOf(ci.ci_id);
+    const ciExceptions = this._exceptions.filter((e) => e.ci_id === ci.ci_id);
+    const exceptionItems = ciExceptions.map((e) => {
+      const rule = TEXT.en[`rule_${e.rule}`] ? this._t(`rule_${e.rule}`) : e.rule;
+      const until = e.until ? ` · ${esc(this._t("until", { date: this._absolute(e.until) }))}` : "";
+      return `<li><div><strong>${esc(rule)}</strong>${until}${e.reason ? ` <span class="sub">— ${esc(e.reason)}</span>` : ""}</div>
+        <div class="buttons"><button class="link" data-action="delete-exception" data-value="${esc(e.id)}">${esc(this._t("delete_exception"))}</button></div></li>`;
+    });
+
+    this._keepForm(panel, () => (panel.innerHTML = `
       <div class="detail-head">
         <div>
           <h2>${esc(ci.name)}</h2>
@@ -781,6 +1017,14 @@ class HomeCMDBPanel extends HTMLElement {
         <button class="icon" data-action="close" title="${esc(this._t("close"))}">✕</button>
       </div>
       ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
+      ${
+        ciProblems.length
+          ? `<h3>${esc(this._t("section_problems"))}</h3><ul class="problems">${ciProblems
+              .map((p) => this._problemItem(p, p.ci_ids.length > 1))
+              .join("")}</ul>`
+          : ""
+      }
+      ${exceptionItems.length ? `<h3>${esc(this._t("section_exceptions"))}</h3><ul class="members">${exceptionItems.join("")}</ul>` : ""}
       <h3>${esc(this._t("section_general"))}</h3>
       <dl>
         ${field("f_manufacturer", ci.manufacturer, "manufacturer")}
@@ -823,7 +1067,7 @@ class HomeCMDBPanel extends HTMLElement {
           <button class="action" data-action="merge-with">${esc(this._t("merge"))}</button>
         </div>`
       }
-    `;
+    `));
   }
 }
 
@@ -973,6 +1217,27 @@ const STYLE = `
   .suggestion-box summary { cursor: pointer; color: var(--warning-color, #ffa600); font-weight: 500; }
   .suggestions, .members { list-style: none; padding: 0; margin: 0; font-size: 14px; }
   .suggestions li, .members li { padding: 6px 0; border-bottom: 1px solid var(--hc-border); }
+  .problem-box summary { color: var(--warning-color, #ffa600); }
+  .problem-box summary.error { color: var(--error-color, #db4437); }
+  .problems { list-style: none; padding: 0; margin: 0; font-size: 14px; }
+  .problem-box .problems { max-height: 45vh; overflow-y: auto; }
+  .problems li { padding: 6px 0; border-bottom: 1px solid var(--hc-border); }
+  .problems li.muted { opacity: 0.7; }
+  .sev {
+    display: inline-block;
+    font-size: 11px;
+    text-transform: uppercase;
+    padding: 0 6px;
+    margin-right: 6px;
+    border-radius: 8px;
+    color: #fff;
+    background: var(--info-color, #039be5);
+  }
+  .sev.warning { background: var(--warning-color, #ffa600); }
+  .sev.error { background: var(--error-color, #db4437); }
+  .warn { color: var(--warning-color, #ffa600); }
+  .ignore-form { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; max-width: 420px; }
+  .ignore-form input[type="text"], .ignore-form select { font: inherit; padding: 4px 6px; }
   .buttons { display: flex; gap: 12px; margin-top: 4px; }
   .action.secondary { border-color: var(--hc-border); color: var(--secondary-text-color, #727272); }
   .merge { display: flex; gap: 8px; }
