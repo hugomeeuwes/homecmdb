@@ -71,7 +71,11 @@ async def test_offline_after_grace_period(
     await hass.async_block_till_done()
 
     problem = manager.problems.problems[f"offline:{ci.ci_id}"]
-    assert problem.details == {"source": "router"}
+    assert problem.details == {
+        "source": "router",
+        "sleepy": False,
+        "grace_minutes": 15,
+    }
     assert manager.problems.open_count == 1
     assert hass.states.get("sensor.homecmdb_open_problems").state == "1"
     assert events and events[0].data["names"] == ["ESP"]
@@ -105,9 +109,9 @@ async def test_offline_from_unavailable_entities(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     ci = next(c for c in manager.cis.values() if c.ha_device_id == device.id)
-    assert manager.problems.problems[f"offline:{ci.ci_id}"].details == {
-        "source": "home_assistant"
-    }
+    assert manager.problems.problems[f"offline:{ci.ci_id}"].details["source"] == (
+        "home_assistant"
+    )
 
     hass.states.async_set(entity.entity_id, "on")
     manager.problems.async_evaluate()
@@ -134,6 +138,8 @@ async def test_new_device_only_after_baseline(
     (problem,) = problems.problems.values()
     assert problem.rule == "new_device"
     assert problem.severity == "info"
+    # News, not a problem: not counted.
+    assert problems.open_count == 0
 
     # "Known": ignore once. It stays ignored while the problem exists ...
     problems.async_ignore(problem.key, "once", "my new plug")
@@ -441,3 +447,65 @@ async def test_battery_low(hass: HomeAssistant) -> None:
     assert battery["Empty"].severity == "error"  # 4% <= 20 / 4
     assert battery["Flag"].severity == "warning"
     assert "batteries" in manager.problems.as_dict()
+
+
+async def test_sleepy_devices_and_learned_outages(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Battery devices get a longer grace; outages a device recovers from teach."""
+    manager = await _setup(hass)
+    src = MockConfigEntry(domain="zha")
+    src.add_to_hass(hass)
+    ent_reg = er.async_get(hass)
+    sensor = dr.async_get(hass).async_get_or_create(
+        config_entry_id=src.entry_id, identifiers={("zha", "door")}, name="Door"
+    )
+    battery = ent_reg.async_get_or_create(
+        "sensor", "zha", "door_bat", config_entry=src, device_id=sensor.id
+    )
+    plug = dr.async_get(hass).async_get_or_create(
+        config_entry_id=src.entry_id, identifiers={("zha", "plug")}, name="Plug"
+    )
+    switch = ent_reg.async_get_or_create(
+        "switch", "zha", "plug", config_entry=src, device_id=plug.id
+    )
+    hass.states.async_set(
+        battery.entity_id,
+        STATE_UNAVAILABLE,
+        {"device_class": "battery", "unit_of_measurement": "%"},
+    )
+    hass.states.async_set(switch.entity_id, STATE_UNAVAILABLE)
+    manager.async_rebuild()
+    manager.problems.async_evaluate()
+    door = next(c for c in manager.cis.values() if c.ha_device_id == sensor.id)
+    plug_ci = next(c for c in manager.cis.values() if c.ha_device_id == plug.id)
+
+    freezer.tick(timedelta(minutes=30))
+    manager.problems.async_evaluate()
+    problems = manager.problems.problems
+    assert f"offline:{plug_ci.ci_id}" in problems
+    assert f"offline:{door.ci_id}" not in problems  # sleepy: 12 hours
+
+    # The plug comes back by itself after 30 minutes, twice: that is learned.
+    for _ in range(2):
+        hass.states.async_set(switch.entity_id, "on")
+        manager.problems.async_evaluate()
+        hass.states.async_set(switch.entity_id, STATE_UNAVAILABLE)
+        manager.problems.async_evaluate()
+        freezer.tick(timedelta(minutes=30))
+        manager.problems.async_evaluate()
+    hass.states.async_set(switch.entity_id, "on")
+    manager.problems.async_evaluate()
+    hass.states.async_set(switch.entity_id, STATE_UNAVAILABLE)
+    manager.problems.async_evaluate()
+    freezer.tick(timedelta(minutes=40))
+    manager.problems.async_evaluate()
+    assert f"offline:{plug_ci.ci_id}" not in manager.problems.problems
+    freezer.tick(timedelta(minutes=10))
+    manager.problems.async_evaluate()
+    assert f"offline:{plug_ci.ci_id}" in manager.problems.problems  # > 45 min
+
+    freezer.tick(timedelta(hours=11))
+    manager.problems.async_evaluate()
+    problem = manager.problems.problems[f"offline:{door.ci_id}"]
+    assert problem.details["sleepy"] and problem.details["grace_minutes"] == 720

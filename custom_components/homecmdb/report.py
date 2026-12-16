@@ -54,7 +54,8 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "certificates": ("certificate_expiring",),
     "vulnerabilities": ("vulnerability",),
 }
-_ADVICE = {"connect_suggestion"}
+# Not problems: advice, and new devices (the report lists those itself).
+_ADVICE = {"connect_suggestion", "new_device"}
 _SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 
 

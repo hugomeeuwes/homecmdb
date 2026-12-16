@@ -69,6 +69,9 @@ from homeassistant.util import ulid as ulid_util
 from .adapters import NetworkClient
 from .const import (
     CLASS_CLIENT,
+    CLASS_HARDWARE,
+    CLASS_HYPERVISOR,
+    CLASS_NETWORK_DEVICE,
     CLASS_UNKNOWN,
     CONF_BATTERY_THRESHOLD,
     CONF_CERT_DAYS,
@@ -80,12 +83,14 @@ from .const import (
     CONF_PROBLEM_EVENTS,
     CONF_PROBLEMS_ENABLED,
     CONF_RULES_DISABLED,
+    CONF_SLEEPY_GRACE,
     CONF_WARRANTY_DAYS,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_CERT_DAYS,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_OFFLINE_GRACE,
+    DEFAULT_SLEEPY_GRACE,
     DEFAULT_WARRANTY_DAYS,
     DOMAIN,
     SOURCE_GUESS,
@@ -120,6 +125,11 @@ RULE_END_OF_LIFE = "end_of_life"
 RULE_CERTIFICATE = "certificate_expiring"
 #: Rules that are advice, not problems (not counted, not on the card).
 ADVICE_RULES = frozenset({RULE_CONNECT})
+#: Rules that are news, not problems: shown apart and not counted, but they
+#: still fire the event and go into the history.
+NOTICE_RULES = frozenset({RULE_NEW_DEVICE})
+#: Rules that do not count as open problems (sensor, card, map).
+NOT_COUNTED_RULES = ADVICE_RULES | NOTICE_RULES
 RULES = (
     RULE_OFFLINE,
     RULE_NEW_DEVICE,
@@ -154,6 +164,11 @@ SCOPE_VERSION = "version"  # until a newer version is offered (updates only)
 # is not an IP conflict.
 #: Phones and laptops come and go; offline is normal for them.
 OFFLINE_SKIP_CLASSES = frozenset({CLASS_CLIENT, CLASS_UNKNOWN})
+#: Learned outages: only these count, and the grace is this factor longer.
+LEARN_MIN = timedelta(minutes=5)
+LEARN_MAX = timedelta(hours=24)
+LEARN_FACTOR = 1.5
+LEARN_SAMPLES = 5
 
 
 @dataclass(slots=True)
@@ -169,6 +184,8 @@ class Problem:
     status: str = STATUS_OPEN
     reason: str | None = None  # why it is ignored
     exception_id: str | None = None
+    # 1-99, higher first; see prioritise(). Shown as high / medium / low.
+    priority: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable representation."""
@@ -191,6 +208,10 @@ class ProblemManager:
         self._baseline: str = ""
         # When a Home Assistant device was first seen fully unavailable.
         self._unavailable_since: dict[str, datetime] = {}
+        # Devices away now (since when) and the longest outage each one came
+        # back from by itself, in seconds (see _learn_outages).
+        self._away: dict[str, datetime] = {}
+        self._learned: dict[str, list[int]] = {}
         # When an IP conflict was first seen, per problem key.
         self._conflict_since: dict[str, datetime] = {}
         self._unsubs: list[Callable[[], None]] = []
@@ -201,6 +222,9 @@ class ProblemManager:
         self.disabled_rules = set(options.get(CONF_RULES_DISABLED) or [])
         self.offline_grace = timedelta(
             minutes=int(options.get(CONF_OFFLINE_GRACE, DEFAULT_OFFLINE_GRACE))
+        )
+        self.sleepy_grace = timedelta(
+            minutes=int(options.get(CONF_SLEEPY_GRACE, DEFAULT_SLEEPY_GRACE))
         )
         self.battery_threshold = int(
             options.get(CONF_BATTERY_THRESHOLD, DEFAULT_BATTERY_THRESHOLD)
@@ -227,6 +251,11 @@ class ProblemManager:
         stored = await self._store.async_load() or {}
         self._acks = stored.get("acks", {})
         self.exceptions = stored.get("exceptions", [])
+        self._learned = {
+            k: v
+            for k, v in stored.get("learned_outages", {}).items()
+            if isinstance(v, list)
+        }
         self._baseline = stored.get("baseline") or dt_util.utcnow().isoformat()
         if "baseline" not in stored:
             self._save()
@@ -297,6 +326,10 @@ class ProblemManager:
                 problem.since = min(old.since, problem.since)
             found[problem.key] = problem
 
+        dependents = count_dependents(self.inventory.relationships)
+        for problem in found.values():
+            problem.priority = prioritise(problem, cis, dependents)
+
         self._drop_expired_exceptions(now)
         for problem in found.values():
             self._apply_ignores(problem)
@@ -354,8 +387,18 @@ class ProblemManager:
     def _check_offline(
         self, cis: dict[str, ConfigurationItem], now: datetime
     ) -> list[Problem]:
+        """Devices away longer than their grace period.
+
+        The grace period per device is the longest of: the general setting,
+        the setting for sleepy devices (a battery, or a Zigbee end device),
+        and what HomeCMDB learned from the device itself: an outage it came
+        back from by itself, times LEARN_FACTOR (some devices are only
+        reachable when active).
+        """
         problems: list[Problem] = []
         unavailable = self._unavailable_devices(cis, now)
+        sleepy = {b["ci_id"] for b in self.batteries}
+        away: dict[str, datetime] = {}
         for ci in cis.values():
             if ci.disabled or ci.stale or ci.ci_class in OFFLINE_SKIP_CLASSES:
                 continue
@@ -372,7 +415,16 @@ class ProblemManager:
             elif ci.online is not True and ci.ci_id in unavailable:
                 since = unavailable[ci.ci_id]
                 source = "home_assistant"
-            if since is None or now - since < self.offline_grace:
+            if since is None:
+                continue
+            away[ci.ci_id] = since
+            grace = self.offline_grace
+            is_sleepy = ci.ci_id in sleepy or ci.mesh_role == "end_device"
+            if is_sleepy:
+                grace = max(grace, self.sleepy_grace)
+            if learned := self._learned_outage(ci.ci_id):
+                grace = max(grace, timedelta(seconds=learned * LEARN_FACTOR))
+            if now - since < grace:
                 continue
             problems.append(
                 Problem(
@@ -381,10 +433,42 @@ class ProblemManager:
                     severity=SEVERITY_WARNING,
                     ci_ids=[ci.ci_id],
                     since=since.isoformat(),
-                    details={"source": source},
+                    details={
+                        "source": source,
+                        "sleepy": is_sleepy,
+                        "grace_minutes": int(grace.total_seconds() // 60),
+                    },
                 )
             )
+        self._learn_outages(away, now)
         return problems
+
+    def _learn_outages(self, away: dict[str, datetime], now: datetime) -> None:
+        """Remember how long devices were away before they came back.
+
+        A device that comes back by itself after being away (inactive,
+        asleep, out of range) shows how long that normally takes. The last
+        LEARN_SAMPLES outages between LEARN_MIN and LEARN_MAX are kept; it
+        takes two to learn, and one long outage (a power cut) is ignored.
+        """
+        changed = False
+        for ci_id, since in self._away.items():
+            if ci_id in away:
+                continue
+            seconds = int((now - since).total_seconds())
+            if not LEARN_MIN.total_seconds() <= seconds <= LEARN_MAX.total_seconds():
+                continue
+            samples = [*self._learned.get(ci_id, []), seconds][-LEARN_SAMPLES:]
+            self._learned[ci_id] = samples
+            changed = True
+        self._away = away
+        if changed:
+            self._save()
+
+    def _learned_outage(self, ci_id: str) -> int:
+        """Usual outage in seconds: the second longest of the samples."""
+        samples = sorted(self._learned.get(ci_id, []))
+        return samples[-2] if len(samples) >= 2 else 0
 
     def _unavailable_devices(
         self, cis: dict[str, ConfigurationItem], now: datetime
@@ -983,7 +1067,7 @@ class ProblemManager:
         return sum(
             1
             for p in self.problems.values()
-            if p.status == STATUS_OPEN and p.rule not in ADVICE_RULES
+            if p.status == STATUS_OPEN and p.rule not in NOT_COUNTED_RULES
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -1006,7 +1090,86 @@ class ProblemManager:
             "baseline": self._baseline,
             "acks": self._acks,
             "exceptions": self.exceptions,
+            "learned_outages": self._learned,
         }
+
+
+# --- Priority ----------------------------------------------------------------
+
+SEVERITY_BASE = {SEVERITY_ERROR: 70, SEVERITY_WARNING: 45, SEVERITY_INFO: 20}
+#: How much a rule matters compared to others of the same severity.
+RULE_WEIGHT = {
+    RULE_IP_CONFLICT: 10,
+    RULE_VULNERABILITY: 5,
+    RULE_OFFLINE: 5,
+    RULE_CONNECTION_FAILED: 5,
+    RULE_CERTIFICATE: 0,
+    RULE_UPDATE: 0,
+    RULE_BATTERY: 0,
+    RULE_NEW_DEVICE: -5,
+    RULE_ROUTER_PRIVILEGES: -5,
+    RULE_CONNECTION_PRIVILEGES: -5,
+    RULE_END_OF_LIFE: -5,
+    RULE_WARRANTY: -10,
+    RULE_CONNECT: -5,
+}
+#: Devices others depend on: trouble there affects more.
+INFRA_CLASSES = frozenset({CLASS_NETWORK_DEVICE, CLASS_HYPERVISOR, CLASS_HARDWARE})
+PRIORITY_HIGH = 65
+PRIORITY_MEDIUM = 40
+
+
+def count_dependents(relationships: list[Any]) -> dict[str, int]:
+    """CI id -> number of CIs that hang off it (connected to, run on, ...)."""
+    counts: dict[str, int] = {}
+    for rel in relationships:
+        counts[rel.to_ci] = counts.get(rel.to_ci, 0) + 1
+    return counts
+
+
+def prioritise(
+    problem: Problem, cis: dict[str, ConfigurationItem], dependents: dict[str, int]
+) -> int:
+    """Priority 1-99: severity, then the kind of problem and its impact.
+
+    Generic: severity sets the base; the rule weighs it (a known exploited
+    vulnerability or an IP conflict outranks an expiring warranty); a device
+    that others depend on (router, switch, access point, hypervisor, mesh
+    router) or a Zigbee coordinator counts more, the more items hang off it.
+    """
+    score = SEVERITY_BASE.get(problem.severity, 20)
+    score += RULE_WEIGHT.get(problem.rule, 0)
+    details = problem.details
+    if problem.rule == RULE_VULNERABILITY and any(
+        c.get("kev") for c in details.get("cves", [])
+    ):
+        score += 15  # known to be exploited
+    if problem.rule == RULE_IP_CONFLICT and details.get("same_device"):
+        score -= 10  # probably one device seen twice
+    if problem.rule == RULE_CONNECT and details.get("source") == "discovered":
+        score += 5  # Home Assistant found it itself: one click away
+    impact = 0
+    for ci_id in problem.ci_ids:
+        ci = cis.get(ci_id)
+        if ci is None:
+            continue
+        extra = 10 if ci.ci_class in INFRA_CLASSES else 0
+        if ci.mesh_role == "coordinator":
+            extra = 10
+        extra += min(15, 3 * dependents.get(ci_id, 0))
+        impact = max(impact, extra)
+    if problem.rule not in ADVICE_RULES:
+        score += impact
+    return max(1, min(99, score))
+
+
+def priority_level(priority: int) -> str:
+    """high / medium / low."""
+    if priority >= PRIORITY_HIGH:
+        return "high"
+    if priority >= PRIORITY_MEDIUM:
+        return "medium"
+    return "low"
 
 
 def _is_battery_type(entry: er.RegistryEntry, attrs: dict[str, Any]) -> bool:

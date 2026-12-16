@@ -167,14 +167,16 @@
           "history_days": "Historie bewaren",
           "battery_threshold": "Batterij bijna leeg bij",
           "warranty_days": "Waarschuwing garantie / einde levensduur",
-          "cert_days": "Waarschuwing certificaat"
+          "cert_days": "Waarschuwing certificaat",
+          "sleepy_grace": "Slapende apparaten offline na"
         },
         "data_description": {
           "offline_grace": "Hoe lang een apparaat weg moet zijn voordat het als offline telt.",
           "conflict_grace": "De router bewaart ARP-regels tot 20 minuten; korter kan valse conflicten geven.",
           "battery_threshold": "Een batterij op of onder dit percentage is een waarschuwing, op of onder een kwart ervan een fout. Apparaten met alleen een melding 'batterij laag' tellen als die aan staat.",
           "warranty_days": "Hoeveel dagen vóór de garantiedatum (per apparaat in te vullen in het paneel) het een waarschuwing wordt, en hoe lang de verlopen garantie daarna als info blijft staan. Hetzelfde aantal dagen geldt vóór een verwacht einde levensduur.",
-          "cert_days": "Hoeveel dagen vóór een TLS-certificaat verloopt het een waarschuwing wordt. Een verlopen certificaat is een fout (een waarschuwing als het zelfondertekend is)."
+          "cert_days": "Hoeveel dagen vóór een TLS-certificaat verloopt het een waarschuwing wordt. Een verlopen certificaat is een fout (een waarschuwing als het zelfondertekend is).",
+          "sleepy_grace": "Apparaten met een batterij en Zigbee-eindapparaten melden zich vaak maar eens in de paar uur, en sommige integraties zetten ze dan op niet beschikbaar. Ze tellen pas hierna als offline. HomeCMDB leert ook per apparaat: een apparaat dat uit zichzelf terugkwam nadat het weg was, krijgt 1,5 keer die tijd (hoogstens een dag wordt geleerd)."
         }
       },
       "connection_pihole": {

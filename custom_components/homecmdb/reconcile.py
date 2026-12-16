@@ -258,15 +258,39 @@ def reconcile(
         ga, gb = groups.find(a.ci_id), groups.find(b.ci_id)
         if ga != gb and pair(ga, gb) not in suggestions:
             suggestions[pair(ga, gb)] = (a.ci_id, b.ci_id, "near_mac")
+    weak: dict[tuple[str, str], tuple[str, str, str]] = {}
     for i, j in sorted(pairs):
         a, b = candidates[i], candidates[j]
         if pair(a.ci_id, b.ci_id) in splits:
             continue
         ga, gb = groups.find(a.ci_id), groups.find(b.ci_id)
-        if ga == gb or pair(ga, gb) in suggestions:
+        if ga == gb or pair(ga, gb) in suggestions or pair(ga, gb) in weak:
             continue
         if reason := weak_reason(a, b):
-            suggestions[pair(ga, gb)] = (a.ci_id, b.ci_id, reason)
+            weak[pair(ga, gb)] = (a.ci_id, b.ci_id, reason)
+    # A name that fits several devices proves nothing: "Raspberry Pi" next
+    # to three Raspberry Pis is one chance in three. A group whose name
+    # matches two or more other groups that do not carry exactly the same
+    # name as each other (one device seen by several integrations) gets no
+    # suggestion.
+    partners: dict[str, set[str]] = defaultdict(set)
+    for ga, gb in weak:
+        partners[ga].add(gb)
+        partners[gb].add(ga)
+    ambiguous = {
+        g
+        for g, others in partners.items()
+        if len(others) > 1
+        and any(
+            weak.get(pair(x, y), ("", "", ""))[2] != "same_name"
+            for x in others
+            for y in others
+            if x < y
+        )
+    }
+    for key, value in weak.items():
+        if not ambiguous & set(key):
+            suggestions[key] = value
 
     result = [sorted(m) for m in groups.members.values()]
     result.sort()

@@ -71,6 +71,9 @@ CONF_OFFLINE_GRACE: Final = "offline_grace"  # minutes
 CONF_CONFLICT_GRACE: Final = "conflict_grace"  # minutes
 CONF_HISTORY_DAYS: Final = "history_days"  # 0 = keep no history
 DEFAULT_OFFLINE_GRACE: Final = 15
+# Sleepy devices (battery, Zigbee end devices) check in rarely: longer grace.
+CONF_SLEEPY_GRACE: Final = "sleepy_grace"  # minutes
+DEFAULT_SLEEPY_GRACE: Final = 720
 DEFAULT_CONFLICT_GRACE: Final = 20
 DEFAULT_HISTORY_DAYS: Final = 90
 CONF_BATTERY_THRESHOLD: Final = "battery_threshold"  # percent

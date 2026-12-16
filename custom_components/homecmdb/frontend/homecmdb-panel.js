@@ -10,6 +10,23 @@ const loadMap = async () =>
 
 // Rules that are advice, not problems (not counted, shown apart).
 const ADVICE_RULES = new Set(["connect_suggestion"]);
+// News, not problems: shown apart, can be confirmed all at once.
+const NOTICE_RULES = new Set(["new_device"]);
+const notCounted = (p) => ADVICE_RULES.has(p.rule) || NOTICE_RULES.has(p.rule);
+// Priority 1-99 from the backend (severity, kind of problem, impact).
+const PRIORITY_HIGH = 65;
+const PRIORITY_MEDIUM = 40;
+const SEVERITY_ORDER = { error: 0, warning: 1, info: 2 };
+const priorityLevel = (p) =>
+  (p.priority || 0) >= PRIORITY_HIGH ? "high" : (p.priority || 0) >= PRIORITY_MEDIUM ? "medium" : "low";
+// Most important first: priority, then severity, then newest.
+const sortProblems = (list) =>
+  [...list].sort(
+    (a, b) =>
+      (b.priority || 0) - (a.priority || 0) ||
+      (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9) ||
+      (a.since < b.since ? 1 : a.since > b.since ? -1 : 0),
+  );
 const LIFE_RULES = new Set(["warranty_expiring", "end_of_life"]);
 // Life cycle fields in the edit form: [field, label, input type].
 const LIFE_FIELDS = [
@@ -19,7 +36,6 @@ const LIFE_FIELDS = [
   ["warranty_until", "f_warranty_until", "date"],
   ["end_of_life", "f_end_of_life", "date"],
   ["manual_url", "f_manual_url", "url"],
-  ["notes", "f_notes", "textarea"],
 ];
 
 // Uploadable documents per CI: kind (URL /api/homecmdb/<kind>), label key.
@@ -165,7 +181,8 @@ const TEXT = {
     f_manual_url: "Manual (link)",
     f_invoice: "Invoice",
     f_documents: "Documents",
-    f_notes: "Notes",
+    f_notes: "Remarks",
+    notes_add: "Add",
     life_hint: "Entered by hand; nothing overwrites these. A warning appears {days} days before the warranty ends (Settings → HomeCMDB → Configure → Problem rules).",
     life_none: "No purchase or warranty data yet.",
     life_empty: "No devices with purchase or warranty data in this selection. Open a device and choose Edit under “Purchase, warranty and documents”.",
@@ -343,6 +360,7 @@ const TEXT = {
     rule_ip_conflict: "IP address conflict",
     desc_offline_router: "Last seen by the router {since}.",
     desc_offline_home_assistant: "All entities unavailable (started {since}).",
+    offline_sleepy: "Sleepy device (battery or Zigbee end device): longer grace period.",
     desc_new_device: "First seen {since}. Not known in Home Assistant.",
     desc_ip_conflict: "{ip} is used by more than one device.",
     rule_update_available: "Update available",
@@ -391,6 +409,13 @@ const TEXT = {
     stale: "old",
     stale_title: "Gone longer than the clean-up setting; hidden unless 'Show old items' is on.",
     transient: "seen briefly",
+    new_devices: "New devices ({count})",
+    confirm_all_new: "Confirm all",
+    confirmed: "Confirmed",
+    prio_high: "High",
+    prio_medium: "Medium",
+    prio_low: "Low",
+    priority_title: "Priority {priority} of 99: from the severity, the kind of problem and how many devices depend on this one. Most important on top.",
     transient_title: "Seen for less than a day (a visitor, or a private MAC that changed); hidden sooner, see the clean-up setting.",
     rotating_mac: "changing MAC",
     previous_macs_note: "Uses a private MAC that changes; {count} earlier MAC address(es) were folded into this item.",
@@ -586,7 +611,8 @@ const TEXT = {
     f_manual_url: "Handleiding (link)",
     f_invoice: "Factuur",
     f_documents: "Documenten",
-    f_notes: "Notities",
+    f_notes: "Opmerkingen",
+    notes_add: "Toevoegen",
     life_hint: "Vul je zelf in; niets overschrijft dit. {days} dagen voor het einde van de garantie komt er een waarschuwing (Instellingen → HomeCMDB → Configureren → Probleemregels).",
     life_none: "Nog geen aankoop- of garantiegegevens.",
     life_empty: "Geen apparaten met aankoop- of garantiegegevens in deze selectie. Open een apparaat en kies Bewerken bij “Aankoop, garantie en documenten”.",
@@ -764,6 +790,7 @@ const TEXT = {
     rule_ip_conflict: "IP-adresconflict",
     desc_offline_router: "Laatst gezien door de router {since}.",
     desc_offline_home_assistant: "Alle entiteiten onbeschikbaar (begonnen {since}).",
+    offline_sleepy: "Slapend apparaat (batterij of Zigbee-eindapparaat): langere wachttijd.",
     desc_new_device: "Voor het eerst gezien {since}. Onbekend in Home Assistant.",
     desc_ip_conflict: "{ip} wordt door meer dan één apparaat gebruikt.",
     rule_update_available: "Update beschikbaar",
@@ -812,6 +839,13 @@ const TEXT = {
     stale: "oud",
     stale_title: "Langer weg dan de opruiminstelling; verborgen tenzij 'Oude items tonen' aan staat.",
     transient: "kort gezien",
+    new_devices: "Nieuwe apparaten ({count})",
+    confirm_all_new: "Alles bevestigen",
+    confirmed: "Bevestigd",
+    prio_high: "Hoog",
+    prio_medium: "Middel",
+    prio_low: "Laag",
+    priority_title: "Prioriteit {priority} van 99: uit de ernst, het soort probleem en hoeveel apparaten van dit apparaat afhangen. Belangrijkste bovenaan.",
     transient_title: "Minder dan een dag gezien (een bezoeker, of een privé-MAC die wisselde); wordt eerder verborgen, zie de opruiminstelling.",
     rotating_mac: "wisselend MAC",
     previous_macs_note: "Gebruikt een wisselend privé-MAC-adres; {count} eerdere MAC-adres(sen) zijn in dit item samengevoegd.",
@@ -952,7 +986,7 @@ const DEFAULT_FILTERS = {
   layers: ["network", "devices", "hosting", "depends"],
   focus: false,
   mapMore: false,
-  problemsOpen: null, // null: open when there are open problems
+  problemsOpen: null, // null: folded (the default at every load)
 };
 
 const esc = (value) =>
@@ -998,6 +1032,7 @@ class HomeCMDBPanel extends HTMLElement {
     this._error = null;
     this._loaded = false;
     this._filters = { ...DEFAULT_FILTERS, ...this._loadFilters() };
+    this._filters.problemsOpen = null; // problems always load folded
   }
 
   set hass(hass) {
@@ -1172,7 +1207,7 @@ class HomeCMDBPanel extends HTMLElement {
 
   _openProblemCis() {
     return new Set(
-      this._problems.filter((p) => p.status === "open" && !ADVICE_RULES.has(p.rule)).flatMap((p) => p.ci_ids),
+      this._problems.filter((p) => p.status === "open" && !notCounted(p)).flatMap((p) => p.ci_ids),
     );
   }
 
@@ -1212,13 +1247,14 @@ class HomeCMDBPanel extends HTMLElement {
   }
 
   _problemsOf(ciId) {
-    return this._problems.filter((p) => p.ci_ids.includes(ciId));
+    return sortProblems(this._problems.filter((p) => p.ci_ids.includes(ciId)));
   }
 
   _problemItem(p, withNames) {
     const since = this._relative(p.since);
     const descKey = p.rule === "offline" ? `desc_offline_${p.details.source}` : `desc_${p.rule}`;
     const d = p.details;
+    const sleepyNote = p.rule === "offline" && d.sleepy ? ` ${this._t("offline_sleepy")}` : "";
     const desc = LIFE_RULES.has(p.rule)
       ? `${this._t(descKey, { date: this._day(d.date) })} · ${this._lifeState(d.date, p.rule === "end_of_life")}`
       : p.rule === "certificate_expiring"
@@ -1244,7 +1280,7 @@ class HomeCMDBPanel extends HTMLElement {
           error: d.error || "",
           level: d.level != null ? `${d.level}%` : this._t("bat_low_flag"),
           type: d.battery_type ? ` (${d.battery_type})` : "",
-        })
+        }) + sleepyNote
       : "";
     const isUpdate = p.rule === "update_available";
     const names = withNames
@@ -1313,7 +1349,8 @@ class HomeCMDBPanel extends HTMLElement {
           </form>`
         : "";
     return `<li class="${p.status === "open" ? "" : "muted"}">
-      <div><span class="sev ${esc(p.severity)}">${esc(this._t(`sev_${p.severity}`))}</span>
+      <div><span class="prio ${priorityLevel(p)}" title="${esc(this._t("priority_title", { priority: p.priority || 0 }))}">${esc(this._t(`prio_${priorityLevel(p)}`))}</span>
+        <span class="sev ${esc(p.severity)}">${esc(this._t(`sev_${p.severity}`))}</span>
         <strong>${esc(rule)}</strong>${names ? ` · ${names}` : ""}${status}${reason}</div>
       ${desc || release || setup ? `<div class="sub">${esc(desc)} ${release}${setup}</div>` : ""}
       ${sameDevice ? `<div class="sub">${esc(sameDevice)}</div>` : ""}
@@ -1332,16 +1369,14 @@ class HomeCMDBPanel extends HTMLElement {
   _renderProblems() {
     const box = this.shadowRoot.getElementById("problems");
     if (!box) return;
-    const order = { error: 0, warning: 1, info: 2 };
-    const sorted = [...this._problems].sort(
-      (a, b) => order[a.severity] - order[b.severity] || (a.since < b.since ? 1 : -1),
-    );
+    const sorted = sortProblems(this._problems);
     const advice = sorted.filter((p) => p.status === "open" && ADVICE_RULES.has(p.rule));
-    const open = sorted.filter((p) => p.status === "open" && !ADVICE_RULES.has(p.rule));
-    const ignored = sorted.filter((p) => p.status !== "open");
+    const open = sorted.filter((p) => p.status === "open" && !notCounted(p));
+    const news = sorted.filter((p) => p.status === "open" && NOTICE_RULES.has(p.rule));
+    const ignored = sorted.filter((p) => p.status !== "open" && !NOTICE_RULES.has(p.rule));
     box.hidden = false;
     const remembered = this._filters.problemsOpen;
-    const expanded = remembered ?? open.length > 0;
+    const expanded = remembered ?? false;
     const shown = this._showIgnored ? [...open, ...ignored] : open;
     this._keepForm(box, () => (box.innerHTML = `<details ${expanded ? "open" : ""}>
       <summary class="${open.some((p) => p.severity === "error") ? "error" : ""}">${esc(
@@ -1355,6 +1390,13 @@ class HomeCMDBPanel extends HTMLElement {
       }
       ${this._historyBlock("")} · ${this._changesBlock("")}
     </details>
+    ${
+      news.length
+        ? `<details class="advice"><summary>${esc(this._t("new_devices", { count: news.length }))}</summary>
+            <div class="buttons"><button class="link" data-action="confirm-new">${esc(this._t("confirm_all_new"))}</button></div>
+            <ul class="problems">${news.map((p) => this._problemItem(p, true)).join("")}</ul></details>`
+        : ""
+    }
     ${
       advice.length
         ? `<details class="advice"><summary>${esc(this._t("suggestions", { count: advice.length }))}</summary>
@@ -1463,6 +1505,17 @@ class HomeCMDBPanel extends HTMLElement {
     this._renderDetail();
   }
 
+  // Seen and fine: every open "new device" is ignored once (until it is
+  // no longer new), in one go.
+  async _confirmNew() {
+    const keys = this._problems
+      .filter((p) => p.status === "open" && NOTICE_RULES.has(p.rule))
+      .map((p) => p.key);
+    for (const key of keys) {
+      await this._action({ type: "homecmdb/problems/ignore", key, scope: "once", reason: this._t("confirmed") });
+    }
+  }
+
   _onProblemClick(ev) {
     const target = ev.target.closest("[data-action]");
     if (!target) return false;
@@ -1470,6 +1523,7 @@ class HomeCMDBPanel extends HTMLElement {
     if (action === "ignore-form") this._ignoreForm = value;
     else if (action === "ignore-cancel") this._ignoreForm = null;
     else if (action === "toggle-ignored") this._showIgnored = !this._showIgnored;
+    else if (action === "confirm-new") this._confirmNew();
     else if (action === "toggle-history") this._toggleHistory(value);
     else if (action === "toggle-changes") this._toggleChanges(value);
     else if (action === "unignore") this._action({ type: "homecmdb/problems/unignore", key: value });
@@ -1864,6 +1918,9 @@ class HomeCMDBPanel extends HTMLElement {
       else if (action === "edit") {
         this._editing = this._selected;
         this._renderDetail();
+      } else if (action === "edit-notes") {
+        this._editing = `notes:${this._selected}`;
+        this._renderDetail();
       } else if (action === "edit-life") {
         this._editing = `life:${this._selected}`;
         this._renderDetail();
@@ -2169,7 +2226,7 @@ class HomeCMDBPanel extends HTMLElement {
     const severityRank = { error: 3, warning: 2, info: 1 };
     const worst = new Map();
     for (const p of this._problems) {
-      if (p.status !== "open" || ADVICE_RULES.has(p.rule)) continue;
+      if (p.status !== "open" || notCounted(p)) continue;
       for (const id of p.ci_ids) {
         if ((severityRank[p.severity] || 0) > (severityRank[worst.get(id)] || 0)) worst.set(id, p.severity);
       }
@@ -2341,6 +2398,22 @@ class HomeCMDBPanel extends HTMLElement {
     return days <= 0 ? "error" : days <= (this._warrantyDays ?? 30) ? "warn" : "ok";
   }
 
+  // Free-text remarks on any item (stored as the "notes" override).
+  _notesSection(ci) {
+    const editing = this._editing === `notes:${ci.ci_id}`;
+    const head = `<h3>${esc(this._t("f_notes"))}${editing ? "" : ` <button class="link" data-action="edit-notes">${esc(this._t(ci.notes ? "edit" : "notes_add"))}</button>`}</h3>`;
+    if (editing) {
+      return `${head}<form class="edit-form" data-key="${esc(ci.ci_id)}">
+        <textarea data-field="notes" rows="4">${esc(ci.notes ?? "")}</textarea>
+        <div class="buttons">
+          <button type="submit" class="action">${esc(this._t("save"))}</button>
+          <button type="button" class="action secondary" data-action="edit-cancel">${esc(this._t("cancel"))}</button>
+        </div>
+      </form>`;
+    }
+    return ci.notes ? `${head}<p class="pre">${esc(ci.notes)}</p>` : head;
+  }
+
   _lifeSection(ci) {
     if (SOFTWARE_CLASSES.has(ci.ci_class) && !LIFE_FIELDS.some(([k]) => ci[k])) return "";
     const editing = this._editing === `life:${ci.ci_id}`;
@@ -2387,7 +2460,6 @@ class HomeCMDBPanel extends HTMLElement {
         ${dd("f_end_of_life", dated(ci.end_of_life, true))}
         ${dd("f_manual", manual)}
         ${dd("f_invoice", this._docLinks(ci, "invoice"))}
-        ${dd("f_notes", ci.notes ? `<span class="pre">${esc(ci.notes)}</span>` : "")}
       </dl>
       <div class="merge">
         ${DOC_KINDS.map(
@@ -2977,6 +3049,7 @@ class HomeCMDBPanel extends HTMLElement {
         <button class="icon" data-action="close" title="${esc(this._t("close"))}">✕</button>
       </div>
       ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
+      ${this._notesSection(ci)}
       ${
         ciProblems.length
           ? `<h3>${esc(this._t("section_problems"))}</h3><ul class="problems">${ciProblems
@@ -3181,6 +3254,7 @@ const STYLE = `
   .pre { white-space: pre-wrap; }
   .file-pick { cursor: pointer; display: inline-flex; align-items: center; }
   .edit-form textarea { flex: 1; font: inherit; }
+  .edit-form > textarea { width: 100%; box-sizing: border-box; }
   .dot.unknown { background: var(--disabled-text-color, #9e9e9e); }
   .badge {
     display: inline-block;
@@ -3261,6 +3335,16 @@ const STYLE = `
   }
   .sev.warning { background: var(--warning-color, #ffa600); }
   .sev.error { background: var(--error-color, #db4437); }
+  .prio {
+    display: inline-block;
+    font-size: 11px;
+    padding: 0 6px;
+    margin-right: 4px;
+    border-radius: 8px;
+    border: 1px solid var(--hc-border);
+  }
+  .prio.high { font-weight: 600; border-color: var(--error-color, #db4437); }
+  .prio.low { opacity: 0.7; }
   .warn { color: var(--warning-color, #ffa600); }
   .edit-form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
   .edit-form label { display: grid; grid-template-columns: 140px 1fr auto; gap: 8px; align-items: center; }
