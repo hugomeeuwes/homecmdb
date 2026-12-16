@@ -103,7 +103,7 @@ Any integration whose trackers name the access point can be added: subclass `Tra
 | Pi-hole 6 | App password | Logs out after each read |
 | Managed switch (SNMP) | Read-only community (v2c), or a v3 user with a read-only view (recommended: v2c sends the community unencrypted) | No: SNMP cannot tell whether a community may also write, so give it read access only |
 | Wifi systems and routers through Home Assistant | Nothing extra: uses the entities of the integration you already have | – |
-| Certificates | Nothing: reads the TLS certificate of devices with an `https://` web address | – |
+| Certificates | Nothing: reads the TLS certificate of devices with an `https://` web address, of the router and connections that use https, and Home Assistant's own certificate (its `ssl_certificate` file, else its external https URL) | – |
 
 Passwords, tokens and API keys are stored in the HomeCMDB config entry (like any Home Assistant integration) and are part of HomeCMDB back-ups; keep downloaded back-ups safe.
 

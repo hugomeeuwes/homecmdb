@@ -2,7 +2,8 @@
 
 Looks at every CI whose web address (configuration URL, also settable by
 hand in the panel) starts with https://, plus the router and connections
-HomeCMDB logs in on over https, connects once a day (and on
+HomeCMDB logs in on over https and Home Assistant's own certificate (its
+certificate file, or its external https URL), connects once a day (and on
 request), reads the certificate without trusting it and remembers when it
 expires. Home devices mostly use self-signed certificates, so the chain is
 not judged; only the expiry date and whether it is self-signed.
@@ -22,8 +23,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import NameOID
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
@@ -74,6 +77,17 @@ def describe_certificate(der: bytes) -> dict[str, Any]:
         "expires": cert.not_valid_after_utc.isoformat(),
         "names": names[:10],
     }
+
+
+def read_certificate_file(path: str) -> bytes:
+    """The first certificate (DER) of a PEM file such as fullchain.pem."""
+    with open(path, "rb") as file:
+        data = file.read()
+    try:
+        cert = x509.load_pem_x509_certificates(data)[0]
+    except (ValueError, IndexError) as err:
+        raise ValueError(f"no certificate in {path}") from err
+    return cert.public_bytes(serialization.Encoding.DER)
 
 
 async def fetch_certificate(host: str, port: int) -> bytes:
@@ -161,6 +175,11 @@ class CertChecker:
                 continue
             if (target := https_target(ci.configuration_url)) is not None:
                 found[ci.ci_id] = target
+        if (own := self.own_target()) is not None:
+            ci_id, target, _path = own
+            ci = cis.get(ci_id)
+            if ci is not None and not ci.disabled:
+                found.setdefault(ci_id, target)
         for ci_id, url in self._login_urls():
             ci = cis.get(ci_id) if ci_id else None
             if ci is None or ci.stale or ci.disabled or ci_id in found:
@@ -168,6 +187,52 @@ class CertChecker:
             if (target := https_target(url)) is not None:
                 found[ci_id] = target
         return found
+
+    def own_target(self) -> tuple[str, tuple[str, int], str | None] | None:
+        """(CI id, (host, port), certificate file) of Home Assistant itself.
+
+        Home Assistant's own certificate (for access from the internet,
+        e.g. Let's Encrypt via DuckDNS) belongs on its own CI: the
+        Supervisor's "Home Assistant Core" device, else the machine with
+        Home Assistant's local address. When Home Assistant serves https
+        itself, the certificate file is read directly (no connection to
+        the outside address needed); otherwise the external https URL is
+        contacted, which needs the router to allow reaching it from inside.
+        """
+        hass = getattr(self, "hass", None)
+        if hass is None:
+            return None
+        path = getattr(getattr(hass, "http", None), "ssl_certificate", None)
+        external = https_target(hass.config.external_url)
+        if external is not None:
+            host, port = external
+        elif path:
+            api = getattr(hass.config, "api", None)
+            host, port = "localhost", getattr(api, "port", None) or 8123
+        else:
+            return None
+        ci_id = self._own_ci_id()
+        return (ci_id, (host, port), path or None) if ci_id else None
+
+    def _own_ci_id(self) -> str | None:
+        """The CI of Home Assistant itself, if it can be found."""
+        cis = self.inventory.cis
+        device = dr.async_get(self.hass).async_get_device(
+            identifiers={("hassio", "core")}
+        )
+        if device is not None:
+            for ci in cis.values():
+                if ci.ha_device_id == device.id or device.id in (
+                    getattr(ci, "ha_device_ids", None) or []
+                ):
+                    return ci.ci_id
+        api = getattr(self.hass.config, "api", None)
+        local_ip = getattr(api, "local_ip", None)
+        if local_ip and local_ip not in ("0.0.0.0", "127.0.0.1"):
+            for ci in cis.values():
+                if local_ip in ci.ip_addresses and not ci.stale:
+                    return ci.ci_id
+        return None
 
     def _login_urls(self) -> list[tuple[str | None, str]]:
         """(CI id, URL) of the router and the connections."""
@@ -202,6 +267,8 @@ class CertChecker:
         """Check all targets now."""
         self.running = True
         targets = self.targets()
+        own = self.own_target()
+        files = {own[0]: own[2]} if own and own[2] and own[0] in targets else {}
         limit = asyncio.Semaphore(PARALLEL)
         results: dict[str, dict[str, Any]] = {}
 
@@ -213,7 +280,14 @@ class CertChecker:
             }
             async with limit:
                 try:
-                    entry.update(describe_certificate(await self.fetch(host, port)))
+                    if path := files.get(ci_id):
+                        entry["file"] = path
+                        der = await self.hass.async_add_executor_job(
+                            read_certificate_file, path
+                        )
+                    else:
+                        der = await self.fetch(host, port)
+                    entry.update(describe_certificate(der))
                 except (OSError, TimeoutError, ValueError) as err:
                     entry["error"] = str(err) or type(err).__name__
                     old = self.results.get(ci_id)
