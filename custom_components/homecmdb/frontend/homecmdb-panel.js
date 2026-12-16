@@ -401,6 +401,15 @@ const TEXT = {
     connect_tplink_easy_smart: "TP-Link Easy Smart switch: logging in shows model, firmware and which ports have a cable (and at what speed).",
     connect_opnsense: "OPNsense: as router adapter HomeCMDB reads the ARP table and DHCP leases (IP addresses, online status, unknown devices).",
     connect_openwrt: "OpenWrt: as router adapter HomeCMDB reads hosts, the ARP table, DHCP leases and wifi clients (IP addresses, online status, unknown devices).",
+    connect_portainer: "Portainer: with a connection HomeCMDB reads every Docker environment in it: containers with image, version, state and ports, and Compose stacks, each running on its Docker host.",
+    section_container: "Container",
+    f_image: "Image",
+    f_tag: "Tag",
+    f_state: "State",
+    f_project: "Compose project",
+    f_published_ports: "Published ports",
+    f_network_mode: "Network mode",
+    f_os: "Operating system",
     connect_pi_hole: "Pi-hole: with a connection HomeCMDB reads its network table: every device that asks it for DNS, with MAC, IPv4 and IPv6 addresses and host names. If nothing asks it any more, it can be cleaned up.",
     connect_synology: "Synology: the Home Assistant integration shows disks, volumes, temperatures and updates.",
     connect_openmediavault: "OpenMediaVault: the integration (custom) shows disks, file systems and services.",
@@ -918,6 +927,15 @@ const TEXT = {
     connect_tplink_easy_smart: "TP-Link Easy Smart-switch: inloggen toont model, firmware en op welke poorten een kabel zit (en met welke snelheid).",
     connect_opnsense: "OPNsense: als routeradapter leest HomeCMDB de ARP-tabel en DHCP-leases (IP-adressen, online-status, onbekende apparaten).",
     connect_openwrt: "OpenWrt: als routeradapter leest HomeCMDB hosts, de ARP-tabel, DHCP-leases en wifi-clients (IP-adressen, online-status, onbekende apparaten).",
+    connect_portainer: "Portainer: met een koppeling leest HomeCMDB alle Docker-omgevingen daarin: containers met image, versie, status en poorten, en Compose-stacks, elk draaiend op hun Docker-host.",
+    section_container: "Container",
+    f_image: "Image",
+    f_tag: "Tag",
+    f_state: "Status",
+    f_project: "Compose-project",
+    f_published_ports: "Gepubliceerde poorten",
+    f_network_mode: "Netwerkmodus",
+    f_os: "Besturingssysteem",
     connect_pi_hole: "Pi-hole: met een koppeling leest HomeCMDB de netwerktabel: elk apparaat dat er DNS vraagt, met MAC, IPv4- en IPv6-adressen en hostnamen. Vraagt niemand er meer iets, dan kan hij worden opgeruimd.",
     connect_synology: "Synology: de Home Assistant-integratie toont schijven, volumes, temperaturen en updates.",
     connect_openmediavault: "OpenMediaVault: de (custom) integratie toont schijven, bestandssystemen en diensten.",
@@ -2893,6 +2911,21 @@ class HomeCMDBPanel extends HTMLElement {
       </dl>`;
   }
 
+  _containerSection(ci, field) {
+    const info = ci.container || {};
+    if (!Object.keys(info).length) return "";
+    return `<h3>${esc(this._t("section_container"))}</h3>
+      <dl>
+        ${field("f_image", info.image)}
+        ${field("f_tag", info.tag)}
+        ${field("f_state", info.state)}
+        ${field("f_project", info.project)}
+        ${field("f_published_ports", (info.ports || []).join(", "))}
+        ${field("f_network_mode", info.network_mode)}
+        ${field("f_os", info.os)}
+      </dl>`;
+  }
+
   _lifeSection(ci) {
     if (SOFTWARE_CLASSES.has(ci.ci_class) && !LIFE_FIELDS.some(([k]) => ci[k])) return "";
     const editing = this._editing === `life:${ci.ci_id}`;
@@ -3626,6 +3659,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("col_last_seen", this._absolute(ci.last_seen))}
       </dl>
       ${this._energySection(ci, field)}
+      ${this._containerSection(ci, field)}
       ${this._lifeSection(ci)}
       ${this._cveSection(ci)}
       <h3>${esc(this._t("section_ha"))}</h3>

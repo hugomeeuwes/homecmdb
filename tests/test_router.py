@@ -101,6 +101,39 @@ def _mock_opnsense(aioclient_mock: AiohttpClientMocker, read_only: bool = True) 
     aioclient_mock.get(f"{URL}/api/dhcpv4/leases/searchLease", status=404)
     aioclient_mock.get(f"{URL}/api/dnsmasq/leases/search", status=403)
     aioclient_mock.get(f"{URL}/api/kea/leases4/search", json=KEA)
+    # A name entered in Unbound beats the name the device gave DHCP.
+    aioclient_mock.get(
+        f"{URL}/api/unbound/settings/search_host_override",
+        json={
+            "rows": [
+                {
+                    "enabled": "1",
+                    "hostname": "printer",
+                    "domain": "lan",
+                    "rr": "A (IPv4 address)",
+                    "server": "192.168.1.40",
+                },
+                {"enabled": "1", "hostname": "*", "rr": "A", "server": "192.168.1.20"},
+                {
+                    "enabled": "0",
+                    "hostname": "old",
+                    "rr": "A",
+                    "server": "192.168.1.30",
+                },
+                {
+                    "enabled": "1",
+                    "hostname": "mail",
+                    "rr": "MX (Mail server)",
+                    "server": "",
+                },
+            ]
+        },
+    )
+    for path in (
+        "/api/dnsmasq/settings/search_host",
+        "/api/dnsmasq/settings/searchHost",
+    ):
+        aioclient_mock.get(f"{URL}{path}", status=403)
 
 
 def test_normalize_mac() -> None:
@@ -137,6 +170,7 @@ async def test_opnsense_adapter(
     assert plug.static_lease and plug.seen_in == ["arp", "dhcp"]
     printer = clients["aa:aa:aa:00:00:03"]
     assert not printer.online and printer.ips == ["192.168.1.40"]
+    assert printer.hostname == "printer"
 
 
 async def test_opnsense_auth_error(
@@ -416,7 +450,10 @@ async def test_subnet_and_router_interface(hass: HomeAssistant) -> None:
         router=RouterInfo(name="router"),
         clients={
             "aa:aa:aa:00:00:01": NetworkClient(
-                mac="aa:aa:aa:00:00:01", ips=["192.168.20.7"], interface="IOT", online=True
+                mac="aa:aa:aa:00:00:01",
+                ips=["192.168.20.7"],
+                interface="IOT",
+                online=True,
             ),
             "aa:aa:aa:00:00:02": NetworkClient(
                 mac="aa:aa:aa:00:00:02", ips=["10.0.1.4"], interface="LAN", online=True
@@ -429,3 +466,17 @@ async def test_subnet_and_router_interface(hass: HomeAssistant) -> None:
     assert by_ip["192.168.20.7"].network_segment == "IOT"
     assert by_ip["10.0.1.4"].subnet == "10.0.0.0/23"
     assert by_ip["10.0.1.4"].network_segment == "LAN"
+
+
+def test_dns_names() -> None:
+    """Host overrides of Unbound and dnsmasq give names per address."""
+    from custom_components.homecmdb.adapters.opnsense import dns_names
+
+    names = dns_names(
+        [{"enabled": "1", "hostname": "nas", "rr": "AAAA", "server": "2001:db8::5"}],
+        [
+            {"host": "tv", "ip": "192.168.1.8,192.168.1.9"},
+            {"host": "", "ip": "1.2.3.4"},
+        ],
+    )
+    assert names == {"2001:db8::5": "nas", "192.168.1.8": "tv", "192.168.1.9": "tv"}

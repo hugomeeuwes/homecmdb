@@ -715,6 +715,20 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         self._connection_type = "snmp_switch"
         return await self.async_step_connection_settings(user_input)
 
+    async def async_step_connection_docker(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Docker host through a read-only API proxy."""
+        self._connection_type = "docker"
+        return await self.async_step_connection_settings(user_input)
+
+    async def async_step_connection_portainer(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Portainer access token."""
+        self._connection_type = "portainer"
+        return await self.async_step_connection_settings(user_input)
+
     async def async_step_connection_remove(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:

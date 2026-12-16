@@ -68,6 +68,18 @@ DHCP_LEASE_PATHS = (
     ("/api/dnsmasq/leases/search",),
 )
 
+# Host names entered by hand in the DNS server (optional, read only): they
+# name devices better than what the devices tell DHCP, and name devices
+# with a fixed address that never ask for a lease.
+UNBOUND_OVERRIDE_PATHS = (
+    "/api/unbound/settings/search_host_override",
+    "/api/unbound/settings/searchHostOverride",
+)
+DNSMASQ_HOST_PATHS = (
+    "/api/dnsmasq/settings/search_host",
+    "/api/dnsmasq/settings/searchHost",
+)
+
 DHCP_LEASE_NAMES = (
     "Status: DHCP leases (ISC)",
     "Services: DHCP: Kea(v4)",
@@ -150,6 +162,14 @@ class OPNsenseAdapter(RouterAdapter):
             ("Lobby: Dashboard", SYSTEM_INFO_PATHS),
             ("Diagnostics: ARP Table", ARP_PATHS),
             ("Diagnostics: NDP Table (IPv6, optional)", NDP_PATHS),
+            (
+                "Services: Unbound DNS: Edit Host and Domain Override (names)",
+                UNBOUND_OVERRIDE_PATHS,
+            ),
+            (
+                "Services: Dnsmasq DNS/DHCP: Settings (host names, optional)",
+                DNSMASQ_HOST_PATHS,
+            ),
             *zip(DHCP_LEASE_NAMES, DHCP_LEASE_PATHS, strict=True),
         )
         for label, paths in checks:
@@ -212,9 +232,11 @@ class OPNsenseAdapter(RouterAdapter):
         results = await asyncio.gather(
             self._safe_rows(ARP_PATHS),
             self._safe_rows(NDP_PATHS),
+            self._safe_rows(UNBOUND_OVERRIDE_PATHS),
+            self._safe_rows(DNSMASQ_HOST_PATHS),
             *(self._safe_rows(paths) for paths in DHCP_LEASE_PATHS),
         )
-        arp_rows, ndp_rows, *lease_sets = results
+        arp_rows, ndp_rows, unbound_rows, dnsmasq_rows, *lease_sets = results
 
         for row in arp_rows:
             if (client := client_for(row.get("mac"))) is None:
@@ -260,6 +282,7 @@ class OPNsenseAdapter(RouterAdapter):
                     static_lease=static,
                     seen_in="dhcp",
                 )
+        apply_dns_names(clients, dns_names(unbound_rows, dnsmasq_rows))
         return clients
 
     async def _safe_rows(self, paths: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -272,6 +295,49 @@ class OPNsenseAdapter(RouterAdapter):
         if isinstance(data, dict):
             data = data.get("rows", [])
         return [row for row in data if isinstance(row, dict)]
+
+
+def dns_names(
+    unbound_rows: list[dict[str, Any]], dnsmasq_rows: list[dict[str, Any]]
+) -> dict[str, str]:
+    """Host name per IP address from DNS host overrides (first one wins).
+
+    Unbound: hostname + server (A/AAAA records only; wildcards skipped).
+    Dnsmasq: host + ip (one or more addresses).
+    """
+    names: dict[str, str] = {}
+
+    def add(host: Any, addresses: Any) -> None:
+        host = str(host or "").strip()
+        if not host or "*" in host:
+            return
+        if isinstance(addresses, str):
+            addresses = addresses.replace(";", ",").split(",")
+        for address in addresses or []:
+            if address := str(address).strip():
+                names.setdefault(address, host)
+
+    for row in unbound_rows:
+        if "enabled" in row and not _truthy(row.get("enabled")):
+            continue
+        rr = str(row.get("rr") or "A").strip().upper()
+        if not rr.startswith("A"):  # "A (IPv4 address)", "AAAA (...)"; not MX
+            continue
+        add(row.get("hostname"), row.get("server") or row.get("value"))
+    for row in dnsmasq_rows:
+        add(row.get("host") or row.get("hostname"), row.get("ip"))
+    return names
+
+
+def apply_dns_names(clients: dict[str, NetworkClient], names: dict[str, str]) -> None:
+    """A name entered in the DNS server beats the name a device gave DHCP."""
+    if not names:
+        return
+    for client in clients.values():
+        for ip in client.ips:
+            if (name := names.get(ip)) is not None:
+                client.hostname = name
+                break
 
 
 def _truthy(value: Any) -> bool:

@@ -92,6 +92,14 @@ SIGNATURES: tuple[Signature, ...] = (
         per_system=True,
     ),
     Signature(
+        "portainer",
+        HOW_CONNECTION,
+        _p(r"portainer"),
+        adapter="portainer",
+        integrations=("portainer",),
+        per_system=True,
+    ),
+    Signature(
         "synology",
         HOW_INTEGRATION,
         _p(r"synology|diskstation|ds\d{3,4}\+?"),
