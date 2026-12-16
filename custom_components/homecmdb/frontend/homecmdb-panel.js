@@ -82,6 +82,46 @@ const TEXT = {
     mode_lifecycle: "Warranty",
     mode_ipam: "IP addresses",
     mode_certs: "Certificates",
+    mode_report: "Report & back-up",
+    report_off: "The weekly report is switched off (Settings → HomeCMDB → Configure → Back-up and weekly report).",
+    report_none: "No weekly report yet. It is made every {day} at {hour}:00.",
+    report_head: "Weekly report of {date} ({when}), the 7 days before.",
+    report_make: "Make report now",
+    report_making: "Making report…",
+    report_new: "New devices",
+    report_gone: "Gone",
+    report_changes: "Changes",
+    report_changes_text: "{n} changes on {c} items",
+    report_changes_off: "Change history is off: new and gone devices are not known.",
+    report_problems: "Problems",
+    report_problems_text: "{open} open, {opened} new and {closed} solved this week",
+    report_lifecycle: "Warranty / end of life",
+    report_batteries: "Low batteries",
+    report_certificates: "Certificates",
+    report_vulnerabilities: "Vulnerabilities",
+    report_nothing: "none",
+    report_more: "and {n} more",
+    backups_title: "Back-ups",
+    backups_info: "Everything HomeCMDB keeps (your edits, merges, manual devices, ignores, history) plus its settings{docs}. Automatic: {auto}; the newest {keep} are kept. Settings include passwords of your connections: keep a downloaded back-up safe.",
+    backups_docs: ", manuals and invoices",
+    backups_auto_off: "off",
+    backups_auto_days: "every {n} days",
+    backups_none: "No back-ups yet.",
+    backup_make: "Make back-up now",
+    backup_upload: "Upload back-up",
+    backup_download: "Download",
+    backup_restore: "Restore",
+    backup_delete: "Delete",
+    backup_busy: "Busy…",
+    backup_confirm_restore: "Restore the back-up of {date}? Everything HomeCMDB keeps and its settings go back to that moment. A back-up of the current state is made first.",
+    backup_confirm_delete: "Delete the back-up of {date}?",
+    backup_restored: "Back-up restored.",
+    backup_failed_last: "Last automatic back-up failed: {error}",
+    reason_auto: "automatic",
+    reason_manual: "by hand",
+    "reason_before-restore": "before restore",
+    reason_upload: "uploaded",
+    weekdays: "Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday",
     ipam_off: "The IP overview is switched off (Settings → HomeCMDB → Configure → Modules).",
     ipam_empty: "No IPv4 addresses known yet. Set up a router adapter (Settings → HomeCMDB → Configure → Router) to see all addresses on your network.",
     ipam_no_router: "Without a router adapter only addresses from Home Assistant are shown.",
@@ -458,6 +498,46 @@ const TEXT = {
     mode_lifecycle: "Garantie",
     mode_ipam: "IP-adressen",
     mode_certs: "Certificaten",
+    mode_report: "Rapport & back-up",
+    report_off: "Het weekrapport staat uit (Instellingen → HomeCMDB → Configureren → Back-up en weekrapport).",
+    report_none: "Nog geen weekrapport. Het wordt elke {day} om {hour}:00 gemaakt.",
+    report_head: "Weekrapport van {date} ({when}), over de 7 dagen daarvoor.",
+    report_make: "Rapport nu maken",
+    report_making: "Rapport wordt gemaakt…",
+    report_new: "Nieuwe apparaten",
+    report_gone: "Verdwenen",
+    report_changes: "Wijzigingen",
+    report_changes_text: "{n} wijzigingen op {c} items",
+    report_changes_off: "Wijzigingshistorie staat uit: nieuwe en verdwenen apparaten zijn niet bekend.",
+    report_problems: "Problemen",
+    report_problems_text: "{open} open, {opened} nieuw en {closed} opgelost deze week",
+    report_lifecycle: "Garantie / einde levensduur",
+    report_batteries: "Bijna lege batterijen",
+    report_certificates: "Certificaten",
+    report_vulnerabilities: "Kwetsbaarheden",
+    report_nothing: "geen",
+    report_more: "en nog {n}",
+    backups_title: "Back-ups",
+    backups_info: "Alles wat HomeCMDB bewaart (je aanpassingen, samenvoegingen, handmatige apparaten, negeringen, historie) plus de instellingen{docs}. Automatisch: {auto}; de nieuwste {keep} blijven bewaard. De instellingen bevatten wachtwoorden van je koppelingen: bewaar een gedownloade back-up veilig.",
+    backups_docs: ", handleidingen en facturen",
+    backups_auto_off: "uit",
+    backups_auto_days: "elke {n} dagen",
+    backups_none: "Nog geen back-ups.",
+    backup_make: "Back-up nu maken",
+    backup_upload: "Back-up uploaden",
+    backup_download: "Downloaden",
+    backup_restore: "Herstellen",
+    backup_delete: "Verwijderen",
+    backup_busy: "Bezig…",
+    backup_confirm_restore: "Back-up van {date} terugzetten? Alles wat HomeCMDB bewaart en de instellingen gaan terug naar dat moment. Eerst wordt een back-up van de huidige stand gemaakt.",
+    backup_confirm_delete: "Back-up van {date} verwijderen?",
+    backup_restored: "Back-up teruggezet.",
+    backup_failed_last: "Laatste automatische back-up mislukt: {error}",
+    reason_auto: "automatisch",
+    reason_manual: "handmatig",
+    "reason_before-restore": "voor herstel",
+    reason_upload: "geüpload",
+    weekdays: "maandag,dinsdag,woensdag,donderdag,vrijdag,zaterdag,zondag",
     ipam_off: "Het IP-overzicht staat uit (Instellingen → HomeCMDB → Configureren → Modules).",
     ipam_empty: "Nog geen IPv4-adressen bekend. Stel een routerkoppeling in (Instellingen → HomeCMDB → Configureren → Router) om alle adressen in je netwerk te zien.",
     ipam_no_router: "Zonder routerkoppeling staan alleen adressen uit Home Assistant hier.",
@@ -1544,6 +1624,7 @@ class HomeCMDBPanel extends HTMLElement {
           <button data-mode="lifecycle" class="${f.mode === "lifecycle" ? "on" : ""}">${esc(this._t("mode_lifecycle"))}</button>
           <button data-mode="ipam" class="${f.mode === "ipam" ? "on" : ""}">${esc(this._t("mode_ipam"))}</button>
           <button data-mode="certs" class="${f.mode === "certs" ? "on" : ""}">${esc(this._t("mode_certs"))}</button>
+          <button data-mode="report" class="${f.mode === "report" ? "on" : ""}">${esc(this._t("mode_report"))}</button>
         </div>
         <input id="search" type="search" placeholder="${esc(this._t("search"))}" value="${esc(f.search)}">
         <label>${esc(this._t("view"))}
@@ -1678,6 +1759,7 @@ class HomeCMDBPanel extends HTMLElement {
       const mode = ev.target.closest("button")?.dataset.mode;
       if (!mode) return;
       for (const b of root.querySelectorAll("#mode button")) b.classList.toggle("on", b.dataset.mode === mode);
+      if (mode === "report") this._report = null; // reload when opened
       this._setFilter("mode", mode);
     });
     root.getElementById("map-relayout").addEventListener("click", () => this._map?.relayout());
@@ -1730,6 +1812,7 @@ class HomeCMDBPanel extends HTMLElement {
         this._checkCerts();
         return;
       }
+      if (this._onReportClick(ev)) return;
       const id = ev.target.closest("tr")?.dataset.ci;
       if (id) this._select(id);
     });
@@ -1740,6 +1823,9 @@ class HomeCMDBPanel extends HTMLElement {
       else this._onProblemClick(ev);
     });
     root.getElementById("problems").addEventListener("submit", (ev) => this._onIgnoreSubmit(ev));
+    root.getElementById("rows").addEventListener("change", (ev) => {
+      if (ev.target.id === "backup-file" && ev.target.files?.length) this._uploadBackup(ev.target.files[0]);
+    });
     root.getElementById("detail").addEventListener("change", (ev) => {
       const kind = ev.target.dataset?.docKind;
       if (kind && ev.target.files?.length) this._uploadDoc(kind, ev.target.files[0]);
@@ -1904,6 +1990,10 @@ class HomeCMDBPanel extends HTMLElement {
     }
     if (f.mode === "certs") {
       this._renderCerts(rows);
+      return;
+    }
+    if (f.mode === "report") {
+      this._renderReport();
       return;
     }
     if (!rows.length) {
@@ -2537,6 +2627,186 @@ class HomeCMDBPanel extends HTMLElement {
       .join("");
   }
 
+  // --- Weekly report and back-ups -------------------------------------------
+
+  async _loadReport() {
+    this._reportLoading = true;
+    const [report, backups] = await Promise.all([
+      this._hass.callWS({ type: "homecmdb/report" }).catch(() => null),
+      this._hass.callWS({ type: "homecmdb/backups" }).catch(() => null),
+    ]);
+    this._report = report || { enabled: false };
+    this._backups = backups;
+    this._reportLoading = false;
+    if (this._filters.mode === "report") this._renderTable();
+  }
+
+  _names(items, key = "name") {
+    if (!items?.length) return `<span class="sub">${esc(this._t("report_nothing"))}</span>`;
+    const shown = items.slice(0, 20).map((it) => {
+      const id = it.ci_id || it.ci_ids?.[0];
+      const label = key === "names" ? (it.names || []).join(", ") || it.key : it.name;
+      return id && this._byId?.has(id)
+        ? `<button class="link" data-action="rep-ci" data-value="${esc(id)}">${esc(label)}</button>`
+        : esc(label);
+    });
+    const more = items.length > 20 ? ` ${esc(this._t("report_more", { n: items.length - 20 }))}` : "";
+    return shown.join(", ") + more;
+  }
+
+  _renderReport() {
+    const root = this.shadowRoot;
+    const body = root.getElementById("rows");
+    root.getElementById("head").innerHTML = `<th style="width:30%"></th><th></th><th class="wide"></th>`;
+    root.getElementById("count").textContent = "";
+    if (!this._report) {
+      if (!this._reportLoading) this._loadReport();
+      body.innerHTML = `<tr><td class="empty" colspan="3">…</td></tr>`;
+      return;
+    }
+    const row = (label, value, extra = "") =>
+      `<tr><td class="name">${esc(label)}</td><td colspan="2">${value}${extra}</td></tr>`;
+    const rep = this._report;
+    let html = "";
+    if (!rep.enabled) {
+      html += `<tr><td class="sub" colspan="3">${esc(this._t("report_off"))}</td></tr>`;
+    } else {
+      const make = this._reportBusy
+        ? esc(this._t("report_making"))
+        : `<button class="link" data-action="rep-make">${esc(this._t("report_make"))}</button>`;
+      const r = rep.last;
+      if (!r) {
+        const day = this._t("weekdays").split(",")[rep.day] || "";
+        html += `<tr><td class="sub" colspan="3">${esc(this._t("report_none", { day, hour: rep.hour }))} ${make}</td></tr>`;
+      } else {
+        const c = r.counts || {};
+        html += `<tr><td class="sub" colspan="3">${esc(this._t("report_head", { date: this._absolute(r.created), when: this._relative(r.created) }))} ${make}</td></tr>`;
+        if (r.changes_enabled === false) html += `<tr><td class="sub" colspan="3">${esc(this._t("report_changes_off"))}</td></tr>`;
+        html += row(`${this._t("report_new")} (${c.new ?? 0})`, this._names(r.new));
+        html += row(`${this._t("report_gone")} (${c.gone ?? 0})`, this._names(r.gone));
+        html += row(this._t("report_changes"), esc(this._t("report_changes_text", { n: c.changes ?? 0, c: r.changed_cis ?? 0 })));
+        const probs = (r.problems || [])
+          .slice(0, 10)
+          .map((p) => `<div class="sub">${esc(this._t(`rule_${p.rule}`))}: ${this._names([p], "names")}</div>`)
+          .join("");
+        html += row(
+          this._t("report_problems"),
+          esc(this._t("report_problems_text", { open: c.problems_open ?? 0, opened: c.problems_opened ?? 0, closed: c.problems_closed ?? 0 })),
+          probs,
+        );
+        for (const sec of ["lifecycle", "batteries", "certificates", "vulnerabilities"]) {
+          html += row(`${this._t(`report_${sec}`)} (${c[sec] ?? 0})`, this._names(r[sec], "names"));
+        }
+      }
+    }
+    const b = this._backups;
+    if (b) {
+      const auto = b.days > 0 ? this._t("backups_auto_days", { n: b.days }) : this._t("backups_auto_off");
+      const busy = this._backupBusy;
+      const actions = busy
+        ? esc(this._t("backup_busy"))
+        : `<button class="link" data-action="rep-backup">${esc(this._t("backup_make"))}</button> · <label class="link">${esc(this._t("backup_upload"))}<input id="backup-file" type="file" accept=".zip,application/zip" hidden></label>`;
+      html += `<tr><td class="name"><b>${esc(this._t("backups_title"))}</b></td><td colspan="2">${actions}<div class="sub">${esc(
+        this._t("backups_info", { docs: b.documents ? this._t("backups_docs") : "", auto, keep: b.keep }),
+      )}</div>${b.last_error ? `<div class="sub bat-text error">${esc(this._t("backup_failed_last", { error: b.last_error }))}</div>` : ""}</td></tr>`;
+      if (!b.backups?.length) html += `<tr><td class="empty" colspan="3">${esc(this._t("backups_none"))}</td></tr>`;
+      for (const item of b.backups || []) {
+        const date = this._absolute(item.created);
+        html += `<tr><td class="nowrap">${esc(date)}<div class="sub">${esc(this._t(`reason_${item.reason}`))}</div></td>
+          <td class="nowrap">${esc(Math.max(1, Math.round(item.size / 1024)))} kB</td>
+          <td class="wide">${busy ? "" : ["download", "restore", "delete"]
+            .map((a) => `<button class="link" data-action="rep-${a}" data-value="${esc(item.name)}" data-date="${esc(date)}">${esc(this._t(`backup_${a}`))}</button>`)
+            .join(" · ")}</td></tr>`;
+      }
+    }
+    body.innerHTML = html;
+  }
+
+  _onReportClick(ev) {
+    const target = ev.target.closest("[data-action^=rep-]");
+    if (!target) return false;
+    const { action, value, date } = target.dataset;
+    if (action === "rep-ci") this._select(value);
+    else if (action === "rep-make") this._reportRun({ type: "homecmdb/report/create" }, "_reportBusy");
+    else if (action === "rep-backup") this._reportRun({ type: "homecmdb/backup/create" }, "_backupBusy");
+    else if (action === "rep-download") this._downloadBackup(value);
+    else if (action === "rep-restore") {
+      if (window.confirm(this._t("backup_confirm_restore", { date }))) {
+        this._reportRun({ type: "homecmdb/backup/restore", name: value }, "_backupBusy", this._t("backup_restored"));
+      }
+    } else if (action === "rep-delete") {
+      if (window.confirm(this._t("backup_confirm_delete", { date }))) {
+        this._reportRun({ type: "homecmdb/backup/delete", name: value }, "_backupBusy");
+      }
+    }
+    return true;
+  }
+
+  async _reportRun(message, flag, done) {
+    const notice = this.shadowRoot.getElementById("notice");
+    this[flag] = true;
+    this._renderTable();
+    try {
+      await this._hass.callWS(message);
+      notice.textContent = done || "";
+      notice.hidden = !done;
+    } catch (err) {
+      notice.textContent = this._t("action_failed", { error: errorText(err) });
+      notice.hidden = false;
+    }
+    this[flag] = false;
+    await this._loadReport();
+    if (message.type === "homecmdb/backup/restore") await this._fetch();
+  }
+
+  async _downloadBackup(name) {
+    try {
+      const { path } = await this._hass.callWS({
+        type: "auth/sign_path",
+        path: `/api/homecmdb/backup/${encodeURIComponent(name)}`,
+        expires: 120,
+      });
+      const link = document.createElement("a");
+      link.href = path;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      const notice = this.shadowRoot.getElementById("notice");
+      notice.textContent = this._t("action_failed", { error: errorText(err) });
+      notice.hidden = false;
+    }
+  }
+
+  async _uploadBackup(file) {
+    const notice = this.shadowRoot.getElementById("notice");
+    this._backupBusy = true;
+    this._renderTable();
+    try {
+      const resp = await this._hass.fetchWithAuth("/api/homecmdb/backup", {
+        method: "POST",
+        body: file,
+        headers: { "Content-Type": "application/octet-stream" },
+      });
+      if (!resp.ok) {
+        let message = resp.statusText;
+        try {
+          message = (await resp.json()).message || message;
+        } catch (_e) {
+          /* not json */
+        }
+        throw new Error(message);
+      }
+      notice.hidden = true;
+    } catch (err) {
+      notice.textContent = this._t("action_failed", { error: errorText(err) });
+      notice.hidden = false;
+    }
+    this._backupBusy = false;
+    await this._loadReport();
+  }
+
   _cveSection(ci) {
     const cve = this._cve;
     if (!cve?.enabled || ci.ci_class === "service") return "";
@@ -2992,7 +3262,7 @@ const STYLE = `
   .relations { list-style: none; padding: 0; margin: 0; font-size: 14px; }
   .relations li { padding: 3px 0; }
   .rel { color: var(--secondary-text-color, #727272); margin-right: 6px; }
-  button.link {
+  button.link, label.link {
     font: inherit;
     background: none;
     border: none;
