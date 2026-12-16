@@ -22,6 +22,13 @@ const LIFE_FIELDS = [
   ["notes", "f_notes", "textarea"],
 ];
 
+// Uploadable documents per CI: kind (URL /api/homecmdb/<kind>), label key.
+const DOC_KINDS = [
+  ["manual", "f_manual"],
+  ["invoice", "f_invoice"],
+];
+const hasDoc = (ci) => DOC_KINDS.some(([kind]) => ci[`${kind}_file`]);
+
 const TEXT = {
   en: {
     title: "HomeCMDB",
@@ -73,7 +80,7 @@ const TEXT = {
     mode_map: "Map",
     mode_batteries: "Batteries",
     mode_lifecycle: "Warranty",
-    section_lifecycle: "Purchase, warranty and manual",
+    section_lifecycle: "Purchase, warranty and documents",
     f_purchase_date: "Purchase date",
     f_purchased_from: "Bought at",
     f_purchase_price: "Price",
@@ -81,15 +88,19 @@ const TEXT = {
     f_end_of_life: "Expected end of life",
     f_manual: "Manual",
     f_manual_url: "Manual (link)",
+    f_invoice: "Invoice",
+    f_documents: "Documents",
     f_notes: "Notes",
     life_hint: "Entered by hand; nothing overwrites these. A warning appears {days} days before the warranty ends (Settings → HomeCMDB → Configure → Problem rules).",
     life_none: "No purchase or warranty data yet.",
-    life_empty: "No devices with purchase or warranty data in this selection. Open a device and choose Edit under “Purchase, warranty and manual”.",
+    life_empty: "No devices with purchase or warranty data in this selection. Open a device and choose Edit under “Purchase, warranty and documents”.",
     manual_upload: "Upload file",
     manual_remove: "Remove file",
     manual_open: "Open file",
     manual_link: "Open link",
-    manual_types: "PDF, image or text, at most 15 MB. Stored in /config/homecmdb/manuals.",
+    manual_types: "PDF, image or text, at most 15 MB. Stored in /config/homecmdb (manuals, invoices).",
+    upload_manual: "Upload manual",
+    upload_invoice: "Upload invoice",
     manual_uploading: "Uploading…",
     warranty_left: "{days} days left",
     warranty_ended: "ended",
@@ -408,7 +419,7 @@ const TEXT = {
     mode_map: "Kaart",
     mode_batteries: "Batterijen",
     mode_lifecycle: "Garantie",
-    section_lifecycle: "Aankoop, garantie en handleiding",
+    section_lifecycle: "Aankoop, garantie en documenten",
     f_purchase_date: "Aankoopdatum",
     f_purchased_from: "Gekocht bij",
     f_purchase_price: "Prijs",
@@ -416,15 +427,19 @@ const TEXT = {
     f_end_of_life: "Verwacht einde levensduur",
     f_manual: "Handleiding",
     f_manual_url: "Handleiding (link)",
+    f_invoice: "Factuur",
+    f_documents: "Documenten",
     f_notes: "Notities",
     life_hint: "Vul je zelf in; niets overschrijft dit. {days} dagen voor het einde van de garantie komt er een waarschuwing (Instellingen → HomeCMDB → Configureren → Probleemregels).",
     life_none: "Nog geen aankoop- of garantiegegevens.",
-    life_empty: "Geen apparaten met aankoop- of garantiegegevens in deze selectie. Open een apparaat en kies Bewerken bij “Aankoop, garantie en handleiding”.",
+    life_empty: "Geen apparaten met aankoop- of garantiegegevens in deze selectie. Open een apparaat en kies Bewerken bij “Aankoop, garantie en documenten”.",
     manual_upload: "Bestand uploaden",
     manual_remove: "Bestand verwijderen",
     manual_open: "Bestand openen",
     manual_link: "Link openen",
-    manual_types: "PDF, afbeelding of tekst, hoogstens 15 MB. Opgeslagen in /config/homecmdb/manuals.",
+    manual_types: "PDF, afbeelding of tekst, hoogstens 15 MB. Opgeslagen in /config/homecmdb (manuals, invoices).",
+    upload_manual: "Handleiding uploaden",
+    upload_invoice: "Factuur uploaden",
     manual_uploading: "Bezig met uploaden…",
     warranty_left: "nog {days} dagen",
     warranty_ended: "verlopen",
@@ -1633,7 +1648,8 @@ class HomeCMDBPanel extends HTMLElement {
     });
     root.getElementById("problems").addEventListener("submit", (ev) => this._onIgnoreSubmit(ev));
     root.getElementById("detail").addEventListener("change", (ev) => {
-      if (ev.target.id === "manual-file" && ev.target.files?.length) this._uploadManual(ev.target.files[0]);
+      const kind = ev.target.dataset?.docKind;
+      if (kind && ev.target.files?.length) this._uploadDoc(kind, ev.target.files[0]);
     });
     root.getElementById("detail").addEventListener("submit", (ev) => {
       if (ev.target.closest("form.edit-form")) this._onEditSubmit(ev);
@@ -1661,10 +1677,10 @@ class HomeCMDBPanel extends HTMLElement {
       } else if (action === "edit-life") {
         this._editing = `life:${this._selected}`;
         this._renderDetail();
-      } else if (action === "manual-open") {
-        this._openManual(this._byId.get(this._selected));
-      } else if (action === "manual-remove") {
-        this._action({ type: "homecmdb/set_overrides", ci_id: this._selected, values: { manual_file: null } });
+      } else if (action === "doc-open") {
+        this._openDoc(this._byId.get(this._selected), value);
+      } else if (action === "doc-remove") {
+        this._action({ type: "homecmdb/set_overrides", ci_id: this._selected, values: { [`${value}_file`]: null } });
       } else if (action === "edit-cancel") {
         this._editing = null;
         this._renderDetail();
@@ -2156,11 +2172,9 @@ class HomeCMDBPanel extends HTMLElement {
       ci.manual_url && /^https?:\/\//.test(ci.manual_url)
         ? `<a href="${esc(ci.manual_url)}" target="_blank" rel="noreferrer">${esc(this._t("manual_link"))}</a>`
         : "",
-      ci.manual_file
-        ? `<button class="link" data-action="manual-open">${esc(ci.manual_file)}</button> <button class="link" data-action="manual-remove">${esc(this._t("manual_remove"))}</button>`
-        : "",
+      this._docLinks(ci, "manual"),
     ].filter(Boolean).join(" · ");
-    const any = LIFE_FIELDS.some(([k]) => ci[k] != null && ci[k] !== "") || ci.manual_file;
+    const any = LIFE_FIELDS.some(([k]) => ci[k] != null && ci[k] !== "") || hasDoc(ci);
     return `${head}
       ${any ? "" : `<p class="sub">${esc(this._t("life_none"))}</p>`}
       <dl>
@@ -2170,23 +2184,33 @@ class HomeCMDBPanel extends HTMLElement {
         ${dd("f_warranty_until", dated(ci.warranty_until, false))}
         ${dd("f_end_of_life", dated(ci.end_of_life, true))}
         ${dd("f_manual", manual)}
+        ${dd("f_invoice", this._docLinks(ci, "invoice"))}
         ${dd("f_notes", ci.notes ? `<span class="pre">${esc(ci.notes)}</span>` : "")}
       </dl>
       <div class="merge">
-        <label class="action secondary file-pick">${esc(this._t("manual_upload"))}
-          <input type="file" id="manual-file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" hidden></label>
+        ${DOC_KINDS.map(
+          ([kind]) => `<label class="action secondary file-pick">${esc(this._t(`upload_${kind}`))}
+          <input type="file" data-doc-kind="${kind}" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" hidden></label>`,
+        ).join("")}
         <span class="sub" id="manual-status">${esc(this._t("manual_types"))}</span>
       </div>`;
   }
 
-  async _uploadManual(file) {
+  // Open / remove buttons for an uploaded document of one kind.
+  _docLinks(ci, kind) {
+    const name = ci[`${kind}_file`];
+    if (!name) return "";
+    return `<button class="link" data-action="doc-open" data-value="${kind}">${esc(name)}</button> <button class="link" data-action="doc-remove" data-value="${kind}">${esc(this._t("manual_remove"))}</button>`;
+  }
+
+  async _uploadDoc(kind, file) {
     const ciId = this._selected;
     const status = this.shadowRoot.getElementById("manual-status");
     const notice = this.shadowRoot.getElementById("notice");
     if (status) status.textContent = this._t("manual_uploading");
     try {
       const resp = await this._hass.fetchWithAuth(
-        `/api/homecmdb/manual/${encodeURIComponent(ciId)}?name=${encodeURIComponent(file.name)}`,
+        `/api/homecmdb/${kind}/${encodeURIComponent(ciId)}?name=${encodeURIComponent(file.name)}`,
         { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } },
       );
       if (!resp.ok) {
@@ -2207,14 +2231,15 @@ class HomeCMDBPanel extends HTMLElement {
     }
   }
 
-  async _openManual(ci) {
-    if (!ci?.manual_file) return;
+  async _openDoc(ci, kind) {
+    const name = ci?.[`${kind}_file`];
+    if (!name) return;
     // Open the window first (popup blockers), then point it at a signed link.
     const win = window.open("", "_blank");
     try {
       const { path } = await this._hass.callWS({
         type: "auth/sign_path",
-        path: `/api/homecmdb/manual/${encodeURIComponent(ci.ci_id)}/${encodeURIComponent(ci.manual_file)}`,
+        path: `/api/homecmdb/${kind}/${encodeURIComponent(ci.ci_id)}/${encodeURIComponent(name)}`,
         expires: 300,
       });
       if (win) win.location = path;
@@ -2231,7 +2256,7 @@ class HomeCMDBPanel extends HTMLElement {
   _renderLifecycle(rows) {
     const root = this.shadowRoot;
     const items = rows
-      .filter((ci) => LIFE_FIELDS.some(([k]) => ci[k] != null && ci[k] !== "") || ci.manual_file)
+      .filter((ci) => LIFE_FIELDS.some(([k]) => ci[k] != null && ci[k] !== "") || hasDoc(ci))
       .sort((a, b) => (a.warranty_until || "9999").localeCompare(b.warranty_until || "9999") || a.name.localeCompare(b.name));
     root.getElementById("head").innerHTML = [
       ["col_name", ""],
@@ -2239,7 +2264,7 @@ class HomeCMDBPanel extends HTMLElement {
       ["f_end_of_life", "wide"],
       ["f_purchase_date", "wide"],
       ["f_purchased_from", "wide"],
-      ["f_manual", "wide"],
+      ["f_documents", "wide"],
     ]
       .map(([label, cls]) => `<th class="${cls}">${esc(this._t(label))}</th>`)
       .join("");
@@ -2259,7 +2284,7 @@ class HomeCMDBPanel extends HTMLElement {
           <td class="wide nowrap">${dated(ci.end_of_life, true)}</td>
           <td class="wide">${esc(this._day(ci.purchase_date))}</td>
           <td class="wide">${esc(ci.purchased_from || "")}</td>
-          <td class="wide">${ci.manual_file || ci.manual_url ? "📄" : ""}</td>
+          <td class="wide">${ci.manual_file || ci.manual_url ? "📄" : ""}${ci.invoice_file ? "🧾" : ""}</td>
         </tr>`,
       )
       .join("");

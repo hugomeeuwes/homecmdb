@@ -57,6 +57,7 @@ CI_COLUMNS = [
     "end_of_life",
     "manual_url",
     "manual_file",
+    "invoice_file",
     "notes",
 ]
 

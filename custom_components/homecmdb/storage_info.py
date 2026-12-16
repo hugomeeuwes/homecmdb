@@ -7,7 +7,7 @@ import os
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
-from .manuals import manuals_size
+from .manuals import documents_size
 
 # Store keys of HomeCMDB, with the module each belongs to.
 STORE_KEYS: tuple[tuple[str, str], ...] = (
@@ -26,8 +26,8 @@ def _sizes(hass: HomeAssistant) -> dict[str, int]:
             sizes[module] = os.path.getsize(hass.config.path(".storage", key))
         except OSError:
             continue
-    if manuals := manuals_size(hass):
-        sizes["manuals"] = manuals
+    if documents := documents_size(hass):
+        sizes["manuals"] = documents
     return sizes
 
 
