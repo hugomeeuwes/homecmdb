@@ -80,6 +80,41 @@ const TEXT = {
     mode_map: "Map",
     mode_batteries: "Batteries",
     mode_lifecycle: "Warranty",
+    mode_ipam: "IP addresses",
+    mode_certs: "Certificates",
+    ipam_off: "The IP overview is switched off (Settings → HomeCMDB → Configure → Modules).",
+    ipam_empty: "No IPv4 addresses known yet. Set up a router adapter (Settings → HomeCMDB → Configure → Router) to see all addresses on your network.",
+    ipam_no_router: "Without a router adapter only addresses from Home Assistant are shown.",
+    ipam_subnet: "{subnet} · {used} in use · {free} free · {online} online",
+    ipam_conflicts: "{count} conflict(s)",
+    ipam_free: "Free",
+    ipam_more: "and more",
+    col_ip: "IP address",
+    col_mac: "MAC",
+    col_assignment: "Assignment",
+    kind_router: "Router",
+    kind_reserved: "DHCP reservation",
+    kind_dhcp: "DHCP lease",
+    kind_fixed: "Fixed (no lease)",
+    kind_known: "Only from Home Assistant",
+    ipam_shared: "shared",
+    ipam_shared_title: "More than one device has (recently) used this address",
+    ipam_conflict_title: "IP conflict: open problem",
+    certs_off: "The certificate watch is switched off (Settings → HomeCMDB → Configure → Modules).",
+    certs_empty: "No devices with an https:// web address. Open a device and fill in its configuration URL (Edit) to watch its certificate.",
+    certs_last: "Last checked {when}. Warning {days} days before expiry.",
+    certs_never: "Not checked yet (runs 2 minutes after start, then daily).",
+    certs_running: "Checking certificates…",
+    certs_check: "Check now",
+    col_address: "Address",
+    col_expires: "Expires",
+    col_issuer: "Issuer",
+    cert_self_signed: "self-signed",
+    cert_left: "{days} days left",
+    cert_expired: "expired",
+    f_certificate: "Certificate",
+    rule_certificate_expiring: "Certificate expires",
+    desc_certificate_expiring: "Certificate of {host} valid until {date}",
     section_lifecycle: "Purchase, warranty and documents",
     f_purchase_date: "Purchase date",
     f_purchased_from: "Bought at",
@@ -419,6 +454,41 @@ const TEXT = {
     mode_map: "Kaart",
     mode_batteries: "Batterijen",
     mode_lifecycle: "Garantie",
+    mode_ipam: "IP-adressen",
+    mode_certs: "Certificaten",
+    ipam_off: "Het IP-overzicht staat uit (Instellingen → HomeCMDB → Configureren → Modules).",
+    ipam_empty: "Nog geen IPv4-adressen bekend. Stel een routerkoppeling in (Instellingen → HomeCMDB → Configureren → Router) om alle adressen in je netwerk te zien.",
+    ipam_no_router: "Zonder routerkoppeling staan alleen adressen uit Home Assistant hier.",
+    ipam_subnet: "{subnet} · {used} in gebruik · {free} vrij · {online} online",
+    ipam_conflicts: "{count} conflict(en)",
+    ipam_free: "Vrij",
+    ipam_more: "en meer",
+    col_ip: "IP-adres",
+    col_mac: "MAC",
+    col_assignment: "Toewijzing",
+    kind_router: "Router",
+    kind_reserved: "DHCP-reservering",
+    kind_dhcp: "DHCP-lease",
+    kind_fixed: "Vast (geen lease)",
+    kind_known: "Alleen uit Home Assistant",
+    ipam_shared: "gedeeld",
+    ipam_shared_title: "Meer dan één apparaat gebruikt(e) dit adres",
+    ipam_conflict_title: "IP-conflict: open probleem",
+    certs_off: "Certificaatbewaking staat uit (Instellingen → HomeCMDB → Configureren → Modules).",
+    certs_empty: "Geen apparaten met een https://-webadres. Open een apparaat en vul de configuratie-URL in (Bewerken) om het certificaat te bewaken.",
+    certs_last: "Laatst gecontroleerd {when}. Waarschuwing {days} dagen voor het verloopt.",
+    certs_never: "Nog niet gecontroleerd (gebeurt 2 minuten na het starten, daarna dagelijks).",
+    certs_running: "Certificaten worden gecontroleerd…",
+    certs_check: "Nu controleren",
+    col_address: "Adres",
+    col_expires: "Verloopt",
+    col_issuer: "Uitgever",
+    cert_self_signed: "zelfondertekend",
+    cert_left: "nog {days} dagen",
+    cert_expired: "verlopen",
+    f_certificate: "Certificaat",
+    rule_certificate_expiring: "Certificaat verloopt",
+    desc_certificate_expiring: "Certificaat van {host} geldig tot {date}",
     section_lifecycle: "Aankoop, garantie en documenten",
     f_purchase_date: "Aankoopdatum",
     f_purchased_from: "Gekocht bij",
@@ -917,8 +987,12 @@ class HomeCMDBPanel extends HTMLElement {
         this._hass.callWS({ type: "homecmdb/inventory" }),
         this._hass.callWS({ type: "homecmdb/problems" }).catch(() => null),
         this._hass.callWS({ type: "homecmdb/cve/status" }).catch(() => null),
-      ]).then(([inv, probs, cve]) => {
+        this._hass.callWS({ type: "homecmdb/certs" }).catch(() => null),
+        this._hass.callWS({ type: "homecmdb/ipam" }).catch(() => null),
+      ]).then(([inv, probs, cve, certs, ipam]) => {
         this._cve = cve;
+        this._certs = certs;
+        this._ipam = ipam;
         return [inv, probs];
       });
       this._problems = problems?.problems || [];
@@ -926,6 +1000,7 @@ class HomeCMDBPanel extends HTMLElement {
       this._batteries = problems?.batteries || [];
       this._batteryThreshold = problems?.battery_threshold ?? 20;
       this._warrantyDays = problems?.warranty_days ?? 30;
+      this._certDays = problems?.cert_days ?? 30;
       this._cis = data.cis;
       this._byId = new Map(data.cis.map((ci) => [ci.ci_id, ci]));
       this._relations = data.relationships;
@@ -1052,6 +1127,8 @@ class HomeCMDBPanel extends HTMLElement {
     const d = p.details;
     const desc = LIFE_RULES.has(p.rule)
       ? `${this._t(descKey, { date: this._day(d.date) })} · ${this._lifeState(d.date, p.rule === "end_of_life")}`
+      : p.rule === "certificate_expiring"
+      ? `${this._t(descKey, { host: `${d.host}:${d.port}`, date: this._day(d.date) })} · ${this._certState(d.days)}${d.self_signed ? ` · ${this._t("cert_self_signed")}` : ""}`
       : p.rule === "connect_suggestion"
       ? (TEXT.en[`connect_${p.details.target}`] ? this._t(`connect_${p.details.target}`) : p.details.target)
       : TEXT.en[descKey]
@@ -1455,6 +1532,8 @@ class HomeCMDBPanel extends HTMLElement {
           <button data-mode="map" class="${f.mode === "map" ? "on" : ""}">${esc(this._t("mode_map"))}</button>
           <button data-mode="batteries" class="${f.mode === "batteries" ? "on" : ""}">${esc(this._t("mode_batteries"))}</button>
           <button data-mode="lifecycle" class="${f.mode === "lifecycle" ? "on" : ""}">${esc(this._t("mode_lifecycle"))}</button>
+          <button data-mode="ipam" class="${f.mode === "ipam" ? "on" : ""}">${esc(this._t("mode_ipam"))}</button>
+          <button data-mode="certs" class="${f.mode === "certs" ? "on" : ""}">${esc(this._t("mode_certs"))}</button>
         </div>
         <input id="search" type="search" placeholder="${esc(this._t("search"))}" value="${esc(f.search)}">
         <label>${esc(this._t("view"))}
@@ -1637,6 +1716,10 @@ class HomeCMDBPanel extends HTMLElement {
       this._renderTable();
     });
     root.getElementById("rows").addEventListener("click", (ev) => {
+      if (ev.target.closest("[data-action=certs-check]")) {
+        this._checkCerts();
+        return;
+      }
       const id = ev.target.closest("tr")?.dataset.ci;
       if (id) this._select(id);
     });
@@ -1803,6 +1886,14 @@ class HomeCMDBPanel extends HTMLElement {
     }
     if (f.mode === "lifecycle") {
       this._renderLifecycle(rows);
+      return;
+    }
+    if (f.mode === "ipam") {
+      this._renderIpam();
+      return;
+    }
+    if (f.mode === "certs") {
+      this._renderCerts(rows);
       return;
     }
     if (!rows.length) {
@@ -2290,6 +2381,152 @@ class HomeCMDBPanel extends HTMLElement {
       .join("");
   }
 
+  // IP overview: per subnet a summary row with free blocks, then every
+  // address. Only the search box filters (an address is not always a CI).
+  _renderIpam() {
+    const root = this.shadowRoot;
+    const body = root.getElementById("rows");
+    root.getElementById("head").innerHTML = [
+      ["col_ip", ""],
+      ["col_name", ""],
+      ["col_mac", "wide"],
+      ["col_assignment", "wide"],
+      ["status", ""],
+    ]
+      .map(([label, cls]) => `<th class="${cls}">${esc(this._t(label))}</th>`)
+      .join("");
+    const ipam = this._ipam;
+    const note = (key) => `<tr><td class="empty" colspan="5">${esc(this._t(key))}</td></tr>`;
+    if (!ipam?.enabled) {
+      root.getElementById("count").textContent = "";
+      body.innerHTML = note("ipam_off");
+      return;
+    }
+    const q = (this._filters.search || "").trim().toLowerCase();
+    const match = (a) =>
+      !q || [a.ip, a.name, a.mac, a.hostname].some((v) => v && v.toLowerCase().includes(q));
+    let shown = 0;
+    let html = ipam.router ? "" : `<tr><td class="sub" colspan="5">${esc(this._t("ipam_no_router"))}</td></tr>`;
+    for (const net of ipam.subnets) {
+      const addrs = net.addresses.filter(match);
+      if (q && !addrs.length) continue;
+      shown += addrs.length;
+      const prefix = net.subnet.endsWith("/24") ? net.subnet.split(".").slice(0, 3).join(".") + "." : null;
+      const short = (ip) => (prefix && ip.startsWith(prefix) ? ip.slice(prefix.length) : ip);
+      const ranges = net.free_ranges
+        .map(([a, b]) => (a === b ? short(a) : `${short(a)}–${short(b)}`))
+        .join(", ");
+      const kinds = Object.entries(net.by_kind)
+        .map(([k, n]) => `${this._t(`kind_${k}`)} ${n}`)
+        .join(" · ");
+      html += `<tr class="group"><td colspan="5"><b>${esc(this._t("ipam_subnet", { subnet: net.subnet, used: net.used, free: net.free, online: net.online }))}</b>${
+        net.conflicts ? ` <span class="bat-text error">⚠ ${esc(this._t("ipam_conflicts", { count: net.conflicts }))}</span>` : ""
+      }<div class="sub">${esc(kinds)}</div>${
+        ranges ? `<div class="sub">${esc(this._t("ipam_free"))}: <span class="mono">${esc(ranges)}</span>${net.free_ranges.length >= 40 ? ` ${esc(this._t("ipam_more"))}` : ""}</div>` : ""
+      }</td></tr>`;
+      html += addrs
+        .map((a) => {
+          const flag = a.conflict
+            ? ` <span class="bat-text error" title="${esc(this._t("ipam_conflict_title"))}">⚠</span>`
+            : a.shared
+            ? ` <span class="badge" title="${esc(this._t("ipam_shared_title"))}">${esc(this._t("ipam_shared"))}</span>`
+            : "";
+          const status = a.online === true ? "online" : a.online === false ? "offline" : "unknown";
+          return `<tr ${a.ci_id ? `data-ci="${esc(a.ci_id)}"` : ""} class="${a.ci_id && a.ci_id === this._selected ? "selected" : ""}">
+            <td class="mono nowrap">${esc(a.ip)}${flag}</td>
+            <td class="name">${esc(a.name)}${a.hostname && a.hostname !== a.name ? `<div class="sub">${esc(a.hostname)}</div>` : ""}</td>
+            <td class="mono wide">${esc(a.mac || "")}</td>
+            <td class="wide">${esc(this._t(`kind_${a.kind}`))}</td>
+            <td class="nowrap"><span class="dot ${status}"></span>${esc(this._t(status))}</td>
+          </tr>`;
+        })
+        .join("");
+    }
+    root.getElementById("count").textContent = this._t("count", { shown, total: this._cis.length });
+    body.innerHTML = ipam.subnets.length ? html : note("ipam_empty");
+  }
+
+  _certState(days) {
+    if (days == null) return "";
+    return days < 0 ? this._t("cert_expired") : this._t("cert_left", { days });
+  }
+
+  _certClass(days) {
+    if (days == null) return "";
+    return days < 0 ? "error" : days <= (this._certDays ?? 30) ? "warn" : "ok";
+  }
+
+  _certText(ciId) {
+    const c = this._certs?.certificates?.[ciId];
+    if (!c) return null;
+    if (!c.expires) return c.error || null;
+    return `${this._day(c.expires.slice(0, 10))} (${this._certState(c.days_left)})${c.self_signed ? `, ${this._t("cert_self_signed")}` : ""}`;
+  }
+
+  async _checkCerts() {
+    try {
+      await this._hass.callWS({ type: "homecmdb/certs/check" });
+      this._certs = { ...(this._certs || {}), running: true };
+      this._renderTable();
+      clearTimeout(this._certTimer);
+      this._certTimer = setTimeout(() => this._fetch(), 15000);
+    } catch (err) {
+      // Switched off in the meantime: the next refresh shows it.
+    }
+  }
+
+  // Certificates of the CIs the filters show, soonest expiry first.
+  _renderCerts(rows) {
+    const root = this.shadowRoot;
+    const body = root.getElementById("rows");
+    root.getElementById("head").innerHTML = [
+      ["col_name", ""],
+      ["col_expires", ""],
+      ["col_address", "wide"],
+      ["col_issuer", "wide"],
+    ]
+      .map(([label, cls]) => `<th class="${cls}">${esc(this._t(label))}</th>`)
+      .join("");
+    const certs = this._certs;
+    if (!certs?.enabled) {
+      root.getElementById("count").textContent = "";
+      body.innerHTML = `<tr><td class="empty" colspan="4">${esc(this._t("certs_off"))}</td></tr>`;
+      return;
+    }
+    const all = certs.certificates || {};
+    const items = rows
+      .filter((ci) => all[ci.ci_id])
+      .map((ci) => [ci, all[ci.ci_id]])
+      .sort(([a, x], [b, y]) => (x.days_left ?? 1e9) - (y.days_left ?? 1e9) || a.name.localeCompare(b.name));
+    root.getElementById("count").textContent = this._t("count", { shown: items.length, total: this._cis.length });
+    const status = certs.running
+      ? this._t("certs_running")
+      : certs.last_run
+      ? this._t("certs_last", { when: this._relative(certs.last_run), days: this._certDays ?? 30 })
+      : this._t("certs_never");
+    const head = `<tr><td class="sub" colspan="4">${esc(status)} ${
+      certs.running ? "" : `<button class="link" data-action="certs-check">${esc(this._t("certs_check"))}</button>`
+    }</td></tr>`;
+    if (!items.length) {
+      body.innerHTML = head + `<tr><td class="empty" colspan="4">${esc(this._t("certs_empty"))}</td></tr>`;
+      return;
+    }
+    body.innerHTML = head + items
+      .map(([ci, c]) => {
+        const cls = this._certClass(c.days_left);
+        const expires = c.expires
+          ? `${esc(this._day(c.expires.slice(0, 10)))}<div class="sub bat-text ${cls}">${esc(this._certState(c.days_left))}</div>`
+          : `<span class="sub">${esc(c.error || "")}</span>`;
+        return `<tr data-ci="${esc(ci.ci_id)}" class="${ci.ci_id === this._selected ? "selected" : ""}">
+          <td class="name">${esc(ci.name)}${c.subject ? `<div class="sub">${esc(c.subject)}</div>` : ""}</td>
+          <td class="nowrap">${expires}</td>
+          <td class="mono wide">${esc(`${c.host}:${c.port}`)}${c.expires && c.error ? `<div class="sub">${esc(c.error)}</div>` : ""}</td>
+          <td class="wide">${esc(c.issuer || "")}${c.self_signed ? `<div class="sub">${esc(this._t("cert_self_signed"))}</div>` : ""}</td>
+        </tr>`;
+      })
+      .join("");
+  }
+
   _cveSection(ci) {
     const cve = this._cve;
     if (!cve?.enabled || ci.ci_class === "service") return "";
@@ -2466,6 +2703,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_firmware", ci.firmware, "firmware")}
         ${field("f_hardware_version", ci.hardware_version, "hardware_version")}
         ${field("bat_level", this._batteryText(ci.ci_id))}
+        ${field("f_certificate", this._certText(ci.ci_id))}
         ${field("f_serial_number", ci.serial_number, "serial_number")}
         ${field("f_area", ci.area, "area")}
         ${field("f_floor", ci.floor)}
@@ -2647,6 +2885,7 @@ const STYLE = `
   .bat-fill.error { background: var(--error-color, #db4437); }
   .bat-text.warn { color: var(--warning-color, #ffa600); }
   .bat-text.error { color: var(--error-color, #db4437); }
+  tr.group td { background: var(--secondary-background-color, #f5f5f5); cursor: default; }
   .pre { white-space: pre-wrap; }
   .file-pick { cursor: pointer; display: inline-flex; align-items: center; }
   .edit-form textarea { flex: 1; font: inherit; }

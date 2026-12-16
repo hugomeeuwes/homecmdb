@@ -14,10 +14,17 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import CI_CLASSES, DOMAIN, MANUAL_REL_TYPES
+from .const import (
+    CI_CLASSES,
+    CONF_IPAM_ENABLED,
+    CONF_IPAM_SUBNETS,
+    DOMAIN,
+    MANUAL_REL_TYPES,
+)
 from .cve import SIGNAL_CVE_UPDATED
 from .export import build_sheets, to_csv, to_xlsx
 from .inventory import OVERRIDABLE_FIELDS, SIGNAL_INVENTORY_UPDATED
+from .ipam import build_ipam, parse_subnets
 from .problems import (
     SCOPE_EXCEPTION,
     SCOPE_ONCE,
@@ -55,6 +62,9 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_cve_status)
     websocket_api.async_register_command(hass, ws_cve_set_cpe)
     websocket_api.async_register_command(hass, ws_cve_check)
+    websocket_api.async_register_command(hass, ws_ipam)
+    websocket_api.async_register_command(hass, ws_certs)
+    websocket_api.async_register_command(hass, ws_certs_check)
 
 
 def _manager(hass: HomeAssistant):
@@ -547,4 +557,73 @@ def ws_cve_check(
     if (checker := _cve(hass, connection, msg)) is None:
         return
     checker.async_start(retry_not_found=True)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/ipam"})
+@websocket_api.require_admin
+@callback
+def ws_ipam(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """IP overview: addresses per subnet, free blocks, conflicts."""
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    options = manager.entry.options
+    if not options.get(CONF_IPAM_ENABLED, True):
+        connection.send_result(msg["id"], {"enabled": False})
+        return
+    problems = getattr(manager, "problems", None)
+    conflicts = {
+        p.details["ip"]
+        for p in (problems.problems.values() if problems is not None else ())
+        if p.rule == "ip_conflict" and p.details.get("ip")
+    }
+    connection.send_result(
+        msg["id"],
+        {
+            "enabled": True,
+            "router": manager.network is not None,
+            "subnets": build_ipam(
+                manager.cis,
+                manager.network,
+                subnets=parse_subnets(options.get(CONF_IPAM_SUBNETS)),
+                conflicts=conflicts,
+            ),
+        },
+    )
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/certs"})
+@websocket_api.require_admin
+@callback
+def ws_certs(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Certificate watch: certificate per CI with an https web address."""
+    manager = _manager(hass)
+    checker = getattr(manager, "certs", None) if manager is not None else None
+    if checker is None:
+        connection.send_result(msg["id"], {"enabled": False})
+        return
+    connection.send_result(msg["id"], {"enabled": True, **checker.as_dict()})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/certs/check"})
+@websocket_api.require_admin
+@callback
+def ws_certs_check(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Check the certificates now (in the background)."""
+    manager = _manager(hass)
+    checker = getattr(manager, "certs", None) if manager is not None else None
+    if checker is None:
+        connection.send_error(
+            msg["id"], "not_enabled", "The certificate watch is switched off"
+        )
+        return
+    checker.async_start()
     connection.send_result(msg["id"])

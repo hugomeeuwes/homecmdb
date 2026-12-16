@@ -23,6 +23,10 @@ Fixed rules look at the inventory and report problems:
   days ago (info).
 * ``end_of_life``: the expected end of life of a CI is near (info) or
   reached (warning).
+* ``certificate_expiring``: the TLS certificate of a device's web interface
+  (certs.py) expires within the chosen number of days (warning) or has
+  expired (error; warning for a self-signed one, which browsers distrust
+  anyway).
 * ``connect_suggestion`` (info): a device where logging in would tell more
   (a HomeCMDB connection, the router adapter or a Home Assistant
   integration); see suggestions.py. Not counted as an open problem.
@@ -65,6 +69,7 @@ from .const import (
     CLASS_CLIENT,
     CLASS_UNKNOWN,
     CONF_BATTERY_THRESHOLD,
+    CONF_CERT_DAYS,
     CONF_CHECK_INTERVAL,
     CONF_CONFLICT_GRACE,
     CONF_CONNECTIONS,
@@ -75,6 +80,7 @@ from .const import (
     CONF_RULES_DISABLED,
     CONF_WARRANTY_DAYS,
     DEFAULT_BATTERY_THRESHOLD,
+    DEFAULT_CERT_DAYS,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_OFFLINE_GRACE,
@@ -107,6 +113,7 @@ RULE_CONNECTION_FAILED = "connection_failed"
 RULE_BATTERY = "battery_low"
 RULE_WARRANTY = "warranty_expiring"
 RULE_END_OF_LIFE = "end_of_life"
+RULE_CERTIFICATE = "certificate_expiring"
 #: Rules that are advice, not problems (not counted, not on the card).
 ADVICE_RULES = frozenset({RULE_CONNECT})
 RULES = (
@@ -117,6 +124,7 @@ RULES = (
     RULE_BATTERY,
     RULE_WARRANTY,
     RULE_END_OF_LIFE,
+    RULE_CERTIFICATE,
     RULE_ROUTER_PRIVILEGES,
     RULE_VULNERABILITY,
     RULE_CONNECT,
@@ -194,6 +202,7 @@ class ProblemManager:
             options.get(CONF_BATTERY_THRESHOLD, DEFAULT_BATTERY_THRESHOLD)
         )
         self.warranty_days = int(options.get(CONF_WARRANTY_DAYS, DEFAULT_WARRANTY_DAYS))
+        self.cert_days = int(options.get(CONF_CERT_DAYS, DEFAULT_CERT_DAYS))
         # All battery entities of CIs, for the overview (see _collect_batteries).
         self.batteries: list[dict[str, Any]] = []
         self.conflict_grace = timedelta(
@@ -261,6 +270,7 @@ class ProblemManager:
                 *self._check_updates(cis),
                 *self._check_batteries(),
                 *self._check_lifecycle(cis),
+                *self._check_certificates(cis),
                 *self._check_router_privileges(),
                 *self._check_vulnerabilities(cis),
                 *self._check_connection_privileges(),
@@ -648,6 +658,42 @@ class ProblemManager:
                 )
         return problems
 
+    def _check_certificates(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+        """TLS certificates that expire soon or have expired."""
+        checker = getattr(self.inventory, "certs", None)
+        if checker is None:
+            return []
+        problems: list[Problem] = []
+        for ci_id, result in checker.results.items():
+            days = checker.days_left(ci_id)
+            if ci_id not in cis or days is None or days > self.cert_days:
+                continue
+            expired = days < 0
+            expires = datetime.fromisoformat(result["expires"])
+            severity = (
+                SEVERITY_ERROR
+                if expired and not result.get("self_signed")
+                else SEVERITY_WARNING
+            )
+            problems.append(
+                Problem(
+                    key=f"{RULE_CERTIFICATE}:{ci_id}",
+                    rule=RULE_CERTIFICATE,
+                    severity=severity,
+                    ci_ids=[ci_id],
+                    since=(expires - timedelta(days=self.cert_days)).isoformat(),
+                    details={
+                        "host": result["host"],
+                        "port": result["port"],
+                        "date": expires.date().isoformat(),
+                        "days": days,
+                        "self_signed": bool(result.get("self_signed")),
+                        "subject": result.get("subject"),
+                    },
+                )
+            )
+        return problems
+
     def _check_router_privileges(self) -> list[Problem]:
         """The router API key has more rights than HomeCMDB needs."""
         router = self.inventory.router
@@ -899,6 +945,7 @@ class ProblemManager:
             "batteries": self.batteries,
             "battery_threshold": self.battery_threshold,
             "warranty_days": self.warranty_days,
+            "cert_days": self.cert_days,
         }
 
     def _save(self) -> None:
