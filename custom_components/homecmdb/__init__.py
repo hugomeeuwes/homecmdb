@@ -7,6 +7,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .api import async_register_api
 from .backup import BackupManager
 from .backup import async_register_views as async_register_backup_views
 from .certs import SIGNAL_CERTS_UPDATED, CertChecker
@@ -103,6 +104,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
         manager.report = report
     async_register_websocket_commands(hass)
     async_register_views(hass)
+    async_register_api(hass)
     async_register_backup_views(hass)
     await async_register_panel(hass)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
