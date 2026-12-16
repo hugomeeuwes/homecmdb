@@ -36,6 +36,7 @@ from .const import (
     CONF_CVE_ENABLED,
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
+    CONF_FOLLOW_RANDOM_MAC,
     CONF_HISTORY_DAYS,
     CONF_IPAM_ENABLED,
     CONF_IPAM_SUBNETS,
@@ -48,6 +49,7 @@ from .const import (
     CONF_RULES_DISABLED,
     CONF_STALE_ACTION,
     CONF_STALE_DAYS,
+    CONF_TRANSIENT_DAYS,
     CONF_WARRANTY_DAYS,
     CONF_WIFI_ENABLED,
     DEFAULT_BATTERY_THRESHOLD,
@@ -64,9 +66,11 @@ from .const import (
     STALE_DAY_CHOICES,
     STALE_HIDE,
     STALE_REMOVE,
+    TRANSIENT_DAY_CHOICES,
     WARRANTY_DAY_CHOICES,
     scan_interval,
     stale_days,
+    transient_days,
 )
 from .ipam import parse_subnets
 from .problems import RULES
@@ -190,6 +194,8 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                 **{
                     CONF_STALE_DAYS: int(user_input[CONF_STALE_DAYS]),
                     CONF_STALE_ACTION: user_input[CONF_STALE_ACTION],
+                    CONF_TRANSIENT_DAYS: int(user_input[CONF_TRANSIENT_DAYS]),
+                    CONF_FOLLOW_RANDOM_MAC: bool(user_input[CONF_FOLLOW_RANDOM_MAC]),
                 }
             )
         options = self.config_entry.options
@@ -216,6 +222,19 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                             mode=SelectSelectorMode.LIST,
                         )
                     ),
+                    vol.Required(
+                        CONF_TRANSIENT_DAYS, default=str(transient_days(options))
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[str(d) for d in TRANSIENT_DAY_CHOICES],
+                            translation_key=CONF_TRANSIENT_DAYS,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_FOLLOW_RANDOM_MAC,
+                        default=options.get(CONF_FOLLOW_RANDOM_MAC, True),
+                    ): bool,
                 }
             ),
         )

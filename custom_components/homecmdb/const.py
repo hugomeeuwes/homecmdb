@@ -39,6 +39,16 @@ STALE_HIDE: Final = "hide"  # hidden in the panel, kept in the CMDB
 STALE_REMOVE: Final = "remove"  # forgotten (only items without manual data)
 STALE_DAY_CHOICES: Final = (0, 7, 14, 30, 60, 90, 180, 365)
 DEFAULT_STALE_DAYS: Final = 30
+# Items seen only briefly (one visit, a rotating private MAC) are hidden or
+# forgotten sooner: after this many days (0 = like other items).
+CONF_TRANSIENT_DAYS: Final = "transient_days"
+TRANSIENT_DAY_CHOICES: Final = (0, 1, 2, 3, 7)
+DEFAULT_TRANSIENT_DAYS: Final = 1
+#: Seen for less than this from first to last sighting = seen only briefly.
+TRANSIENT_SPAN_HOURS: Final = 24
+# Follow a device that changes its private (random) MAC address: same host
+# name + both MACs locally administered = the same device.
+CONF_FOLLOW_RANDOM_MAC: Final = "follow_random_mac"
 
 # Optional modules (off by default: they use the internet).
 CONF_CVE_ENABLED: Final = "cve_enabled"
@@ -188,3 +198,11 @@ def stale_days(options: Any) -> int:
         return max(int(options.get(CONF_STALE_DAYS, DEFAULT_STALE_DAYS)), 0)
     except (TypeError, ValueError):
         return DEFAULT_STALE_DAYS
+
+
+def transient_days(options: Any) -> int:
+    """Days after which an item seen only briefly counts as stale; 0 = off."""
+    try:
+        return max(int(options.get(CONF_TRANSIENT_DAYS, DEFAULT_TRANSIENT_DAYS)), 0)
+    except (TypeError, ValueError):
+        return DEFAULT_TRANSIENT_DAYS

@@ -68,6 +68,10 @@ class ConfigurationItem:
     configuration_url: str | None = None
     interfaces: list[Interface] = field(default_factory=list)
     capabilities: list[str] = field(default_factory=list)
+    # Earlier private (random) MACs of this device, oldest first.
+    previous_macs: list[str] = field(default_factory=list)
+    # Seen only briefly (one visit); hidden sooner, see transient_days.
+    transient: bool = False
     disabled: bool = False
     present_in_ha: bool = True
     manual: bool = False  # added by hand in the panel

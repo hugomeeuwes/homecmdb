@@ -390,6 +390,8 @@ async def test_options_cleanup_and_modules(hass: HomeAssistant) -> None:
         flow["flow_id"], {"stale_days": "90", "stale_action": "hide"}
     )
     assert entry.options["stale_days"] == 90
+    assert entry.options["transient_days"] == 1
+    assert entry.options["follow_random_mac"] is True
     await hass.async_block_till_done()
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(
@@ -502,3 +504,89 @@ def test_tracker_tag_class() -> None:
         classify(["x"], None, set(), {"device_tracker", "sensor"}, "Galaxy S23")
         == "client"
     )
+
+
+async def test_rotating_private_mac_is_followed(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A device that changes its private MAC stays one item."""
+    entry = await _setup(hass)
+    manager = entry.runtime_data
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(mac="da:00:00:00:00:01", online=True, hostname="pixel-jan"),
+            NetworkClient(mac="00:11:22:00:00:09", online=True, hostname="pixel-jan"),
+            NetworkClient(mac="da:00:00:00:00:07", online=True, hostname="iPhone"),
+        )
+    )
+    first = next(
+        c
+        for c in manager.cis.values()
+        if c.interfaces and c.interfaces[0].address == "da:00:00:00:00:01"
+    )
+    manager.async_set_override(first.ci_id, "area", "Zolder")
+
+    freezer.tick(timedelta(hours=30))
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(mac="da:00:00:00:00:02", online=True, hostname="pixel-jan"),
+            NetworkClient(mac="da:00:00:00:00:08", online=True, hostname="iPhone"),
+        )
+    )
+    pixels = [c for c in manager.cis.values() if c.hostname == "pixel-jan"]
+    # The fixed (universal) MAC with the same name is another device.
+    assert len(pixels) == 2
+    phone = manager.cis[first.ci_id]
+    assert [i.address for i in phone.interfaces] == ["da:00:00:00:00:02"]
+    assert phone.previous_macs == ["da:00:00:00:00:01"]
+    assert phone.area == "Zolder" and phone.online
+    # "iPhone" says nothing: two items.
+    assert sum(1 for c in manager.cis.values() if c.hostname == "iPhone") == 2
+
+    # Switched off: one item, not two.
+    hass.config_entries.async_update_entry(entry, options={"follow_random_mac": False})
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(mac="da:00:00:00:00:03", online=True, hostname="pixel-jan"),
+        )
+    )
+    assert sum(1 for c in manager.cis.values() if c.hostname == "pixel-jan") == 3
+
+
+async def test_brief_visitors_are_hidden_sooner(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Items seen only once are hidden after transient_days, others later."""
+    entry = await _setup(hass, {"stale_days": 30, "transient_days": 2})
+    manager = entry.runtime_data
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(mac="da:00:00:00:00:01", online=True),
+            NetworkClient(mac="00:11:22:00:00:02", online=True, hostname="nas"),
+        )
+    )
+    ids = {
+        c.interfaces[0].address: c.ci_id for c in manager.cis.values() if c.interfaces
+    }
+    freezer.tick(timedelta(days=2))
+    # The NAS stays for days; the visitor was seen once.
+    manager.async_set_network(
+        _snapshot(NetworkClient(mac="00:11:22:00:00:02", online=True, hostname="nas"))
+    )
+    freezer.tick(timedelta(days=1))
+    manager.async_set_network(_snapshot())
+    visitor = manager.cis[ids["da:00:00:00:00:01"]]
+    nas = manager.cis[ids["00:11:22:00:00:02"]]
+    assert visitor.transient and visitor.stale
+    assert not nas.transient and not nas.stale
+
+    # 0 = like other items.
+    hass.config_entries.async_update_entry(
+        entry, options={"stale_days": 30, "transient_days": 0}
+    )
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    manager.async_set_network(_snapshot())
+    assert not manager.cis[ids["da:00:00:00:00:01"]].stale

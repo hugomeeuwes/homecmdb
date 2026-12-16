@@ -71,11 +71,15 @@
         "description": "Phones, tablets and watches often use a random (private) MAC address per network. That leaves old items that never come back. Choose what happens to items that have been gone for a while: seen only by the router and no longer online, or removed from Home Assistant.",
         "data": {
           "stale_days": "Gone after",
-          "stale_action": "What to do"
+          "stale_action": "What to do",
+          "transient_days": "Seen only briefly: gone after",
+          "follow_random_mac": "Follow devices that change their private MAC"
         },
         "data_description": {
           "stale_days": "After how many days of absence an item counts as old.",
-          "stale_action": "Hiding is safe: the item is kept, comes back by itself when it shows up again and can be shown in the panel with 'Show old items'. Forgetting only deletes items you did nothing with (no own values, merges or relations); the rest is hidden."
+          "stale_action": "Hiding is safe: the item is kept, comes back by itself when it shows up again and can be shown in the panel with 'Show old items'. Forgetting only deletes items you did nothing with (no own values, merges or relations); the rest is hidden.",
+          "transient_days": "Items the router saw for less than a day (a visitor, or a phone with a new private MAC that could not be tied to a known device) are hidden or forgotten sooner. Never = same as other items.",
+          "follow_random_mac": "A phone or laptop that picks a new random (private) MAC keeps the same host name. With this on, items with a private MAC and the same specific host name become one item, which keeps the old MACs. Generic names such as iPhone or android never count. Items you merged, split or related yourself are left alone."
         }
       },
       "modules": {
@@ -323,6 +327,15 @@
         "30": "30 days before",
         "60": "60 days before",
         "90": "90 days before"
+      }
+    },
+    "transient_days": {
+      "options": {
+        "0": "Never",
+        "1": "1 day",
+        "2": "2 days",
+        "3": "3 days",
+        "7": "7 days"
       }
     }
   }
