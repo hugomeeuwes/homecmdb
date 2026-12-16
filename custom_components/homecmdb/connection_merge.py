@@ -40,6 +40,7 @@ from .adapters.devices import (
     KIND_HYPERVISOR,
     KIND_NEIGHBORS,
     KIND_PRINTER,
+    KIND_STORAGE,
     KIND_SWITCH,
     DeviceData,
     Guest,
@@ -123,6 +124,8 @@ class ConnectionMergeMixin:
                 self._merge_application(conn_id, data, now)
             elif data.kind == KIND_CONTAINERS:
                 self._merge_containers(conn_id, data, now)
+            elif data.kind == KIND_STORAGE:
+                self._merge_storage(conn_id, data, now)
             elif data.kind == KIND_PRINTER:
                 ci = self._connection_ci(conn_id, data, CLASS_HARDWARE, now)
                 if (
@@ -275,6 +278,57 @@ class ConnectionMergeMixin:
         self.relationships.append(
             Relationship(app.ci_id, machine.ci_id, REL_RUNS_ON, SOURCE_CONNECTION)
         )
+
+    # --- Storage (NAS) -----------------------------------------------------
+
+    def _merge_storage(self, conn_id: str, data: DeviceData, now: str) -> None:
+        """A NAS: its file systems and updates; its disks as hardware CIs."""
+        nas = self._connection_ci(conn_id, data, CLASS_HARDWARE, now)
+        nas.storage = {"filesystems": data.filesystems} if data.filesystems else {}
+        nas.pending_updates = [
+            u for u in nas.pending_updates if u.get("source") != "packages"
+        ]
+        if data.updates:
+            nas.pending_updates.append(
+                {
+                    "source": "packages",
+                    "title": f"{data.name}: {len(data.updates)} package updates",
+                    "installed": data.firmware,
+                    "latest": f"{len(data.updates)} packages",
+                    "count": len(data.updates),
+                    "packages": [
+                        u["package"] for u in data.updates[:30] if u["package"] != "?"
+                    ],
+                }
+            )
+        for disk in data.disks:
+            name = (
+                " ".join(p for p in (disk.get("vendor"), disk.get("model")) if p)
+                or disk["device"]
+            )
+            values: dict[str, Any] = {
+                "name": f"{name} ({disk['device']}, {nas.name})",
+                "ci_class": CLASS_HARDWARE,
+                "manufacturer": disk.get("vendor"),
+                "model": disk.get("model"),
+                "serial_number": disk.get("serial"),
+            }
+            ci = self._record_ci(
+                "omv_disk",
+                f"{conn_id}/{disk.get('serial') or disk['device']}",
+                values,
+                now,
+                online=True,
+                storage={
+                    k: disk.get(k)
+                    for k in ("device", "size", "smart", "system_disk")
+                    if disk.get(k) is not None
+                },
+            )
+            ci.connection = nas.connection
+            self.relationships.append(
+                Relationship(ci.ci_id, nas.ci_id, REL_PART_OF, SOURCE_CONNECTION)
+            )
 
     # --- Containers ---------------------------------------------------------
 

@@ -736,6 +736,13 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         self._connection_type = "snmp_printer"
         return await self.async_step_connection_settings(user_input)
 
+    async def async_step_connection_omv(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """openmediavault admin login."""
+        self._connection_type = "omv"
+        return await self.async_step_connection_settings(user_input)
+
     async def async_step_connection_remove(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:

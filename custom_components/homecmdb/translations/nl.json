@@ -285,6 +285,19 @@
           "auth_key": "Minstens 8 tekens.",
           "priv_key": "Minstens 8 tekens; AES-128."
         }
+      },
+      "connection_omv": {
+        "title": "openmediavault",
+        "description": "HomeCMDB leest het openmediavault-systeem (versie, wachtende pakketupdates), de schijven met hun SMART-gezondheid en de bestandssystemen met hoe vol ze zijn, en logt daarna weer uit. openmediavault kent geen beheerder met alleen leesrechten: gebruik het admin-account (of een ander lid van de admin-groep). HomeCMDB roept alleen leesfuncties aan. Een bestandssysteem dat voor 90% of meer vol is en een schijf met slechte SMART-gezondheid worden gemeld.",
+        "data": {
+          "url": "Adres",
+          "username": "Gebruikersnaam",
+          "password": "Wachtwoord",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.10"
+        }
       }
     },
     "error": {
@@ -355,7 +368,8 @@
         "snmp_switch": "Managed switch via SNMP (v2c/v3)",
         "docker": "Docker-host (Engine-API via proxy met leesrechten)",
         "portainer": "Portainer (alle Docker-omgevingen)",
-        "snmp_printer": "Netwerkprinter via SNMP (toner, inkt, pagina's)"
+        "snmp_printer": "Netwerkprinter via SNMP (toner, inkt, pagina's)",
+        "omv": "openmediavault (schijven, opslag, updates)"
       }
     },
     "rules": {
@@ -373,7 +387,8 @@
         "connection_privileges": "Login van een koppeling kan meer dan lezen",
         "connection_failed": "Koppeling mislukt",
         "certificate_expiring": "Certificaat verloopt",
-        "supply_low": "Toner of inkt bijna op"
+        "supply_low": "Toner of inkt bijna op",
+        "storage_problem": "Opslag bijna vol of schijf ongezond"
       }
     },
     "grace": {

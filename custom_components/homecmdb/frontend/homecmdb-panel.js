@@ -211,6 +211,13 @@ const TEXT = {
     bat_threshold: "Warning at {threshold}% or lower (Settings → HomeCMDB → Configure → Problem rules).",
     rule_battery_low: "Battery low",
     rule_supply_low: "Printer supply low",
+    rule_storage_problem: "Storage problem",
+    desc_storage_problem: "{name}",
+    section_storage: "Storage",
+    f_filesystems: "File systems",
+    f_disk_size: "Size",
+    f_smart: "SMART health",
+    f_system_disk: "System disk",
     desc_supply_low: "{name}",
     section_printer: "Printer",
     f_printer_status: "Status",
@@ -423,7 +430,7 @@ const TEXT = {
     f_os: "Operating system",
     connect_pi_hole: "Pi-hole: with a connection HomeCMDB reads its network table: every device that asks it for DNS, with MAC, IPv4 and IPv6 addresses and host names. If nothing asks it any more, it can be cleaned up.",
     connect_synology: "Synology: the Home Assistant integration shows disks, volumes, temperatures and updates.",
-    connect_openmediavault: "OpenMediaVault: the integration (custom) shows disks, file systems and services.",
+    connect_openmediavault: "openmediavault: with a connection HomeCMDB shows its disks (with SMART health), how full each file system is and pending package updates.",
     connect_unifi: "UniFi: the Home Assistant integration shows clients per access point and switch port.",
     connect_fritzbox: "FRITZ!Box: the Home Assistant integration shows connected devices and the internet connection.",
     connect_printer: "Printer: the Internet Printing Protocol (IPP) integration shows ink/toner levels and status.",
@@ -748,6 +755,13 @@ const TEXT = {
     bat_threshold: "Waarschuwing bij {threshold}% of lager (Instellingen → HomeCMDB → Configureren → Probleemregels).",
     rule_battery_low: "Batterij bijna leeg",
     rule_supply_low: "Toner of inkt bijna op",
+    rule_storage_problem: "Opslagprobleem",
+    desc_storage_problem: "{name}",
+    section_storage: "Opslag",
+    f_filesystems: "Bestandssystemen",
+    f_disk_size: "Grootte",
+    f_smart: "SMART-gezondheid",
+    f_system_disk: "Systeemschijf",
     desc_supply_low: "{name}",
     section_printer: "Printer",
     f_printer_status: "Status",
@@ -960,7 +974,7 @@ const TEXT = {
     f_os: "Besturingssysteem",
     connect_pi_hole: "Pi-hole: met een koppeling leest HomeCMDB de netwerktabel: elk apparaat dat er DNS vraagt, met MAC, IPv4- en IPv6-adressen en hostnamen. Vraagt niemand er meer iets, dan kan hij worden opgeruimd.",
     connect_synology: "Synology: de Home Assistant-integratie toont schijven, volumes, temperaturen en updates.",
-    connect_openmediavault: "OpenMediaVault: de (custom) integratie toont schijven, bestandssystemen en diensten.",
+    connect_openmediavault: "openmediavault: met een koppeling toont HomeCMDB de schijven (met SMART-gezondheid), hoe vol elk bestandssysteem is en wachtende pakketupdates.",
     connect_unifi: "UniFi: de Home Assistant-integratie toont clients per access point en switchpoort.",
     connect_fritzbox: "FRITZ!Box: de Home Assistant-integratie toont verbonden apparaten en de internetverbinding.",
     connect_printer: "Printer: de integratie Internet Printing Protocol (IPP) toont inkt/toner en status.",
@@ -2933,6 +2947,22 @@ class HomeCMDBPanel extends HTMLElement {
       </dl>`;
   }
 
+  _storageSection(ci, field) {
+    const s = ci.storage || {};
+    if (!Object.keys(s).length) return "";
+    const size = (b) => (b == null ? "?" : b >= 1e12 ? `${(b / 1e12).toFixed(1)} TB` : `${Math.round(b / 1e9)} GB`);
+    const fss = (s.filesystems || [])
+      .map((f) => `${f.label || f.mountpoint || "?"} (${f.type || "?"}): ${f.used_percent ?? "?"}% · ${size(f.size)}`)
+      .join("\n");
+    return `<h3>${esc(this._t("section_storage"))}</h3>
+      <dl>
+        ${fss ? `<dt>${esc(this._t("f_filesystems"))}</dt><dd class="pre">${esc(fss)}</dd>` : ""}
+        ${field("f_disk_size", s.size != null ? size(s.size) : null)}
+        ${field("f_smart", s.smart)}
+        ${field("f_system_disk", s.system_disk ? this._t("yes") : null)}
+      </dl>`;
+  }
+
   _printerSection(ci, field) {
     if (!(ci.supplies || []).length && ci.page_count == null) return "";
     const supplies = (ci.supplies || [])
@@ -3696,6 +3726,7 @@ class HomeCMDBPanel extends HTMLElement {
       ${this._energySection(ci, field)}
       ${this._containerSection(ci, field)}
       ${this._printerSection(ci, field)}
+      ${this._storageSection(ci, field)}
       ${this._lifeSection(ci)}
       ${this._cveSection(ci)}
       <h3>${esc(this._t("section_ha"))}</h3>

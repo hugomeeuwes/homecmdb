@@ -114,9 +114,11 @@ SIGNATURES: tuple[Signature, ...] = (
     ),
     Signature(
         "openmediavault",
-        HOW_INTEGRATION,
+        HOW_CONNECTION,
         _p(r"openmediavault|omv"),
-        integration="openmediavault",
+        adapter="omv",
+        integrations=("openmediavault",),
+        per_system=True,
     ),
     Signature(
         "unifi",
