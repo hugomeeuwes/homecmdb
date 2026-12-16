@@ -52,6 +52,7 @@ from .const import (
     CLASS_HARDWARE,
     CLASS_HYPERVISOR,
     CLASS_NETWORK_DEVICE,
+    CLASS_SERVICE,
     CLASS_UNKNOWN,
     CLASS_VIRTUAL_MACHINE,
     REL_CONNECTED_TO,
@@ -328,6 +329,20 @@ class ConnectionMergeMixin:
             ci.connection = nas.connection
             self.relationships.append(
                 Relationship(ci.ci_id, nas.ci_id, REL_PART_OF, SOURCE_CONNECTION)
+            )
+        # Shared folders: a service each, running on the NAS.
+        for share in data.shares:
+            ci = self._record_ci(
+                "omv_share",
+                f"{conn_id}/{share['name']}",
+                {"name": f"{share['name']} ({nas.name})", "ci_class": CLASS_SERVICE},
+                now,
+                online=True,
+                storage={"share": share},
+            )
+            ci.connection = nas.connection
+            self.relationships.append(
+                Relationship(ci.ci_id, nas.ci_id, REL_RUNS_ON, SOURCE_CONNECTION)
             )
 
     # --- Containers ---------------------------------------------------------

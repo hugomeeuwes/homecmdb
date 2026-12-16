@@ -131,7 +131,7 @@ With a router connection the router decides whether a device is online; Pi-hole 
 
 ### Connection: openmediavault
 
-Address, user and password of an openmediavault administrator. The NAS's CI (found by MAC, IP or host name, else made) gets the version, its file systems (size and how full) and pending package updates. Each disk becomes a hardware CI (vendor, model, serial number, size, SMART health) that is part of the NAS. A file system at 90% or more is a warning (95%: an error), and a disk whose SMART health is not good is an error (*Storage problem*).
+Address, user and password of an openmediavault administrator. The NAS's CI (found by MAC, IP or host name, else made) gets the version, its file systems (size and how full) and pending package updates. Each disk becomes a hardware CI (vendor, model, serial number, size, SMART health) that is part of the NAS. Each shared folder becomes a service CI running on the NAS, with its path, file system, how it is shared (SMB, NFS), guest access, read-only and NFS clients. A file system at 90% or more is a warning (95%: an error), and a disk whose SMART health is not good is an error (*Storage problem*).
 
 ### Connection: Docker host
 

@@ -157,6 +157,8 @@ class DeviceData:
     disks: list[dict[str, Any]] = field(default_factory=list)
     filesystems: list[dict[str, Any]] = field(default_factory=list)
     updates: list[dict[str, str]] = field(default_factory=list)
+    # Shared folders {"name", "path", "filesystem", "protocols", ...}.
+    shares: list[dict[str, Any]] = field(default_factory=list)
     # Container engines and their containers (KIND_CONTAINERS).
     docker_hosts: list[DockerHost] = field(default_factory=list)
     containers: list[Container] = field(default_factory=list)

@@ -94,6 +94,51 @@ def parse_filesystems(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def parse_shares(
+    folders: list[dict[str, Any]],
+    smb: list[dict[str, Any]],
+    nfs: list[dict[str, Any]],
+    filesystems: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Shared folders with how they are shared (SMB, NFS) and where."""
+    labels = {
+        fs.get("mountpoint"): fs.get("label")
+        for fs in filesystems
+        if fs.get("mountpoint")
+    }
+    shares: dict[str, dict[str, Any]] = {}
+    for folder in folders:
+        name = str(folder.get("name") or "")
+        if not name:
+            continue
+        mountpoint = str(folder.get("mountpoint") or "")
+        parts = [p.strip("/") for p in (mountpoint, folder.get("reldirpath")) if p]
+        shares[str(folder.get("uuid") or name)] = {
+            "name": name,
+            "path": "/" + "/".join(p for p in parts if p) if parts else None,
+            "filesystem": labels.get(mountpoint) or mountpoint or None,
+            "comment": folder.get("comment") or None,
+            "protocols": [],
+        }
+    for row in smb:
+        share = shares.get(str(row.get("sharedfolderref")))
+        if share is None or not row.get("enable", True):
+            continue
+        share["protocols"].append("SMB")
+        share["guest"] = row.get("guest") not in (None, "no", False, 0)
+        share["read_only"] = bool(row.get("readonly"))
+    for row in nfs:
+        share = shares.get(str(row.get("sharedfolderref")))
+        if share is None:
+            continue
+        if "NFS" not in share["protocols"]:
+            share["protocols"].append("NFS")
+        clients = share.setdefault("nfs_clients", [])
+        if row.get("client"):
+            clients.append(str(row["client"]))
+    return list(shares.values())
+
+
 class OmvAdapter(DeviceAdapter):
     """System, disks, SMART and file systems of an openmediavault NAS."""
 
@@ -195,6 +240,9 @@ class OmvAdapter(DeviceAdapter):
                 await self._optional(cookies, "FileSystemMgmt", "enumerateFilesystems")
             )
             upgrades = _rows(await self._optional(cookies, "Apt", "enumerateUpgraded"))
+            folders = _rows(await self._optional(cookies, "ShareMgmt", "getList", ALL))
+            smb = _rows(await self._optional(cookies, "SMB", "getShareList", ALL))
+            nfs = _rows(await self._optional(cookies, "NFS", "getShareList", ALL))
         finally:
             try:
                 await self._call(cookies, "Session", "logout")
@@ -224,5 +272,6 @@ class OmvAdapter(DeviceAdapter):
             firmware=version,
             disks=parse_disks(disks, smart),
             filesystems=parse_filesystems(filesystems),
+            shares=parse_shares(folders, smb, nfs, parse_filesystems(filesystems)),
             updates=updates,
         )

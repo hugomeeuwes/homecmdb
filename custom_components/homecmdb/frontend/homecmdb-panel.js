@@ -218,6 +218,13 @@ const TEXT = {
     f_disk_size: "Size",
     f_smart: "SMART health",
     f_system_disk: "System disk",
+    f_share_path: "Path",
+    f_share_protocols: "Shared via",
+    f_share_fs: "File system",
+    f_share_access: "Access",
+    share_guest: "guests allowed",
+    share_read_only: "read only",
+    f_nfs_clients: "NFS clients",
     desc_supply_low: "{name}",
     section_printer: "Printer",
     f_printer_status: "Status",
@@ -762,6 +769,13 @@ const TEXT = {
     f_disk_size: "Grootte",
     f_smart: "SMART-gezondheid",
     f_system_disk: "Systeemschijf",
+    f_share_path: "Pad",
+    f_share_protocols: "Gedeeld via",
+    f_share_fs: "Bestandssysteem",
+    f_share_access: "Toegang",
+    share_guest: "gasten toegestaan",
+    share_read_only: "alleen lezen",
+    f_nfs_clients: "NFS-clients",
     desc_supply_low: "{name}",
     section_printer: "Printer",
     f_printer_status: "Status",
@@ -2960,6 +2974,11 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_disk_size", s.size != null ? size(s.size) : null)}
         ${field("f_smart", s.smart)}
         ${field("f_system_disk", s.system_disk ? this._t("yes") : null)}
+        ${s.share ? field("f_share_path", s.share.path) : ""}
+        ${s.share ? field("f_share_protocols", s.share.protocols) : ""}
+        ${s.share ? field("f_share_fs", s.share.filesystem) : ""}
+        ${s.share ? field("f_share_access", [s.share.guest ? this._t("share_guest") : null, s.share.read_only ? this._t("share_read_only") : null].filter(Boolean)) : ""}
+        ${s.share ? field("f_nfs_clients", s.share.nfs_clients) : ""}
       </dl>`;
   }
 
