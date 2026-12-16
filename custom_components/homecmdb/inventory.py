@@ -65,6 +65,7 @@ from .const import (
     STALE_REMOVE,
     STORAGE_KEY,
     STORAGE_VERSION,
+    TRACKER_INTEGRATIONS,
     TRANSIENT_SPAN_HOURS,
     scan_interval,
     stale_days,
@@ -932,8 +933,17 @@ class InventoryManager(ConnectionMergeMixin):
             "area": pick(lambda p: p.area),
             "configuration_url": pick(lambda p: p.device.configuration_url),
         }
+        # A client device that a router integration only created to hang its
+        # tracker on (FRITZ!Box, UniFi, ASUSWRT, ...) is not a router itself.
+        class_domains = [
+            d
+            for d in domains
+            if d not in TRACKER_INTEGRATIONS
+            or any(i_domain == d for i_domain, _ in identifiers)
+            or any(e.platform == d and e.domain != "device_tracker" for e in entities)
+        ]
         ci_class, class_reason = classify_with_reason(
-            domains,
+            class_domains,
             dr.DeviceEntryType.SERVICE if all_service else None,
             identifiers,
             entity_domains,

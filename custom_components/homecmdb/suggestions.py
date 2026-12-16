@@ -23,6 +23,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 
+from .const import TRACKER_INTEGRATIONS
 from .models import ConfigurationItem
 
 HOW_CONNECTION = "connection"  # HomeCMDB: Configure > Connections
@@ -279,29 +280,6 @@ def ha_integration_suggestions(
             add(ci, matcher["domain"], "dhcp")
             break
     return list(found.values())
-
-
-# Integrations that only see a device on the network (presence, leases),
-# not the device itself: being known through them does not mean "set up".
-TRACKER_INTEGRATIONS = frozenset(
-    {
-        "tplink_deco",
-        "opnsense",
-        "unifi",
-        "fritz",
-        "nmap_tracker",
-        "ping",
-        "mikrotik",
-        "asuswrt",
-        "netgear",
-        "keenetic_ndms2",
-        "ubus",
-        "luci",
-        "tplink_omada",
-        "pi_hole",
-        "mobile_app",
-    }
-)
 
 
 def _only_trackers(ci: ConfigurationItem) -> bool:
