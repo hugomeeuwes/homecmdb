@@ -52,6 +52,8 @@ Switch parts of HomeCMDB on or off. Disk use now: …. HomeCMDB writes to disk o
 • Problem detection: offline, new devices, IP conflicts, updates, connections. Small file (problems); keeps your ignores and exceptions.
 • Event on new problem: fires homecmdb_problem_opened for automations. Every event is stored in the HA database (recorder) and shows in the logbook; turn off if you do not use it, or exclude the event in the recorder settings.
 • Vulnerabilities (CVE): uses the internet, off by default. Searches once a day for known vulnerabilities via the NVD (NIST), with CISA KEV and FIRST EPSS. Only product names (manufacturer/model, CPE) and CVE numbers leave your network. Cache file (cve) grows with the number of different products, usually under 1 MB.
+• Newer Docker images: uses the internet, off by default. Once a day asks the public registry of each container's image (Docker Hub, ghcr.io, Quay, ...) which image its tag points to now, anonymously; only image names leave your network. A HEAD request first (free on Docker Hub); the manifest is only downloaded when the tag moved. Images pinned by digest or built locally are skipped. A newer image shows as *Update available*. Cache file (outdated), a few kB.
+• End of support: uses the internet, off by default. Once a day looks up release cycles on endoflife.date (open data) for software and systems it recognises by image, model or name, when the version matches a release cycle. Fills *Expected end of life* (a date entered by hand wins) and shows the release, whether it is still maintained and the latest version; the *End of life* rule then warns.
 • Change history: records per device when the IP (IPv4), MAC, hostname, firmware, class, room, access point, switch port, relations or your own values change. Online state, signal, battery and Zigbee routes are not logged; a new value only counts once it has held for 10 minutes. Own file (changes), at most 3000 lines (a few hundred kB), written only when something changes.
 • IP overview: addresses per subnet (DHCP lease, reservation, fixed, router), free blocks and conflicts, in the panel. Calculated on request from what is already known; nothing stored, nothing scanned. Subnets are /24 unless you list others below.
 • Certificate watch: once a day (and with Check now) reads the TLS certificate of each device whose web address starts with https:// and warns before it expires. Only connects to your own devices; nothing stored.
@@ -67,6 +69,8 @@ Advice for an SD card or small SSD: leave detection on, turn off the event if yo
 | Problem detection |  |
 | Event on new problem (for automations) |  |
 | Check vulnerabilities (CVE) |  |
+| Check for newer Docker images |  |
+| Check end of support |  |
 | NVD API key (optional) | Without a key the NVD allows 5 requests per 30 seconds, so the first check takes longer. Request a free key at nvd.nist.gov/developers/request-an-api-key. |
 | Keep change history |  |
 | IP overview (per subnet) |  |

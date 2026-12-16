@@ -112,6 +112,7 @@ class DockerHost:
     engine_version: str | None = None
     os: str | None = None
     online: bool | None = None
+    platform: str | None = None  # "linux/amd64": picks the image variant
 
 
 @dataclass(slots=True)
@@ -130,6 +131,8 @@ class Container:
     macs: list[str] = field(default_factory=list)  # own MACs (macvlan)
     ips: list[str] = field(default_factory=list)
     network_mode: str | None = None
+    image_ref: str | None = None  # as started, e.g. "nginx:1.27" or "x@sha256:..."
+    image_id: str | None = None  # local image id (config or index digest)
 
 
 @dataclass(slots=True)

@@ -365,6 +365,7 @@ class ConnectionMergeMixin:
         ]
         engines: dict[str, ConfigurationItem] = {}
         machines: dict[str, ConfigurationItem] = {}
+        platforms = {h.key: h.platform for h in data.docker_hosts if h.platform}
         for host in data.docker_hosts:
             # Web interfaces at a published port are apps in containers,
             # not the machine itself.
@@ -457,6 +458,9 @@ class ConnectionMergeMixin:
                     ("project", item.project),
                     ("ports", item.ports),
                     ("network_mode", item.network_mode),
+                    ("image_ref", item.image_ref),
+                    ("image_id", item.image_id),
+                    ("platform", platforms.get(item.host)),
                 )
                 if v
             }

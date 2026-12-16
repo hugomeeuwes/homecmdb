@@ -42,9 +42,11 @@ from .const import (
     CONF_CVE_ENABLED,
     CONF_DISCOVERY_INTERVAL,
     CONF_ENERGY_ENABLED,
+    CONF_EOL_ENABLED,
     CONF_EXCLUDED_INTEGRATIONS,
     CONF_FOLLOW_RANDOM_MAC,
     CONF_HISTORY_DAYS,
+    CONF_IMAGE_UPDATES_ENABLED,
     CONF_IPAM_ENABLED,
     CONF_IPAM_SUBNETS,
     CONF_MESH_ENABLED,
@@ -360,6 +362,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                 **{
                     **{key: bool(user_input.get(key)) for key in _MODULE_TOGGLES},
                     CONF_CVE_ENABLED: bool(user_input.get(CONF_CVE_ENABLED)),
+                    **{key: bool(user_input.get(key)) for key in _ONLINE_TOGGLES},
                     CONF_NVD_API_KEY: (user_input.get(CONF_NVD_API_KEY) or "").strip(),
                     CONF_IPAM_SUBNETS: ", ".join(
                         str(n) for n in parse_subnets(user_input.get(CONF_IPAM_SUBNETS))
@@ -383,6 +386,10 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     vol.Required(
                         CONF_CVE_ENABLED, default=options.get(CONF_CVE_ENABLED, False)
                     ): bool,
+                    **{
+                        vol.Required(key, default=options.get(key, False)): bool
+                        for key in _ONLINE_TOGGLES
+                    },
                     vol.Required(
                         CONF_CHANGE_DAYS,
                         default=str(options.get(CONF_CHANGE_DAYS, DEFAULT_CHANGE_DAYS)),
@@ -794,6 +801,8 @@ _MODULE_TOGGLES = (
     CONF_CERTS_ENABLED,
     CONF_API_ENABLED,
 )
+# Modules that look things up online: off by default.
+_ONLINE_TOGGLES = (CONF_IMAGE_UPDATES_ENABLED, CONF_EOL_ENABLED)
 
 
 def _how_text(suggestion: dict[str, Any]) -> str:
