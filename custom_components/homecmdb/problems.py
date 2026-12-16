@@ -350,6 +350,11 @@ class ProblemManager:
 
         dependents = count_dependents(self.inventory.relationships)
         for problem in found.values():
+            services = sorted(
+                {s for c in problem.ci_ids if c in cis for s in cis[c].used_by_services}
+            )
+            if services and problem.rule not in ADVICE_RULES:
+                problem.details["services"] = services
             problem.priority = prioritise(problem, cis, dependents)
 
         self._drop_expired_exceptions(now)
@@ -1460,7 +1465,8 @@ def prioritise(
     Generic: severity sets the base; the rule weighs it (a known exploited
     vulnerability or an IP conflict outranks an expiring warranty); a device
     that others depend on (router, switch, access point, hypervisor, mesh
-    router) or a Zigbee coordinator counts more, the more items hang off it.
+    router) or a Zigbee coordinator counts more, the more items hang off it,
+    and more again when a business service needs it (see services.py).
     """
     score = SEVERITY_BASE.get(problem.severity, 20)
     score += RULE_WEIGHT.get(problem.rule, 0)
@@ -1482,6 +1488,8 @@ def prioritise(
         if ci.mesh_role == "coordinator":
             extra = 10
         extra += min(15, 3 * dependents.get(ci_id, 0))
+        # Something the household uses (a business service) needs it.
+        extra += min(10, 5 * len(ci.used_by_services))
         impact = max(impact, extra)
     if problem.rule not in ADVICE_RULES:
         score += impact

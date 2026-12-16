@@ -98,6 +98,20 @@ const TEXT = {
     mode_lifecycle: "Warranty",
     mode_ipam: "IP addresses",
     mode_certs: "Certificates",
+    svc_affects: "Affects: {services}",
+    mode_services: "Services",
+    cls_business_service: "Business service",
+    svc_col_status: "Status",
+    svc_col_members: "Depends on",
+    svc_col_trouble: "Trouble",
+    svc_ok: "Working",
+    svc_degraded: "Limited",
+    svc_down: "Disrupted",
+    svc_unknown: "No dependencies yet",
+    svc_items: "{count} items",
+    svc_empty: "No services yet. A service is something your household uses, such as Photos, Internet or Heating. Add one with \"+ Device\" and class \"Business service\", then open it and add \"depends on\" relations to the application or device it uses (for example the Immich container). Everything underneath (VM, host, disks, network) follows automatically.",
+    section_service_members: "Needs (everything underneath)",
+    section_used_by: "Needed for services",
     mode_report: "Report & back-up",
     report_off: "The weekly report is switched off (Settings → HomeCMDB → Configure → Back-up and weekly report).",
     report_none: "No weekly report yet. It is made every {day} at {hour}:00.",
@@ -663,6 +677,20 @@ const TEXT = {
     mode_lifecycle: "Garantie",
     mode_ipam: "IP-adressen",
     mode_certs: "Certificaten",
+    svc_affects: "Raakt: {services}",
+    mode_services: "Diensten",
+    cls_business_service: "Dienst",
+    svc_col_status: "Status",
+    svc_col_members: "Hangt af van",
+    svc_col_trouble: "Storing",
+    svc_ok: "Werkt",
+    svc_degraded: "Beperkt",
+    svc_down: "Verstoord",
+    svc_unknown: "Nog geen afhankelijkheden",
+    svc_items: "{count} items",
+    svc_empty: "Nog geen diensten. Een dienst is iets wat je huishouden gebruikt, zoals Foto's, Internet of Verwarming. Voeg er een toe met \"+ Apparaat\" en klasse \"Dienst\", open hem en voeg relaties \"hangt af van\" toe naar de applicatie of het apparaat dat hij gebruikt (bijvoorbeeld de Immich-container). Alles daaronder (VM, host, schijven, netwerk) volgt vanzelf.",
+    section_service_members: "Heeft nodig (alles daaronder)",
+    section_used_by: "Nodig voor diensten",
     mode_report: "Rapport & back-up",
     report_off: "Het weekrapport staat uit (Instellingen → HomeCMDB → Configureren → Back-up en weekrapport).",
     report_none: "Nog geen weekrapport. Het wordt elke {day} om {hour}:00 gemaakt.",
@@ -1180,6 +1208,7 @@ const TEXT = {
 
 // Classes that are software or HA-internal rather than a physical device.
 const SOFTWARE_CLASSES = new Set([
+  "business_service",
   "service",
   "application",
   "operating_system",
@@ -1217,6 +1246,7 @@ const CLASSES = [
   "operating_system",
   "application",
   "service",
+  "business_service",
   "unknown",
 ];
 
@@ -1664,6 +1694,7 @@ class HomeCMDBPanel extends HTMLElement {
         <strong>${esc(rule)}</strong>${names ? ` · ${names}` : ""}${status}${reason}</div>
       ${desc || release || setup ? `<div class="sub">${esc(desc)} ${release}${setup}</div>` : ""}
       ${sameDevice ? `<div class="sub">${esc(sameDevice)}</div>` : ""}
+      ${(p.details.services || []).length ? `<div class="sub">${esc(this._t("svc_affects", { services: p.details.services.map((id) => this._byId.get(id)?.name || id).join(", ") }))}</div>` : ""}
       ${(p.details.clients || [])
         .map((c) => `<div class="sub">${esc(
           [c.mac, c.hostname, c.vendor, (c.seen_in || []).join("+"), c.random_mac ? this._t("hint_random_mac") : ""]
@@ -2174,6 +2205,7 @@ class HomeCMDBPanel extends HTMLElement {
           <button data-mode="batteries" class="${f.mode === "batteries" ? "on" : ""}">${esc(this._t("mode_batteries"))}</button>
           <button data-mode="lifecycle" class="${f.mode === "lifecycle" ? "on" : ""}">${esc(this._t("mode_lifecycle"))}</button>
           <button data-mode="ipam" class="${f.mode === "ipam" ? "on" : ""}">${esc(this._t("mode_ipam"))}</button>
+          <button data-mode="services" class="${f.mode === "services" ? "on" : ""}">${esc(this._t("mode_services"))}</button>
           <button data-mode="certs" class="${f.mode === "certs" ? "on" : ""}">${esc(this._t("mode_certs"))}</button>
           <button data-mode="report" class="${f.mode === "report" ? "on" : ""}">${esc(this._t("mode_report"))}</button>
         </div>
@@ -2556,6 +2588,10 @@ class HomeCMDBPanel extends HTMLElement {
     }
     if (f.mode === "ipam") {
       this._renderIpam();
+      return;
+    }
+    if (f.mode === "services") {
+      this._renderServices();
       return;
     }
     if (f.mode === "certs") {
@@ -3301,6 +3337,83 @@ class HomeCMDBPanel extends HTMLElement {
     }
   }
 
+  // Status of a business service from the open problems of what it needs.
+  _serviceState(ci) {
+    const members = new Set(ci.service_members || []);
+    if (!members.size) return { state: "unknown", trouble: [] };
+    const trouble = this._problems.filter(
+      (p) => p.status === "open" && !notCounted(p) && p.ci_ids.some((id) => members.has(id) || id === ci.ci_id),
+    );
+    const state = trouble.some((p) => p.severity === "error")
+      ? "down"
+      : trouble.some((p) => p.severity === "warning")
+      ? "degraded"
+      : "ok";
+    return { state, trouble: sortProblems(trouble) };
+  }
+
+  // Business services: what the household uses and whether it works.
+  _renderServices() {
+    const root = this.shadowRoot;
+    const body = root.getElementById("rows");
+    root.getElementById("head").innerHTML = [
+      ["col_name", ""],
+      ["svc_col_status", ""],
+      ["svc_col_members", "wide"],
+      ["svc_col_trouble", "wide"],
+    ]
+      .map(([label, cls]) => `<th class="${cls}">${esc(this._t(label))}</th>`)
+      .join("");
+    const services = this._cis
+      .filter((ci) => ci.ci_class === "business_service")
+      .sort((a, b) => a.name.localeCompare(b.name));
+    root.getElementById("count").textContent = this._t("count", { shown: services.length, total: this._cis.length });
+    if (!services.length) {
+      body.innerHTML = `<tr><td class="empty" colspan="4">${esc(this._t("svc_empty"))}</td></tr>`;
+      return;
+    }
+    const dot = { ok: "online", degraded: "degraded", down: "offline", unknown: "unknown" };
+    body.innerHTML = services
+      .map((ci) => {
+        const { state, trouble } = this._serviceState(ci);
+        const lines = trouble
+          .slice(0, 3)
+          .map((p) => {
+            const names = p.ci_ids.map((id) => this._byId.get(id)?.name || id).join(", ");
+            const rule = TEXT.en[`rule_${p.rule}`] ? this._t(`rule_${p.rule}`) : p.rule;
+            return `<div class="sub">${esc(`${rule} · ${names}`)}</div>`;
+          })
+          .join("");
+        return `<tr data-ci="${esc(ci.ci_id)}" class="${ci.ci_id === this._selected ? "selected" : ""}">
+          <td class="name">${esc(ci.name)}${ci.notes ? `<div class="sub">${esc(ci.notes)}</div>` : ""}</td>
+          <td class="nowrap"><span class="dot ${dot[state]}"></span>${esc(this._t(`svc_${state}`))}</td>
+          <td class="wide">${esc(this._t("svc_items", { count: (ci.service_members || []).length }))}</td>
+          <td class="wide">${lines}${trouble.length > 3 ? `<div class="sub">+${trouble.length - 3}</div>` : ""}</td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  _servicesSection(ci) {
+    const link = (id) => {
+      const other = this._byId.get(id);
+      return other
+        ? `<li><button class="link" data-action="ci" data-value="${esc(id)}">${esc(other.name)}</button> <span class="sub">${esc(this._className(other.ci_class))}</span></li>`
+        : "";
+    };
+    let html = "";
+    if (ci.ci_class === "business_service") {
+      const { state } = this._serviceState(ci);
+      html += `<h3>${esc(this._t("section_service_members"))}</h3>
+        <p><span class="dot ${{ ok: "online", down: "offline", degraded: "degraded" }[state] || "unknown"}"></span>${esc(this._t(`svc_${state}`))}</p>
+        ${(ci.service_members || []).length ? `<ul class="relations">${ci.service_members.map(link).join("")}</ul>` : ""}`;
+    }
+    if ((ci.used_by_services || []).length) {
+      html += `<h3>${esc(this._t("section_used_by"))}</h3><ul class="relations">${ci.used_by_services.map(link).join("")}</ul>`;
+    }
+    return html;
+  }
+
   // Certificates of the CIs the filters show, soonest expiry first.
   _renderCerts(rows) {
     const root = this.shadowRoot;
@@ -3788,6 +3901,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_connection_source", ci.connection)}
         ${field("col_last_seen", this._absolute(ci.last_seen))}
       </dl>
+      ${this._servicesSection(ci)}
       ${this._energySection(ci, field)}
       ${this._containerSection(ci, field)}
       ${this._printerSection(ci, field)}
@@ -3951,6 +4065,7 @@ const STYLE = `
   .edit-form textarea { flex: 1; font: inherit; }
   .edit-form > textarea { width: 100%; box-sizing: border-box; }
   .dot.unknown { background: var(--disabled-text-color, #9e9e9e); }
+  .dot.degraded { background: var(--warning-color, #ffa600); }
   .badge {
     display: inline-block;
     font-size: 11px;

@@ -88,7 +88,9 @@ class ProblemHistory:
             e for e in self.entries if not e.get("closed") or e["closed"] >= cutoff
         ][-MAX_ENTRIES:]
 
-    def as_list(self, ci_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+    def as_list(
+        self, ci_id: str | None = None, limit: int = 200
+    ) -> list[dict[str, Any]]:
         """Entries, newest first, optionally for one CI."""
         entries = [e for e in self.entries if ci_id is None or ci_id in e["ci_ids"]]
         entries.sort(key=lambda e: e["opened"], reverse=True)

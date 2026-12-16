@@ -219,7 +219,9 @@ class SnmpSwitchAdapter(DeviceAdapter):
         """An SNMP client for this switch (replaced in tests)."""
         if not self.host:
             raise AdapterError("No address")
-        return SnmpClient(self.host, self.codec(), int(self.config.get(CONF_PORT) or 161))
+        return SnmpClient(
+            self.host, self.codec(), int(self.config.get(CONF_PORT) or 161)
+        )
 
     async def async_get_data(self) -> DeviceData:
         """Read system, interfaces, the forwarding table and LLDP."""

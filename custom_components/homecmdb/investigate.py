@@ -232,7 +232,10 @@ async def async_investigate(
     language = hass.config.language or "en"
     brief = build_brief(manager, key, language)
     # The brief is also offered to copy into an AI app of your choice.
-    result: dict[str, Any] = {"runbook": runbook(problem.rule, language), "brief": brief}
+    result: dict[str, Any] = {
+        "runbook": runbook(problem.rule, language),
+        "brief": brief,
+    }
     if not agent:
         return result
     if agent not in {a["entity_id"] for a in ai_agents(hass)}:

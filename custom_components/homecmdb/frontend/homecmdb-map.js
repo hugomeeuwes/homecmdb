@@ -25,6 +25,7 @@ const CLASS_STYLE = {
   operating_system: { color: "#757575", shape: "tag", size: 18 },
   application: { color: "#757575", shape: "tag", size: 16 },
   service: { color: "#9e9e9e", shape: "tag", size: 14 },
+  business_service: { color: "#e53935", shape: "star", size: 22 },
   unknown: { color: "#bdbdbd", shape: "ellipse", size: 16 },
 };
 

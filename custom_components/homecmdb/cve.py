@@ -37,7 +37,13 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import CLASS_CONTAINER, CLASS_SERVICE, CLASS_VIRTUAL_MACHINE, DOMAIN
+from .const import (
+    CLASS_BUSINESS_SERVICE,
+    CLASS_CONTAINER,
+    CLASS_SERVICE,
+    CLASS_VIRTUAL_MACHINE,
+    DOMAIN,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -555,7 +561,11 @@ class CveChecker:
             base = cpe_base(cpe.get("cpeName", ""))
             if base and base not in bases:
                 title = next(
-                    (t["title"] for t in cpe.get("titles", []) if t.get("lang") == "en"),
+                    (
+                        t["title"]
+                        for t in cpe.get("titles", [])
+                        if t.get("lang") == "en"
+                    ),
                     base,
                 )
                 bases[base] = re.sub(r"\s+v?\d+(\.\d+)+.*$", "", title)
@@ -602,7 +612,12 @@ class CveChecker:
                 # A VM or container is a slot, not a product: the software in
                 # it is checked as its own item.
                 or ci.ci_class
-                in (CLASS_SERVICE, CLASS_VIRTUAL_MACHINE, CLASS_CONTAINER)
+                in (
+                    CLASS_SERVICE,
+                    CLASS_VIRTUAL_MACHINE,
+                    CLASS_CONTAINER,
+                    CLASS_BUSINESS_SERVICE,
+                )
             )
         ]
 
