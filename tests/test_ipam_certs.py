@@ -257,3 +257,52 @@ def test_certificate_targets_include_logins() -> None:
         "router": ("192.168.1.1", 443),
         "pve": ("192.168.100.2", 8006),
     }
+
+
+async def test_home_assistant_own_certificate(hass: HomeAssistant, tmp_path) -> None:
+    """HA's own certificate is watched on its Core CI, read from its file."""
+    from types import SimpleNamespace
+
+    from homeassistant.helpers import device_registry as dr
+
+    manager = await _setup(hass)
+    supervisor = MockConfigEntry(domain="hassio")
+    supervisor.add_to_hass(hass)
+    core = dr.async_get(hass).async_get_or_create(
+        config_entry_id=supervisor.entry_id,
+        identifiers={("hassio", "core")},
+        name="Home Assistant Core",
+    )
+    manager.async_rebuild()
+    ci = next(c for c in manager.cis.values() if c.ha_device_id == core.id)
+    checker = manager.certs
+    assert checker.own_target() is None  # no https anywhere
+
+    der = _certificate(20, self_signed=False)
+    pem = x509.load_der_x509_certificate(der).public_bytes(serialization.Encoding.PEM)
+    path = tmp_path / "fullchain.pem"
+    path.write_bytes(pem + pem)
+    hass.config.external_url = "https://myhome.duckdns.org:8123"
+    hass.http = SimpleNamespace(ssl_certificate=str(path))
+    assert checker.targets()[ci.ci_id] == ("myhome.duckdns.org", 8123)
+
+    async def no_network(host, port):
+        raise AssertionError("the file should be read instead")
+
+    checker.fetch = no_network
+    await checker.async_check()
+    result = checker.results[ci.ci_id]
+    assert result["file"] == str(path) and not result.get("error")
+    assert checker.days_left(ci.ci_id) == 20
+
+    # Without a certificate file (e.g. behind a proxy): the external URL.
+    hass.http = SimpleNamespace(ssl_certificate=None)
+    seen = []
+
+    async def fetch(host, port):
+        seen.append((host, port))
+        return der
+
+    checker.fetch = fetch
+    await checker.async_check()
+    assert seen == [("myhome.duckdns.org", 8123)]
