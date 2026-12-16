@@ -89,8 +89,10 @@ from .energy import (
     DeviceHints,
     decode_equipment_id,
     detect_role,
+    format_protocol,
     meter_facts,
 )
+from .energy_meters import lookup_meter, meter_code
 from .guess import guess_class, host_key, is_random_mac
 from .ipam import parse_subnets, subnet_of
 from .manuals import DOC_KINDS, async_remove_document, doc_field
@@ -2062,6 +2064,11 @@ class InventoryManager(ConnectionMergeMixin):
                 Relationship(reader_id, meter_id, REL_READS, SOURCE_ENERGY)
             )
 
+        # Known meter types by meter code; DSMR version of the integration.
+        for ci_id, role in roles.items():
+            if role in MBUS_METER_ROLES or role == ROLE_ELECTRICITY_METER:
+                self._enrich_meter(self.cis[ci_id], role, entries_of.get(ci_id, set()))
+
         # Gas, water and heat meters talk to the electricity meter (M-Bus).
         for ci_id, role in roles.items():
             if role not in MBUS_METER_ROLES:
@@ -2124,6 +2131,37 @@ class InventoryManager(ConnectionMergeMixin):
         if decoded and decoded != ci.serial_number:
             ci.serial_number = decoded
             ci.sources["serial_number"] = SOURCE_ENERGY
+
+    def _enrich_meter(
+        self, ci: ConfigurationItem, role: str, entry_ids: set[str]
+    ) -> None:
+        """Make/model from the meter code table, DSMR version from settings."""
+        if role == ROLE_ELECTRICITY_METER and (known := lookup_meter(ci.serial_number)):
+            brand, model, phases, version = known
+            for key, val in (("manufacturer", brand), ("model", model)):
+                if (
+                    val
+                    and not getattr(ci, key)
+                    and ci.sources.get(key) != SOURCE_MANUAL
+                ):
+                    setattr(ci, key, val)
+                    ci.sources[key] = SOURCE_ENERGY
+            ci.energy.setdefault("meter_code", meter_code(ci.serial_number) or "")
+            if phases:
+                ci.energy.setdefault("phases", str(phases))
+            if version:
+                ci.energy.setdefault("protocol", f"DSMR {version}")
+        if "protocol" not in ci.energy:
+            for entry_id in entry_ids:
+                entry = self.hass.config_entries.async_get_entry(entry_id)
+                version = entry.data.get("dsmr_version") if entry else None
+                if (
+                    entry
+                    and entry.domain == "dsmr"
+                    and (protocol := format_protocol(str(version) if version else None))
+                ):
+                    ci.energy["protocol"] = protocol
+                    break
 
     @staticmethod
     def _apply_meter_facts(ci: ConfigurationItem, facts: Any) -> None:

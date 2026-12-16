@@ -180,7 +180,7 @@ async def test_p1_reader_gets_meter_and_gas_meter_hangs_off_it(
 async def test_dsmr_meters_link_by_config_entry(hass: HomeAssistant) -> None:
     """DSMR (serial cable): meter devices with hex serials, gas on M-Bus."""
     dev_reg, ent_reg = dr.async_get(hass), er.async_get(hass)
-    src = MockConfigEntry(domain="dsmr")
+    src = MockConfigEntry(domain="dsmr", data={"dsmr_version": "5"})
     src.add_to_hass(hass)
     elec = _device(hass, dev_reg, src, b"E0047000097263015".hex(), "Electricity Meter")
     _sensor(hass, ent_reg, src, elec, "electricity_used_tariff_1", "1234.5")
@@ -192,6 +192,11 @@ async def test_dsmr_meters_link_by_config_entry(hass: HomeAssistant) -> None:
     e_ci, g_ci = by_dev[elec.id], by_dev[gas.id]
     assert e_ci.energy_role == "electricity_meter"
     assert e_ci.serial_number == "E0047000097263015"
+    # Meter code E0047 is a Sagemcom XS210 (dsmr-info table).
+    assert (e_ci.manufacturer, e_ci.model) == ("Sagemcom", "XS210 ESMR5")
+    assert e_ci.energy["meter_code"] == "E0047"
+    assert e_ci.energy["phases"] == "1"
+    assert g_ci.energy["protocol"] == "DSMR 5"
     assert g_ci.energy_role == "gas_meter"
     assert g_ci.transport == "mbus"
     rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
