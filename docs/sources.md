@@ -73,6 +73,7 @@ In HomeCMDB pick router *OpenWrt* with user `homecmdb` and that password. The pr
 | --- | --- |
 | Proxmox VE | API token (`user@pve!token`). Make a user `homecmdb@pve`, an API token for it (privilege separation on), and give both the user and the token the role *PVEAuditor* on `/` (with privilege separation a token only gets what both may do). Only `.Audit` rights: it can read, never change. |
 | TP-Link Easy Smart switch | Web interface login (admin; these switches have no read-only user). HomeCMDB logs out after each read. Plain HTTP: use on a trusted network only. |
+| Managed switch (SNMP) | Any switch that speaks SNMP v2c or v3 (Cisco, HPE/Aruba, Netgear, TP-Link JetStream/Omada, Zyxel, D-Link, MikroTik, UniFi, ...). Reads IF-MIB (ports, state, speed), BRIDGE-MIB / Q-BRIDGE-MIB (which MAC was learned on which port, so devices are placed on their port) and LLDP-MIB (the neighbour on each port, when LLDP is on). Use a read-only community, or better an SNMP v3 user with a read-only view, SHA-2 authentication and AES privacy. Supported: v3 authentication MD5, SHA-1, SHA-224/256/384/512; privacy AES-128. No extra Python packages. |
 | Pi-hole 6 | App password (Settings → Web interface / API → app password), or none if Pi-hole has no password. Reads the network table (MAC, IPv4/IPv6, host names) and logs out after each read. Pi-hole has no read-only login. |
 
 HomeCMDB also suggests Home Assistant integrations for network devices: devices Home Assistant discovered (DHCP, zeroconf, SSDP) but that were not added, and devices whose MAC prefix or host name matches the DHCP matcher of an integration that is not set up yet. These suggestions are shown in the panel and can be ignored like any other.
@@ -100,6 +101,7 @@ Any integration whose trackers name the access point can be added: subclass `Tra
 | Proxmox VE | User and token with role *PVEAuditor* on `/` (`.Audit` rights only) | Yes: reports a token that can do more than read, and explains empty results caused by privilege separation |
 | TP-Link Easy Smart | Admin login (no read-only user exists) | Logs out after each read; backs off after a refused login |
 | Pi-hole 6 | App password | Logs out after each read |
+| Managed switch (SNMP) | Read-only community (v2c), or a v3 user with a read-only view (recommended: v2c sends the community unencrypted) | No: SNMP cannot tell whether a community may also write, so give it read access only |
 | Wifi systems and routers through Home Assistant | Nothing extra: uses the entities of the integration you already have | – |
 | Certificates | Nothing: reads the TLS certificate of devices with an `https://` web address | – |
 

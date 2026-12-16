@@ -165,6 +165,28 @@
           "url": "Bijvoorbeeld 192.168.1.30"
         }
       },
+      "connection_snmp_switch": {
+        "title": "Managed switch (SNMP)",
+        "description": "Voor managed switches met SNMP (Cisco, HPE/Aruba, Netgear, TP-Link JetStream/Omada, Zyxel, D-Link, MikroTik, UniFi en veel meer). HomeCMDB leest alleen: per poort de status en snelheid, welke MAC-adressen de switch daar zag (zo komen apparaten op hun poort) en LLDP-buren als LLDP aan staat.\n\nGebruik een alleen-lezen community (SNMP v2c) of liever een SNMP v3-gebruiker met een alleen-lezen view. v2c stuurt de community onversleuteld; v3 met authenticatie en privacy (AES) niet.",
+        "data": {
+          "url": "Adres",
+          "snmp_version": "SNMP-versie",
+          "community": "Community (v2c)",
+          "v3_user": "Gebruikersnaam (v3)",
+          "auth_protocol": "Authenticatie (v3)",
+          "auth_key": "Authenticatiesleutel (v3)",
+          "priv_protocol": "Privacy / versleuteling (v3)",
+          "priv_key": "Privacysleutel (v3)",
+          "port": "UDP-poort"
+        },
+        "data_description": {
+          "url": "IP-adres of hostnaam van de switch, bijvoorbeeld 192.168.1.2",
+          "community": "Een alleen-lezen community, vaak \"public\". Wordt bij v3 genegeerd.",
+          "v3_user": "Leeg laten voor v2c.",
+          "auth_key": "Minstens 8 tekens.",
+          "priv_key": "Minstens 8 tekens; AES-128."
+        }
+      },
       "connection_remove": {
         "title": "Koppelingen verwijderen",
         "data": {
@@ -283,7 +305,8 @@
       "options": {
         "proxmox": "Proxmox VE (API-token, alleen lezen)",
         "tplink_easy_smart": "TP-Link Easy Smart-switch (TL-SG108E, ...)",
-        "pihole": "Pi-hole 6 (netwerktabel, ook IPv6)"
+        "pihole": "Pi-hole 6 (netwerktabel, ook IPv6)",
+        "snmp_switch": "Managed switch via SNMP (v2c/v3)"
       }
     },
     "rules": {
@@ -396,6 +419,29 @@
         "2": "2 dagen",
         "3": "3 dagen",
         "7": "7 dagen"
+      }
+    },
+    "snmp_version": {
+      "options": {
+        "2c": "v2c (community)",
+        "3": "v3 (gebruiker, aanbevolen)"
+      }
+    },
+    "snmp_auth_protocol": {
+      "options": {
+        "none": "Geen",
+        "md5": "MD5",
+        "sha": "SHA-1",
+        "sha224": "SHA-224",
+        "sha256": "SHA-256",
+        "sha384": "SHA-384",
+        "sha512": "SHA-512"
+      }
+    },
+    "snmp_priv_protocol": {
+      "options": {
+        "none": "Geen",
+        "aes": "AES-128"
       }
     }
   }
