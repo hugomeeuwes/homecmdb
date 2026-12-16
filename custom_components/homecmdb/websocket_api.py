@@ -68,6 +68,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_cve_status)
     websocket_api.async_register_command(hass, ws_cve_set_cpe)
     websocket_api.async_register_command(hass, ws_cve_check)
+    websocket_api.async_register_command(hass, ws_cve_search)
     websocket_api.async_register_command(hass, ws_ipam)
     websocket_api.async_register_command(hass, ws_certs)
     websocket_api.async_register_command(hass, ws_certs_check)
@@ -607,6 +608,29 @@ def ws_cve_set_cpe(
         return
     checker.async_start()
     connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/cve/search",
+        vol.Required("query"): str,
+        vol.Optional("ci_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_cve_search(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Search NVD products by hand (words or a CPE pattern)."""
+    if (checker := _cve(hass, connection, msg)) is None:
+        return
+    try:
+        result = await checker.async_search(msg["query"], msg.get("ci_id"))
+    except ValueError as err:
+        connection.send_error(msg["id"], "search_failed", str(err))
+        return
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/cve/check"})

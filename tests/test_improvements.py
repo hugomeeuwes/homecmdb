@@ -591,3 +591,68 @@ async def test_brief_visitors_are_hidden_sooner(
     manager = entry.runtime_data
     manager.async_set_network(_snapshot())
     assert not manager.cis[ids["da:00:00:00:00:01"]].stale
+
+
+async def test_cve_manual_search(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, monkeypatch, hass_ws_client
+) -> None:
+    """Search by words or CPE pattern; best fitting product first."""
+    monkeypatch.setattr(cve_mod, "DELAY_NO_KEY", 0)
+    other = MockConfigEntry(domain="some_cloud")
+    other.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(
+        config_entry_id=other.entry_id,
+        identifiers={("x", "deco")},
+        name="Deco",
+        manufacturer="TP-Link",
+        model="Deco M5",
+    )
+    aioclient_mock.get(
+        cve_mod.NVD_CPES,
+        json={
+            "totalResults": 3,
+            "products": [
+                {"cpe": {"cpeName": "cpe:2.3:h:tp-link:deco_x20:-:*:*:*:*:*:*:*"}},
+                {
+                    "cpe": {
+                        "cpeName": "cpe:2.3:o:tp-link:deco_m5_firmware:1.0:*:*:*:*:*:*:*",
+                        "titles": [{"lang": "en", "title": "TP-Link Deco M5 Firmware 1.0"}],
+                    }
+                },
+                {
+                    "cpe": {
+                        "cpeName": "cpe:2.3:h:tp-link:deco_m4:-:*:*:*:*:*:*:*",
+                        "deprecated": True,
+                    }
+                },
+            ],
+        },
+    )
+    entry = await _setup(hass, {"cve_enabled": True})
+    manager = entry.runtime_data
+    ci = next(c for c in manager.cis.values() if c.ha_device_id == dev.id)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "homecmdb/cve/search", "query": "  deco  m5 ", "ci_id": ci.ci_id}
+    )
+    result = (await client.receive_json())["result"]
+    assert result["how"] == "words" and result["query"] == "deco m5"
+    assert [r["cpe"] for r in result["results"]] == [
+        "cpe:2.3:o:tp-link:deco_m5_firmware",
+        "cpe:2.3:h:tp-link:deco_x20",
+    ]
+    assert result["results"][0]["title"] == "TP-Link Deco M5 Firmware"
+    params = aioclient_mock.mock_calls[-1][1].query
+    assert params["keywordSearch"] == "deco m5"
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/cve/search", "query": "cpe:2.3:h:tp-link:deco_*"}
+    )
+    assert (await client.receive_json())["success"]
+    params = aioclient_mock.mock_calls[-1][1].query
+    assert params["cpeMatchString"] == "cpe:2.3:h:tp-link:deco_*:*:*:*:*:*:*:*:*"
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/cve/search", "query": "cpe:2.3:x:bad"}
+    )
+    assert not (await client.receive_json())["success"]
