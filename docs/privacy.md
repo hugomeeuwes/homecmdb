@@ -16,6 +16,7 @@ HomeCMDB is built to stay local and to read only.
 | Your devices' web servers | Certificate watch (on by default, can be switched off) | Opens a TLS connection to read the certificate of devices with an `https://` web address |
 | NVD (NIST), CISA KEV, FIRST EPSS | Only with the vulnerability module (off by default) | Product names (manufacturer, model, CPE) and CVE ids. No names, addresses or other details of your devices |
 | The AI you chose in Home Assistant | Only when you click *Ask AI* on a problem | A short brief of that one problem: the device's name, class, model, firmware, IP address, host name, what it hangs off, recent changes and earlier problems. The AI can only answer; it gets no tools and cannot change anything. Whether it leaves your network depends on the AI (a local model stays local) |
+| An AI app connected through Home Assistant's MCP server (e.g. Claude) | Only when you connect it and ask a question | What the HomeCMDB read-only tools return: problems, and device names, addresses, models and relations. You choose this by connecting the app; see [ai.md](ai.md) |
 
 ## Credentials
 

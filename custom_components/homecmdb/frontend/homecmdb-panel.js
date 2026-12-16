@@ -438,6 +438,9 @@ const TEXT = {
     ai_ask: "Ask AI",
     ai_busy: "AI is thinking…",
     ai_privacy: "The AI gets the problem, this device (name, model, IP, firmware), what it hangs off, recent changes and earlier problems; it can only answer, not change anything.",
+    ai_copy: "Copy for Claude (or another AI)",
+    ai_copied: "Copied ✓",
+    ai_copy_hint: "Puts the problem with its context on the clipboard; paste it in the Claude app or any other AI chat.",
     ai_answered_by: "The chosen AI failed; answered by {agent} (same integration).",
     ai_any: "Every AI integration of Home Assistant works here, e.g. Anthropic (Claude, needs an Anthropic API key), OpenAI, Google or a local Ollama.",
     ai_none: "No AI set up in Home Assistant. Add an AI Task or conversation agent (e.g. OpenAI, Google, Anthropic or a local Ollama) to ask an AI here.",
@@ -927,6 +930,9 @@ const TEXT = {
     ai_ask: "Vraag AI",
     ai_busy: "AI denkt na…",
     ai_privacy: "De AI krijgt het probleem, dit apparaat (naam, model, IP, firmware), waar het aan hangt, recente wijzigingen en eerdere problemen; hij kan alleen antwoorden, niets veranderen.",
+    ai_copy: "Kopieer voor Claude (of een andere AI)",
+    ai_copied: "Gekopieerd ✓",
+    ai_copy_hint: "Zet het probleem met de context op het klembord; plak het in de Claude-app of een andere AI-chat.",
     ai_answered_by: "De gekozen AI gaf een fout; antwoord van {agent} (zelfde integratie).",
     ai_any: "Elke AI-integratie van Home Assistant werkt hier, bijv. Anthropic (Claude, met een Anthropic-API-sleutel), OpenAI, Google of een lokale Ollama.",
     ai_none: "Geen AI ingesteld in Home Assistant. Voeg een AI-taak of gespreksagent toe (bijv. OpenAI, Google, Anthropic of een lokale Ollama) om hier een AI te vragen.",
@@ -1685,6 +1691,7 @@ class HomeCMDBPanel extends HTMLElement {
     else if (action === "investigate") this._investigate(value, false);
     else if (action === "investigate-ai") this._investigate(value, true);
     else if (action === "investigate-close") this._investigation = null;
+    else if (action === "investigate-copy") this._copyBrief();
     else if (action === "maintenance-form") this._maintenanceForm = true;
     else if (action === "maintenance-cancel") this._maintenanceForm = false;
     else if (action === "maintenance-delete") {
@@ -1724,11 +1731,42 @@ class HomeCMDBPanel extends HTMLElement {
     return `<div class="investigation">
       ${checks ? `<strong>${esc(this._t("runbook"))}</strong><ul>${checks}</ul>` : ""}
       <div>${select}</div>
+      ${inv.brief ? `<div><button class="link" data-action="investigate-copy">${esc(this._t(inv.copied ? "ai_copied" : "ai_copy"))}</button> <span class="sub">${esc(this._t("ai_copy_hint"))}</span></div>` : ""}
+      ${inv.showBrief ? `<textarea class="brief" readonly rows="8">${esc(inv.brief)}</textarea>` : ""}
       ${inv.error ? `<div class="warn">${esc(inv.error)}</div>` : ""}
       ${inv.answer && inv.answeredBy ? `<div class="sub">${esc(this._t("ai_answered_by", { agent: agents.find((a) => a.entity_id === inv.answeredBy)?.name || inv.answeredBy }))}</div>` : ""}
       ${inv.answer ? `<div class="pre ai-answer">${esc(inv.answer)}</div>` : ""}
       <button class="link" data-action="investigate-close">${esc(this._t("close"))}</button>
     </div>`;
+  }
+
+  // Put the problem with its context on the clipboard, for any AI app.
+  // navigator.clipboard needs https; over http a selected text area is
+  // copied, and stays visible to copy by hand if that fails too.
+  async _copyBrief() {
+    const inv = this._investigation;
+    if (!inv?.brief) return;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(inv.brief);
+      ok = true;
+    } catch (err) {
+      const area = document.createElement("textarea");
+      area.value = inv.brief;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      this.shadowRoot.appendChild(area);
+      area.select();
+      try {
+        ok = document.execCommand("copy");
+      } catch (e) {
+        ok = false;
+      }
+      area.remove();
+    }
+    this._investigation = { ...inv, copied: ok, showBrief: !ok };
+    this._renderProblems();
+    this._renderDetail();
   }
 
   async _investigate(key, withAi) {
@@ -1749,6 +1787,8 @@ class HomeCMDBPanel extends HTMLElement {
       });
       this._investigation = {
         key,
+        brief: result.brief,
+        copied: false,
         runbook: result.runbook,
         answer: result.answer || keep.answer || null,
         answeredBy: result.agent && result.agent !== this._aiAgent ? result.agent : null,
@@ -3761,6 +3801,7 @@ const STYLE = `
   .prio.high { font-weight: 600; border-color: var(--error-color, #db4437); }
   .prio.low { opacity: 0.7; }
   .maintenance { margin-top: 8px; }
+  .investigation textarea.brief { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; }
   .investigation { margin: 6px 0 6px 12px; padding: 6px 10px; border-left: 3px solid var(--hc-border); }
   .investigation ul { margin: 4px 0; padding-left: 18px; }
   .investigation li { border: none; padding: 2px 0; }

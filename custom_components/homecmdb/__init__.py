@@ -7,6 +7,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from . import llm_api
 from .api import async_register_api
 from .backup import BackupManager
 from .backup import async_register_views as async_register_backup_views
@@ -107,6 +108,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
     async_register_api(hass)
     async_register_backup_views(hass)
     await async_register_panel(hass)
+    # Read-only tools for AI assistants (Assist, HA's MCP server).
+    entry.async_on_unload(llm_api.async_register(hass))
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

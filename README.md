@@ -10,7 +10,7 @@ HomeCMDB builds the inventory from what Home Assistant already knows, adds what 
 - **Relations and a network map**: router → mesh nodes and switches → devices, Zigbee and Thread meshes, host → hypervisor → VMs → apps.
 - **Problems with priorities**: offline (with a longer grace for sleepy battery devices), IP conflicts, updates, low batteries, expiring certificates and warranties, known vulnerabilities (optional). Ignore once, add exceptions (also on a schedule or HA state) and plan maintenance windows.
 - **Suggestions**: devices that a Home Assistant integration or a HomeCMDB connection could tell more about, and possible duplicates.
-- **Investigate**: a checklist per problem, and on request an analysis by any AI you set up in Home Assistant.
+- **Investigate**: a checklist per problem, an analysis by any AI you set up in Home Assistant, a copy button for any AI chat, and read-only tools for Claude and other AI apps through Home Assistant's MCP server.
 - **Housekeeping**: new devices apart, devices with changing private MAC addresses followed, brief visitors cleaned up, change history, IP overview per subnet, purchase/warranty/manuals per device, Excel/CSV export, weekly report and back-ups.
 - **Generic**: no rules tied to one brand or one network. Adapters for routers, wifi systems and devices are small classes you can add.
 
@@ -57,6 +57,7 @@ After an update: restart Home Assistant and reload the browser (Ctrl+Shift+R) so
 | [Sources and permissions](docs/sources.md) | Router adapters, connections, wifi systems, the least rights each needs, and how to add an adapter |
 | [Settings and modules](docs/settings.md) | Every option, defaults, disk and network use |
 | [API](docs/api.md) | Sensors, events, websocket commands, HTTP endpoints, REST API and the dashboard card |
+| [AI assistants](docs/ai.md) | Ask AI, Copy for Claude, and connecting Claude through Home Assistant's MCP server |
 | [Privacy](docs/privacy.md) | What stays local and what can leave your network |
 
 ## Privacy in short

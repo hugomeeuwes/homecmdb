@@ -708,3 +708,58 @@ async def test_investigate_falls_back_and_explains(
     assert not reply["success"]
     assert "quota exceeded" in reply["error"]["message"]
     assert "SdkError" in reply["error"]["message"]
+
+
+async def test_llm_api_tools(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, hass_ws_client
+) -> None:
+    """The read-only LLM API lists problems and finds devices."""
+    from homeassistant.helpers import llm
+
+    manager = await _setup(hass)
+    _esp_device(hass, MAC_A, "Kelder ESP")
+    manager.async_rebuild()
+    manager.async_set_network(
+        _snapshot(NetworkClient(MAC_A, ["192.168.1.2"], online=True))
+    )
+    manager.async_set_network(_snapshot(NetworkClient(MAC_A, ["192.168.1.2"])))
+    freezer.tick(timedelta(minutes=16))
+    manager.problems.async_evaluate()
+    (key,) = manager.problems.problems
+
+    apis = {a.id: a for a in llm.async_get_apis(hass)}
+    assert "homecmdb" in apis
+    context = llm.LLMContext(
+        platform="test",
+        context=None,
+        language="en",
+        assistant=None,
+        device_id=None,
+    )
+    instance = await llm.async_get_api(hass, "homecmdb", context)
+    tools = {t.name: t for t in instance.tools}
+
+    async def call(name, args):
+        # (APIInstance.async_call_tool also writes a conversation trace.)
+        return await tools[name].async_call(hass, llm.ToolInput(name, args), context)
+
+    assert set(tools) == {
+        "homecmdb_list_problems",
+        "homecmdb_investigate_problem",
+        "homecmdb_find_devices",
+        "homecmdb_get_device",
+    }
+    result = await call("homecmdb_list_problems", {"device": "kelder"})
+    assert result["count"] == 1 and result["problems"][0]["key"] == key
+    result = await call("homecmdb_investigate_problem", {"key": key})
+    assert "Kelder ESP" in result["context"] and result["checks"]
+    result = await call("homecmdb_find_devices", {"query": "192.168.1.2"})
+    (device,) = result["devices"]
+    result = await call("homecmdb_get_device", {"id": device["id"]})
+    assert result["name"] == "Kelder ESP" and result["problems"]
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/investigate", "key": key}
+    )
+    assert "Kelder ESP" in (await client.receive_json())["result"]["brief"]
