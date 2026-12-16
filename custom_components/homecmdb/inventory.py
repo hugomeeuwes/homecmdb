@@ -69,7 +69,7 @@ from .const import (
 )
 from .cve import is_generic_model
 from .guess import guess_class
-from .manuals import async_remove_manual
+from .manuals import DOC_KINDS, async_remove_document, doc_field
 from .mesh import (
     NeighborEntry,
     Zigbee2MqttMesh,
@@ -129,6 +129,7 @@ LIFECYCLE_FIELDS = frozenset(
         "purchase_price",
         "manual_url",
         "manual_file",
+        "invoice_file",
         "notes",
     }
 )
@@ -507,12 +508,15 @@ class InventoryManager(ConnectionMergeMixin):
             if field == "ci_class" and value and value not in CI_CLASSES:
                 raise ValueError(f"Unknown class {value}")
         values = {f: validate_lifecycle(f, v) for f, v in values.items()}
-        if "manual_file" in values and values["manual_file"] is not None:
-            raise ValueError("Upload a manual instead")
+        for kind in DOC_KINDS:
+            field = doc_field(kind)
+            if field not in values:
+                continue
+            if values[field] is not None:
+                raise ValueError(f"Upload a file for {field} instead")
+            if getattr(self.cis[ci_id], field):
+                async_remove_document(self.hass, kind, ci_id)
         record = self._records[ci_id]
-        old_file = self.cis[ci_id].manual_file
-        if "manual_file" in values and old_file:
-            async_remove_manual(self.hass, ci_id)
         for field, value in values.items():
             if isinstance(value, str):
                 value = value.strip()
@@ -530,15 +534,16 @@ class InventoryManager(ConnectionMergeMixin):
         self.async_rebuild()
 
     @callback
-    def async_set_manual_file(self, ci_id: str, name: str | None) -> None:
-        """Record (or clear) the uploaded manual of a CI (see manuals.py)."""
+    def async_set_document(self, ci_id: str, kind: str, name: str | None) -> None:
+        """Record (or clear) an uploaded document of a CI (see manuals.py)."""
+        field = doc_field(kind)
         members = self._members(ci_id)
         for member in members:
-            self._records[member].get("overrides", {}).pop("manual_file", None)
+            self._records[member].get("overrides", {}).pop(field, None)
             if not self._records[member].get("overrides", True):
                 self._records[member].pop("overrides", None)
         if name:
-            self._records[ci_id].setdefault("overrides", {})["manual_file"] = name
+            self._records[ci_id].setdefault("overrides", {})[field] = name
         self._dirty = True
         self.async_rebuild()
 

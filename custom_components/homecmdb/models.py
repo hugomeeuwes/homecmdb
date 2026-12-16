@@ -106,6 +106,7 @@ class ConfigurationItem:
     end_of_life: str | None = None  # YYYY-MM-DD (expected end of life / support)
     manual_url: str | None = None
     manual_file: str | None = None  # uploaded file, see manuals.py
+    invoice_file: str | None = None  # uploaded file, see manuals.py
     notes: str | None = None
     # Which source supplied each field; manual values always win.
     sources: dict[str, str] = field(default_factory=dict)

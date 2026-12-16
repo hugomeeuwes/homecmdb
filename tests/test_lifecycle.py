@@ -2,12 +2,13 @@
 
 from datetime import timedelta
 
+import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from custom_components.homecmdb.export import CI_COLUMNS, build_sheets
-from custom_components.homecmdb.manuals import manuals_dir, safe_name
+from custom_components.homecmdb.manuals import docs_dir, manuals_dir, safe_name
 
 from .test_problems import MAC_A, _esp_device, _setup
 
@@ -106,6 +107,45 @@ async def test_manual_upload(hass: HomeAssistant, hass_client) -> None:
     await hass.async_block_till_done()
     assert manager.cis[ci_id].manual_file is None
     assert not (manuals_dir(hass) / ci_id).exists()
+
+
+async def test_invoice_upload(hass: HomeAssistant, hass_client) -> None:
+    """An invoice is stored next to the manual, separately, and cleared alone."""
+    manager = await _setup(hass)
+    device = _esp_device(hass, MAC_A)
+    manager.async_rebuild()
+    ci_id = next(c for c in manager.cis.values() if c.ha_device_id == device.id).ci_id
+    client = await hass_client()
+
+    resp = await client.post(
+        f"/api/homecmdb/manual/{ci_id}", params={"name": "m.pdf"}, data=b"manual"
+    )
+    assert resp.status == 200
+    resp = await client.post(
+        f"/api/homecmdb/invoice/{ci_id}", params={"name": "Bon.JPG"}, data=b"bon"
+    )
+    assert resp.status == 200
+    assert (await resp.json())["invoice_file"] == "Bon.jpg"
+    ci = manager.cis[ci_id]
+    assert ci.invoice_file == "Bon.jpg"
+    assert ci.manual_file == "m.pdf"
+    assert (docs_dir(hass, "invoice") / ci_id / "Bon.jpg").read_bytes() == b"bon"
+
+    resp = await client.get(f"/api/homecmdb/invoice/{ci_id}/Bon.jpg")
+    assert resp.status == 200
+    assert resp.headers["Content-Type"] == "image/jpeg"
+    resp = await client.get(f"/api/homecmdb/invoice/{ci_id}/m.pdf")
+    assert resp.status == 404
+
+    # Setting a file name by hand is refused; clearing removes only the invoice.
+    with pytest.raises(ValueError):
+        manager.async_set_overrides(ci_id, {"invoice_file": "x.pdf"})
+    manager.async_set_overrides(ci_id, {"invoice_file": None})
+    await hass.async_block_till_done()
+    assert manager.cis[ci_id].invoice_file is None
+    assert manager.cis[ci_id].manual_file == "m.pdf"
+    assert not (docs_dir(hass, "invoice") / ci_id).exists()
+    assert (manuals_dir(hass) / ci_id / "m.pdf").exists()
 
 
 def test_safe_name() -> None:
