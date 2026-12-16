@@ -15,12 +15,14 @@ from .base import (
 )
 from .devices import DeviceAdapter, DeviceData
 from .easy_smart import EasySmartSwitchAdapter
+from .openwrt import OpenWrtAdapter
 from .opnsense import OPNsenseAdapter
 from .pihole import PiHoleAdapter
 from .proxmox_api import ProxmoxApiAdapter
 
 ADAPTERS: dict[str, type[RouterAdapter]] = {
     OPNsenseAdapter.adapter_type: OPNsenseAdapter,
+    OpenWrtAdapter.adapter_type: OpenWrtAdapter,
 }
 
 CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
