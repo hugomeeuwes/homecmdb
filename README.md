@@ -56,7 +56,7 @@ After an update: restart Home Assistant and reload the browser (Ctrl+Shift+R) so
 | [Features](docs/features.md) | Everything HomeCMDB does, per area |
 | [Sources and permissions](docs/sources.md) | Router adapters, connections, wifi systems, the least rights each needs, and how to add an adapter |
 | [Settings and modules](docs/settings.md) | Every option, defaults, disk and network use |
-| [API](docs/api.md) | Sensors, events, websocket commands, HTTP endpoints and the dashboard card |
+| [API](docs/api.md) | Sensors, events, websocket commands, HTTP endpoints, REST API and the dashboard card |
 | [Privacy](docs/privacy.md) | What stays local and what can leave your network |
 
 ## Privacy in short
@@ -65,22 +65,7 @@ HomeCMDB only reads. It talks to your own devices (router, switches, hypervisor,
 
 ## REST API
 
-Other applications can read the CMDB over Home Assistant's own web server, with a long-lived access token of an administrator (profile page in HA, *Security*). Read-only; switch it off under *Modules* (REST API).
-
-```bash
-curl -H "Authorization: Bearer $TOKEN" http://homeassistant.local:8123/api/homecmdb/v1/cis
-```
-
-| Endpoint | What |
-| --- | --- |
-| `GET /api/homecmdb/v1` | Version, counts, endpoints, and from when the change history is complete (`history_from`). |
-| `GET /api/homecmdb/v1/cis` | All items with their outgoing relations. `?since=<ISO time>` only returns items added or changed since then plus `deleted` (ids of removed items); `full: true` means the history did not reach back that far and the list is complete instead. `?class=` filters on class. |
-| `GET /api/homecmdb/v1/cis/<ci_id>` | One item, all its relations and its last 200 changes. |
-| `GET /api/homecmdb/v1/relationships` | All relations. |
-| `GET /api/homecmdb/v1/changes` | Change history, oldest first: `?since=`, `?until=`, `?ci_id=`, `?limit=` (default 1000). When more is left, pass `next` as the next `since`. |
-| `GET /api/homecmdb/v1/problems` | Open problems. |
-
-A change only counts once it has held for 10 minutes, so to sync, ask for `since` a quarter of an hour before the `generated` time of your previous call. Times without a time zone are UTC.
+Other applications can read the CMDB (items, relations, changes since a date, problems) at `/api/homecmdb/v1` with a long-lived access token of an administrator. See [docs/api.md](docs/api.md#rest-api).
 
 ## Development
 
