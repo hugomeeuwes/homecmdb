@@ -469,6 +469,14 @@ const TEXT = {
     cve_auto: "found automatically",
     cve_manual: "set by hand",
     cve_pick: "Several products match. Pick one:",
+    cve_search_title: "Search for the product yourself",
+    cve_search_help: "Words: every word must be in the product name of the NVD (e.g. “deco m5” or “hue bridge”); fewer words find more. Or a CPE pattern with * for any value: cpe:2.3:h:tp-link:deco_* (h = hardware, o = firmware/OS, a = software). Only your search is sent to the NVD. Pick a result to use it for this device.",
+    cve_search_placeholder: "Words or cpe:2.3:o:vendor:product",
+    cve_search: "Search",
+    cve_search_busy: "Searching…",
+    cve_search_found: "{shown} of {total} results; best fitting first:",
+    cve_search_none: "Nothing found. Try fewer or other words, or a CPE pattern with *.",
+    cve_current: "in use",
     cve_set: "Save",
     cve_clear: "Automatic",
     cve_placeholder: "cpe:2.3:o:vendor:product",
@@ -927,6 +935,14 @@ const TEXT = {
     cve_auto: "automatisch gevonden",
     cve_manual: "handmatig ingesteld",
     cve_pick: "Meerdere producten passen. Kies er een:",
+    cve_search_title: "Zelf naar het product zoeken",
+    cve_search_help: "Woorden: elk woord moet in de productnaam bij de NVD staan (bijv. “deco m5” of “hue bridge”); minder woorden vinden meer. Of een CPE-patroon met * voor elke waarde: cpe:2.3:h:tp-link:deco_* (h = hardware, o = firmware/besturingssysteem, a = software). Alleen je zoekopdracht gaat naar de NVD. Kies een resultaat om het voor dit apparaat te gebruiken.",
+    cve_search_placeholder: "Woorden of cpe:2.3:o:fabrikant:product",
+    cve_search: "Zoeken",
+    cve_search_busy: "Zoeken…",
+    cve_search_found: "{shown} van {total} resultaten; best passend eerst:",
+    cve_search_none: "Niets gevonden. Probeer minder of andere woorden, of een CPE-patroon met *.",
+    cve_current: "in gebruik",
     cve_set: "Opslaan",
     cve_clear: "Automatisch",
     cve_placeholder: "cpe:2.3:o:fabrikant:product",
@@ -2182,6 +2198,8 @@ class HomeCMDBPanel extends HTMLElement {
         this._action({ type: "homecmdb/cve/set_cpe", ci_id: this._selected, cpe: null });
       } else if (action === "cve-check") {
         this._action({ type: "homecmdb/cve/check" });
+      } else if (action === "cve-search") {
+        this._cveSearchRun(root.getElementById("cve-query")?.value || "");
       } else if (action === "split") {
         this._action({ type: "homecmdb/split", ci_id: this._selected, record_id: value });
       } else if (action === "merge-with") {
@@ -3137,7 +3155,8 @@ class HomeCMDBPanel extends HTMLElement {
     const why = item && !item.cpe && ["no_model", "pending", "not_found", "not_applicable"].includes(item.state)
       ? `<p class="sub">${esc(this._t(`cve_state_${item.state}`))}</p>`
       : "";
-    if (!item) return `${head}<p class="sub">${esc(this._t("cve_none"))}</p>${input}${status}`;
+    const search = this._cveSearchBlock(ci, item);
+    if (!item) return `${head}<p class="sub">${esc(this._t("cve_none"))}</p>${search}${input}${status}`;
     const product = item.cpe
       ? `<dl><dt>${esc(this._t("cve_product"))}</dt><dd>${esc(item.cpe)} <span class="sub">(${esc(this._t(item.source === "manual" ? "cve_manual" : "cve_auto"))})</span></dd></dl>`
       : item.state === "not_applicable"
@@ -3166,7 +3185,49 @@ class HomeCMDBPanel extends HTMLElement {
         ? `${note}<p>${esc(v ? this._t("cve_found", { count: item.count, version: v }) : this._t("cve_found_all", { count: item.count }))}</p><ul class="members">${items}</ul>`
         : `${note}<p class="sub">${esc(v ? this._t("cve_clean", { version: v }) : this._t("cve_clean_all"))}</p>`;
     }
-    return `${head}${product}${searched}${pick}${list}${input}${status}`;
+    return `${head}${product}${searched}${pick}${list}${search}${input}${status}`;
+  }
+
+  // Search the NVD product list by hand: words or a CPE pattern.
+  _cveSearchBlock(ci, item) {
+    const st = this._cveSearch?.ci_id === ci.ci_id ? this._cveSearch : null;
+    const query = st?.query ?? item?.searched?.[0] ?? [ci.manufacturer, ci.model].filter(Boolean).join(" ");
+    const results = st?.results
+      ? st.results.length
+        ? `<p class="sub">${esc(this._t("cve_search_found", { shown: st.results.length, total: st.total }))}</p><ul class="members">${st.results
+            .map(
+              (r) => `<li><button class="link" data-action="cve-set" data-value="${esc(r.cpe)}">${esc(r.title)}</button> <span class="sub mono">${esc(r.cpe)}</span>${
+                r.cpe === item?.cpe ? ` <span class="badge">${esc(this._t("cve_current"))}</span>` : ""
+              }</li>`,
+            )
+            .join("")}</ul>`
+        : `<p class="sub">${esc(this._t("cve_search_none"))}</p>`
+      : "";
+    return `<details class="cve-search" ${st ? "open" : ""}>
+      <summary>${esc(this._t("cve_search_title"))}</summary>
+      <p class="sub">${esc(this._t("cve_search_help"))}</p>
+      <div class="merge">
+        <input id="cve-query" value="${esc(query)}" placeholder="${esc(this._t("cve_search_placeholder"))}">
+        <button class="action" data-action="cve-search" ${st?.busy ? "disabled" : ""}>${esc(this._t(st?.busy ? "cve_search_busy" : "cve_search"))}</button>
+      </div>
+      ${st?.error ? `<div class="warn">${esc(st.error)}</div>` : ""}
+      ${results}
+    </details>`;
+  }
+
+  async _cveSearchRun(query) {
+    const ciId = this._selected;
+    query = query.trim();
+    if (!ciId || !query) return;
+    this._cveSearch = { ci_id: ciId, query, busy: true };
+    this._renderDetail();
+    try {
+      const res = await this._hass.callWS({ type: "homecmdb/cve/search", query, ci_id: ciId });
+      this._cveSearch = { ci_id: ciId, query, busy: false, results: res.results, total: res.total };
+    } catch (err) {
+      this._cveSearch = { ci_id: ciId, query, busy: false, error: err?.message || String(err) };
+    }
+    this._renderDetail();
   }
 
   _navigate(path) {
