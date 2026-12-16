@@ -75,6 +75,25 @@ For administrators, with the usual Home Assistant authentication; downloads go t
 | `GET /api/homecmdb/<manual or invoice>/<ci_id>/<name>` | Download it |
 | `POST /api/homecmdb/backup`, `GET /api/homecmdb/backup/<name>` | Upload or download a back-up |
 
+## REST API
+
+Other applications can read the CMDB over Home Assistant's own web server, with a long-lived access token of an administrator (profile page in HA, *Security*). Read-only; switch it off under *Modules* (REST API).
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://homeassistant.local:8123/api/homecmdb/v1/cis
+```
+
+| Endpoint | What |
+| --- | --- |
+| `GET /api/homecmdb/v1` | Version, counts, endpoints, and from when the change history is complete (`history_from`). |
+| `GET /api/homecmdb/v1/cis` | All items with their outgoing relations. `?since=<ISO time>` only returns items added or changed since then plus `deleted` (ids of removed items); `full: true` means the history did not reach back that far and the list is complete instead. `?class=` filters on class. |
+| `GET /api/homecmdb/v1/cis/<ci_id>` | One item, all its relations and its last 200 changes. |
+| `GET /api/homecmdb/v1/relationships` | All relations. |
+| `GET /api/homecmdb/v1/changes` | Change history, oldest first: `?since=`, `?until=`, `?ci_id=`, `?limit=` (default 1000). When more is left, pass `next` as the next `since`. |
+| `GET /api/homecmdb/v1/problems` | Open problems. |
+
+A change only counts once it has held for 10 minutes, so to sync, ask for `since` a quarter of an hour before the `generated` time of your previous call. Times without a time zone are UTC.
+
 ## Dashboard card
 
 ```yaml

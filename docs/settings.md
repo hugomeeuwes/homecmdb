@@ -47,20 +47,21 @@ Phones, tablets and watches often use a random (private) MAC address per network
 Switch parts of HomeCMDB on or off. Disk use now: …. HomeCMDB writes to disk only when something changes (at most every 30 seconds) and nothing goes to the HA database except two sensors (number of items and open problems, small numbers in the long-term statistics).
 
 • Wifi / access points: reads the device trackers of your mesh or access point integration (e.g. TP-Link Deco, UniFi, FRITZ!Box, MikroTik, Omada) to show which access point and band a device uses. No extra disk use; turn off if the trackers are wrong or you do not need it.
-• Zigbee mesh: shows through which router or coordinator each Zigbee device talks, with link quality. Reads ZHA's own topology scan; with Zigbee2MQTT it asks for a network map every 6 hours over MQTT. No extra disk use. Hue and other bridges do not share their mesh.
+• Zigbee and Z-Wave mesh: shows through which router or coordinator each Zigbee device talks, with link quality. Reads ZHA's own topology scan; with Zigbee2MQTT it asks for a network map every 6 hours over MQTT. No extra disk use. Hue and other bridges do not share their mesh. Z-Wave: the last working route Z-Wave JS knows per device.
 • Problem detection: offline, new devices, IP conflicts, updates, connections. Small file (problems); keeps your ignores and exceptions.
 • Event on new problem: fires homecmdb_problem_opened for automations. Every event is stored in the HA database (recorder) and shows in the logbook; turn off if you do not use it, or exclude the event in the recorder settings.
 • Vulnerabilities (CVE): uses the internet, off by default. Searches once a day for known vulnerabilities via the NVD (NIST), with CISA KEV and FIRST EPSS. Only product names (manufacturer/model, CPE) and CVE numbers leave your network. Cache file (cve) grows with the number of different products, usually under 1 MB.
 • Change history: records per device when the IP (IPv4), MAC, hostname, firmware, class, room, access point, switch port, relations or your own values change. Online state, signal, battery and Zigbee routes are not logged; a new value only counts once it has held for 10 minutes. Own file (changes), at most 3000 lines (a few hundred kB), written only when something changes.
 • IP overview: addresses per subnet (DHCP lease, reservation, fixed, router), free blocks and conflicts, in the panel. Calculated on request from what is already known; nothing stored, nothing scanned. Subnets are /24 unless you list others below.
 • Certificate watch: once a day (and with Check now) reads the TLS certificate of each device whose web address starts with https:// and warns before it expires. Only connects to your own devices; nothing stored.
+• REST API: lets another application read the CMDB (items, relations, changes since a date, problems) at /api/homecmdb/v1 with a long-lived access token of an administrator. Read-only; nothing stored. Turn off if you do not use it.
 
 Advice for an SD card or small SSD: leave detection on, turn off the event if you do not use it, and set the scan frequency to 5 minutes or more.
 
 | Setting | Meaning |
 | --- | --- |
 | Wifi / access points |  |
-| Zigbee mesh |  |
+| Zigbee and Z-Wave mesh |  |
 | Problem detection |  |
 | Event on new problem (for automations) |  |
 | Check vulnerabilities (CVE) |  |
@@ -68,6 +69,7 @@ Advice for an SD card or small SSD: leave detection on, turn off the event if yo
 | Keep change history |  |
 | IP overview (per subnet) |  |
 | Certificate watch (https devices) |  |
+| REST API (read-only, for other applications) | See [API](api.md#rest-api). |
 | Subnets for the IP overview (optional) | Comma-separated, e.g. 192.168.0.0/23, 10.0.0.0/16. Leave empty: every address falls in its own /24. |
 
 ## Problem rules and history
