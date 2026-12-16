@@ -41,22 +41,41 @@ def _rows(result: Any) -> list[dict[str, Any]]:
     return [r for r in result or [] if isinstance(r, dict)]
 
 
+#: Disks of a virtual machine (no SMART of their own).
+_VIRTUAL_DISK = ("qemu", "virtio", "vmware", "vbox", "virtual disk", "xen")
+
+
+def _is_virtual(disk: dict[str, Any]) -> bool:
+    text = " ".join(
+        str(disk.get(k) or "") for k in ("vendor", "model", "devicefile")
+    ).lower()
+    return any(word in text for word in _VIRTUAL_DISK)
+
+
 def parse_disks(
     disks: list[dict[str, Any]], smart: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Disks with their SMART assessment (None = no SMART, e.g. virtual)."""
-    health = {
-        str(r.get("devicefile") or r.get("canonicaldevicefile")): r.get("overallstatus")
-        for r in smart
-    }
-    health.update(
-        {str(r.get("canonicaldevicefile")): r.get("overallstatus") for r in smart}
-    )
+    health: dict[str, str | None] = {}
+    for row in smart:
+        status = row.get("overallstatus")
+        # When openmediavault cannot read SMART at all it still reports
+        # BAD_STATUS, without a temperature: that is "unknown", not bad.
+        if status == "BAD_STATUS" and row.get("temperature") in ("", None):
+            status = "UNKNOWN"
+        for key in ("devicefile", "canonicaldevicefile"):
+            if row.get(key):
+                health[str(row[key])] = status
     result = []
     for disk in disks:
         device = str(disk.get("devicefile") or disk.get("canonicaldevicefile") or "")
         if not device:
             continue
+        smart_status = health.get(device) or health.get(
+            str(disk.get("canonicaldevicefile"))
+        )
+        if _is_virtual(disk):
+            smart_status = None  # virtual disks have no real SMART data
         result.append(
             {
                 "device": disk.get("devicename") or device.rsplit("/", 1)[-1],
@@ -64,8 +83,7 @@ def parse_disks(
                 "vendor": str(disk.get("vendor") or "").strip() or None,
                 "serial": str(disk.get("serialnumber") or "").strip() or None,
                 "size": _int(disk.get("size")),
-                "smart": health.get(device)
-                or health.get(str(disk.get("canonicaldevicefile"))),
+                "smart": smart_status,
                 "system_disk": bool(disk.get("isroot")),
             }
         )
@@ -92,6 +110,51 @@ def parse_filesystems(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
     return result
+
+
+def parse_shares(
+    folders: list[dict[str, Any]],
+    smb: list[dict[str, Any]],
+    nfs: list[dict[str, Any]],
+    filesystems: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Shared folders with how they are shared (SMB, NFS) and where."""
+    labels = {
+        fs.get("mountpoint"): fs.get("label")
+        for fs in filesystems
+        if fs.get("mountpoint")
+    }
+    shares: dict[str, dict[str, Any]] = {}
+    for folder in folders:
+        name = str(folder.get("name") or "")
+        if not name:
+            continue
+        mountpoint = str(folder.get("mountpoint") or "")
+        parts = [p.strip("/") for p in (mountpoint, folder.get("reldirpath")) if p]
+        shares[str(folder.get("uuid") or name)] = {
+            "name": name,
+            "path": "/" + "/".join(p for p in parts if p) if parts else None,
+            "filesystem": labels.get(mountpoint) or mountpoint or None,
+            "comment": folder.get("comment") or None,
+            "protocols": [],
+        }
+    for row in smb:
+        share = shares.get(str(row.get("sharedfolderref")))
+        if share is None or not row.get("enable", True):
+            continue
+        share["protocols"].append("SMB")
+        share["guest"] = row.get("guest") not in (None, "no", False, 0)
+        share["read_only"] = bool(row.get("readonly"))
+    for row in nfs:
+        share = shares.get(str(row.get("sharedfolderref")))
+        if share is None:
+            continue
+        if "NFS" not in share["protocols"]:
+            share["protocols"].append("NFS")
+        clients = share.setdefault("nfs_clients", [])
+        if row.get("client"):
+            clients.append(str(row["client"]))
+    return list(shares.values())
 
 
 class OmvAdapter(DeviceAdapter):
@@ -195,6 +258,9 @@ class OmvAdapter(DeviceAdapter):
                 await self._optional(cookies, "FileSystemMgmt", "enumerateFilesystems")
             )
             upgrades = _rows(await self._optional(cookies, "Apt", "enumerateUpgraded"))
+            folders = _rows(await self._optional(cookies, "ShareMgmt", "getList", ALL))
+            smb = _rows(await self._optional(cookies, "SMB", "getShareList", ALL))
+            nfs = _rows(await self._optional(cookies, "NFS", "getShareList", ALL))
         finally:
             try:
                 await self._call(cookies, "Session", "logout")
@@ -224,5 +290,6 @@ class OmvAdapter(DeviceAdapter):
             firmware=version,
             disks=parse_disks(disks, smart),
             filesystems=parse_filesystems(filesystems),
+            shares=parse_shares(folders, smb, nfs, parse_filesystems(filesystems)),
             updates=updates,
         )

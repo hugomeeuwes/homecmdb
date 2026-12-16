@@ -791,7 +791,7 @@ class ProblemManager:
                     )
                 )
             smart = ci.storage.get("smart")
-            if smart and smart != "GOOD":
+            if smart and smart not in ("GOOD", "UNKNOWN"):
                 problems.append(
                     Problem(
                         key=f"{RULE_STORAGE}:{ci.ci_id}:smart",

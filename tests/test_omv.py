@@ -34,10 +34,31 @@ ANSWERS = {
             "size": "4000787030016",
             "isroot": False,
         },
+        {
+            "devicename": "sdb",
+            "devicefile": "/dev/sdb",
+            "model": "QEMU HARDDISK",
+            "vendor": "QEMU",
+            "serialnumber": "drive-scsi0",
+            "size": "34359738368",
+            "isroot": True,
+        },
     ],
     ("Smart", "getList"): {
         "total": 1,
-        "data": [{"canonicaldevicefile": "/dev/sda", "overallstatus": "BAD_SECTOR"}],
+        "data": [
+            {
+                "canonicaldevicefile": "/dev/sda",
+                "overallstatus": "BAD_SECTOR",
+                "temperature": 38,
+            },
+            # SMART unreadable (virtual disk): BAD_STATUS without temperature.
+            {
+                "devicefile": "/dev/sdb",
+                "overallstatus": "BAD_STATUS",
+                "temperature": "",
+            },
+        ],
     },
     ("FileSystemMgmt", "enumerateFilesystems"): [
         {
@@ -52,6 +73,28 @@ ANSWERS = {
         },
         {"devicename": "sdb1", "label": "usb", "mounted": False},
     ],
+    ("ShareMgmt", "getList"): {
+        "total": 1,
+        "data": [
+            {
+                "uuid": "sf1",
+                "name": "photos",
+                "reldirpath": "photos/",
+                "mountpoint": "/srv/dev-disk-by-uuid-1",
+                "comment": "",
+            }
+        ],
+    },
+    ("SMB", "getShareList"): {
+        "total": 1,
+        "data": [
+            {"sharedfolderref": "sf1", "enable": True, "guest": "no", "readonly": False}
+        ],
+    },
+    ("NFS", "getShareList"): {
+        "total": 1,
+        "data": [{"sharedfolderref": "sf1", "client": "192.168.100.0/24"}],
+    },
     ("Apt", "enumerateUpgraded"): [
         {"name": "openmediavault", "oldversion": "7.4.17-1", "version": "7.4.18-1"},
         {"name": "docker-ce", "oldversion": "27.3.1", "version": "27.4.0"},
@@ -111,12 +154,28 @@ async def test_omv_storage(
     assert disk.storage["smart"] == "BAD_SECTOR"
     rels = {(r.from_ci, r.type, r.to_ci) for r in inv.relationships}
     assert (disk.ci_id, "part_of", nas.ci_id) in rels
+    vdisk = next(c for c in inv.cis.values() if c.serial_number == "drive-scsi0")
+    assert "smart" not in vdisk.storage
     assert calls[-1] == ("Session", "logout")
+    share = next(c for c in inv.cis.values() if c.name == "photos (omv)")
+    assert share.ci_class == "service"
+    assert share.storage["share"] == {
+        "name": "photos",
+        "path": "/srv/dev-disk-by-uuid-1/photos",
+        "filesystem": "data",
+        "comment": None,
+        "protocols": ["SMB", "NFS"],
+        "guest": False,
+        "read_only": False,
+        "nfs_clients": ["192.168.100.0/24"],
+    }
+    assert (share.ci_id, "runs_on", nas.ci_id) in rels
 
     inv.problems.async_evaluate()
     found = {(p.rule, p.ci_ids[0]): p for p in inv.problems.problems.values()}
     assert found[("storage_problem", nas.ci_id)].severity == "error"
     assert found[("storage_problem", disk.ci_id)].details["name"] == "SMART: BAD_SECTOR"
+    assert ("storage_problem", vdisk.ci_id) not in found
     update = found[("update_available", nas.ci_id)]
     assert update.details["count"] == 2
     assert update.details["packages"] == ["openmediavault", "docker-ce"]

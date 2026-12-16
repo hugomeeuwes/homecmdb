@@ -151,6 +151,7 @@ CONNECTION_RECORD_KEYS = (
     "pci",
     "pve_nic",
     "omv_disk",
+    "omv_share",
     "docker_machine",
     "docker_engine",
     "docker_container",
