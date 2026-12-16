@@ -622,6 +622,11 @@ async def test_investigate_with_and_without_ai(
     )
     hass.states.async_set("ai_task.claude", "unknown", {"friendly_name": "Claude"})
     hass.states.async_set("conversation.home_assistant", "unknown")
+    # Google Assistant SDK is not a language model: it rejects long questions.
+    er.async_get(hass).async_get_or_create(
+        "conversation", "google_assistant_sdk", "gassist", suggested_object_id="gassist"
+    )
+    hass.states.async_set("conversation.gassist", "unknown")
     await client.send_json_auto_id({"type": "homecmdb/ai/agents"})
     agents = (await client.receive_json())["result"]["agents"]
     assert [a["entity_id"] for a in agents] == ["ai_task.claude"]

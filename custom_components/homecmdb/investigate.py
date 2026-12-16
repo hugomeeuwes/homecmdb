@@ -27,6 +27,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # The built-in Home Assistant agent understands commands, not questions.
 _SKIP_AGENTS = frozenset({"conversation.home_assistant"})
+# Conversation agents that are not language models: they only take short
+# voice-style commands and reject a problem description ("text_query too long").
+_SKIP_PLATFORMS = frozenset({"google_assistant_sdk"})
 MAX_BRIEF = 6000  # characters
 
 RUNBOOKS: dict[str, dict[str, list[str]]] = {
@@ -118,9 +121,13 @@ def runbook(rule: str, language: str) -> list[str]:
 def ai_agents(hass: HomeAssistant) -> list[dict[str, str]]:
     """AI Task entities first, then conversation agents (not the built-in)."""
     agents: list[dict[str, str]] = []
+    registry = er.async_get(hass)
     for domain in ("ai_task", "conversation"):
         for state in hass.states.async_all(domain):
             if state.entity_id in _SKIP_AGENTS:
+                continue
+            entry = registry.async_get(state.entity_id)
+            if entry is not None and entry.platform in _SKIP_PLATFORMS:
                 continue
             agents.append(
                 {

@@ -122,6 +122,7 @@ from .proxmox import (
     url_host,
 )
 from .reconcile import NEAR_MAC_DISTANCE, Fragment, pair, reconcile
+from .registry import all_devices
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
 _LOGGER = logging.getLogger(__name__)
@@ -612,7 +613,7 @@ class InventoryManager(ConnectionMergeMixin):
         parts: dict[str, _Part] = {}
         self._thread_entities = {}
 
-        for device in dev_reg.devices.values():
+        for device in all_devices(dev_reg):
             domains = self._device_domains(device)
             if domains and set(domains) <= excluded:
                 continue

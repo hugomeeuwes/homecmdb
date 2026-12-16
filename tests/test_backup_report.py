@@ -179,6 +179,8 @@ async def test_backup_and_restore(
     with zipfile.ZipFile(backup_dir(hass) / name) as zf:
         names = set(zf.namelist())
         options = json.loads(zf.read("options.json"))
+        manifest = json.loads(zf.read("manifest.json"))
+    assert manifest["version"] not in (None, "", "?")
     assert "storage/homecmdb.report" in names
     assert "storage/other.integration" not in names
     assert "files/manuals/ci1/manual.pdf" in names
