@@ -47,6 +47,8 @@ class RouterInfo:
     firmware: str | None = None
     mac: str | None = None
     configuration_url: str | None = None
+    # Firmware update waiting on the router (None = cannot tell).
+    update_available: bool | None = None
 
 
 @dataclass(slots=True)
