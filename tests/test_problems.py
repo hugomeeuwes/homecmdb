@@ -509,3 +509,79 @@ async def test_sleepy_devices_and_learned_outages(
     manager.problems.async_evaluate()
     problem = manager.problems.problems[f"offline:{door.ci_id}"]
     assert problem.details["sleepy"] and problem.details["grace_minutes"] == 720
+
+
+async def test_schedules_and_maintenance(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, hass_ws_client
+) -> None:
+    """Exceptions on a schedule or entity state; maintenance holds problems back."""
+    from custom_components.homecmdb.problems import window_active
+
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    # Monday 2026-12-14 23:30 local: inside 22:00-06:00 on Mondays.
+    monday_night = dt_util.parse_datetime("2026-12-14T22:30:00+00:00")
+    tuesday_early = dt_util.parse_datetime("2026-12-15T04:00:00+00:00")  # 05:00
+    tuesday_day = dt_util.parse_datetime("2026-12-15T11:00:00+00:00")
+    night = {"days": [0], "from": "22:00", "to": "06:00"}
+    assert window_active(night, monday_night)
+    assert window_active(night, tuesday_early)  # started on Monday
+    assert not window_active(night, tuesday_day)
+    assert not window_active(
+        {"days": [1], "from": "22:00", "to": "06:00"}, tuesday_early
+    )
+
+    manager = await _setup(hass)
+    _esp_device(hass, MAC_A)
+    manager.async_rebuild()
+    online = _snapshot(NetworkClient(MAC_A, ["192.168.1.2"], online=True))
+    offline = _snapshot(NetworkClient(MAC_A, ["192.168.1.2"]))
+    manager.async_set_network(online)
+    client = await hass_ws_client(hass)
+
+    # Maintenance now for an hour: a device going offline is held back.
+    await client.send_json_auto_id(
+        {
+            "type": "homecmdb/problems/maintenance/add",
+            "name": "Router update",
+            "start": (dt_util.utcnow() - timedelta(minutes=1)).isoformat(),
+            "end": (dt_util.utcnow() + timedelta(hours=1)).isoformat(),
+        }
+    )
+    assert (await client.receive_json())["success"]
+    events = async_capture_events(hass, EVENT_PROBLEM_OPENED)
+    manager.async_set_network(offline)
+    freezer.tick(timedelta(minutes=20))
+    manager.problems.async_evaluate()
+    (problem,) = manager.problems.problems.values()
+    assert problem.status == "maintenance" and problem.reason == "Router update"
+    assert manager.problems.open_count == 0 and not events
+
+    # After the window it opens (and the event fires).
+    freezer.tick(timedelta(hours=1))
+    manager.problems.async_evaluate()
+    await hass.async_block_till_done()
+    (problem,) = manager.problems.problems.values()
+    assert problem.status == "open" and len(events) == 1
+    assert manager.problems.maintenance == []  # expired windows go
+
+    # An exception that only holds while a helper is on.
+    hass.states.async_set("input_boolean.vakantie", "off")
+    await client.send_json_auto_id(
+        {
+            "type": "homecmdb/problems/ignore",
+            "key": problem.key,
+            "scope": "exception",
+            "entity_id": "input_boolean.vakantie",
+            "state": "on",
+        }
+    )
+    assert (await client.receive_json())["success"]
+    assert manager.problems.problems[problem.key].status == "open"
+    hass.states.async_set("input_boolean.vakantie", "on")
+    manager.problems.async_evaluate()
+    assert manager.problems.problems[problem.key].status == "exception"
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/maintenance/add", "from": "25:00", "to": "01:00"}
+    )
+    assert not (await client.receive_json())["success"]

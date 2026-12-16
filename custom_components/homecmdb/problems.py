@@ -42,6 +42,7 @@ offered version changes. All carry a reason. Problems themselves are recalculate
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -153,6 +154,7 @@ SEVERITY_ERROR = "error"
 STATUS_OPEN = "open"
 STATUS_IGNORED = "ignored"  # ignored once
 STATUS_EXCEPTION = "exception"  # covered by an exception rule
+STATUS_MAINTENANCE = "maintenance"  # started during a maintenance window
 
 SCOPE_ONCE = "once"
 SCOPE_EXCEPTION = "exception"
@@ -204,6 +206,8 @@ class ProblemManager:
         # Problem key -> {"reason", "at"}; dropped once the problem is gone.
         self._acks: dict[str, dict[str, Any]] = {}
         self.exceptions: list[dict[str, Any]] = []
+        # Maintenance windows: problems starting inside one are held back.
+        self.maintenance: list[dict[str, Any]] = []
         # Devices only new after this moment count as new (no flood on install).
         self._baseline: str = ""
         # When a Home Assistant device was first seen fully unavailable.
@@ -251,6 +255,7 @@ class ProblemManager:
         stored = await self._store.async_load() or {}
         self._acks = stored.get("acks", {})
         self.exceptions = stored.get("exceptions", [])
+        self.maintenance = stored.get("maintenance", [])
         self._learned = {
             k: v
             for k, v in stored.get("learned_outages", {}).items()
@@ -331,8 +336,25 @@ class ProblemManager:
             problem.priority = prioritise(problem, cis, dependents)
 
         self._drop_expired_exceptions(now)
+        self._drop_expired_maintenance(now)
+        windows = [w for w in self.maintenance if window_active(w, now)]
         for problem in found.values():
-            self._apply_ignores(problem)
+            self._apply_ignores(problem, now)
+            # A problem that starts during maintenance is expected: it is
+            # held back until the window ends (then it opens if still there).
+            old = self.problems.get(problem.key)
+            if (
+                problem.status == STATUS_OPEN
+                and (old is None or old.status == STATUS_MAINTENANCE)
+                and any(
+                    not w.get("ci_ids") or set(w["ci_ids"]) & set(problem.ci_ids)
+                    for w in windows
+                )
+            ):
+                problem.status = STATUS_MAINTENANCE
+                problem.reason = next(
+                    (w.get("name") for w in windows if w.get("name")), None
+                )
 
         # Ignoring once lasts until the problem has gone away. Ignoring an
         # update lasts until another version is offered (an update entity
@@ -347,7 +369,10 @@ class ProblemManager:
 
         for key, problem in found.items():
             if (
-                key not in self.problems
+                (
+                    key not in self.problems
+                    or self.problems[key].status == STATUS_MAINTENANCE
+                )
                 and problem.status == STATUS_OPEN
                 and problem.rule not in ADVICE_RULES
                 and options.get(CONF_PROBLEM_EVENTS, True)
@@ -373,7 +398,7 @@ class ProblemManager:
                         "since": p.since,
                     }
                     for key, p in found.items()
-                    if p.rule not in ADVICE_RULES
+                    if p.rule not in ADVICE_RULES and p.status != STATUS_MAINTENANCE
                 },
                 now,
             )
@@ -967,9 +992,13 @@ class ProblemManager:
 
     # --- Ignoring ----------------------------------------------------------
 
-    def _apply_ignores(self, problem: Problem) -> None:
+    def _apply_ignores(self, problem: Problem, now: datetime) -> None:
         for exc in self.exceptions:
-            if exc["rule"] == problem.rule and exc["ci_id"] in problem.ci_ids:
+            if (
+                exc["rule"] == problem.rule
+                and exc["ci_id"] in problem.ci_ids
+                and self._exception_applies(exc, now)
+            ):
                 problem.status = STATUS_EXCEPTION
                 problem.reason = exc.get("reason")
                 problem.exception_id = exc["id"]
@@ -980,6 +1009,52 @@ class ProblemManager:
         ):
             problem.status = STATUS_IGNORED
             problem.reason = ack.get("reason")
+
+    def _exception_applies(self, exc: dict[str, Any], now: datetime) -> bool:
+        """An exception holds always, or only on its schedule / entity state."""
+        if (exc.get("days") or exc.get("from") or exc.get("to")) and not window_active(
+            {k: exc.get(k) for k in ("days", "from", "to")}, now
+        ):
+            return False
+        if entity_id := exc.get("entity_id"):
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state != str(exc.get("state", "on")):
+                return False
+        return True
+
+    def _drop_expired_maintenance(self, now: datetime) -> None:
+        keep = [
+            w
+            for w in self.maintenance
+            if not w.get("end")
+            or (end := dt_util.parse_datetime(w["end"])) is None
+            or end > now
+        ]
+        if len(keep) != len(self.maintenance):
+            self.maintenance = keep
+            self._save()
+
+    @callback
+    def async_add_maintenance(self, window: dict[str, Any]) -> dict[str, Any]:
+        """Add a maintenance window: once (start-end) and/or weekly (days, times)."""
+        clean = validate_window(window)
+        clean["id"] = ulid_util.ulid_now()
+        clean["name"] = str(window.get("name") or "").strip()[:100]
+        clean["ci_ids"] = [str(c) for c in window.get("ci_ids") or []]
+        self.maintenance.append(clean)
+        self._save()
+        self.async_evaluate()
+        return {"id": clean["id"]}
+
+    @callback
+    def async_delete_maintenance(self, window_id: str) -> None:
+        """Remove a maintenance window."""
+        keep = [w for w in self.maintenance if w["id"] != window_id]
+        if len(keep) == len(self.maintenance):
+            raise ValueError(f"Unknown maintenance window {window_id}")
+        self.maintenance = keep
+        self._save()
+        self.async_evaluate()
 
     def _drop_expired_exceptions(self, now: datetime) -> None:
         keep = [
@@ -1001,8 +1076,14 @@ class ProblemManager:
         reason: str = "",
         ci_id: str | None = None,
         until: str | None = None,
+        conditions: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Ignore a problem once, or add an exception for its CI and rule."""
+        """Ignore a problem once, or add an exception for its CI and rule.
+
+        ``conditions`` (exceptions only): ``days`` (0 = Monday), ``from`` and
+        ``to`` ("HH:MM", local time) for a schedule; ``entity_id`` and
+        ``state`` to hold only while that entity has that state.
+        """
         problem = self.problems.get(key)
         if problem is None:
             raise ValueError(f"Unknown problem {key}")
@@ -1036,6 +1117,7 @@ class ProblemManager:
                 "reason": reason,
                 "created": dt_util.utcnow().isoformat(),
                 "until": until,
+                **validate_conditions(conditions or {}),
             }
             self.exceptions.append(exc)
             result = {"exception_id": exc["id"]}
@@ -1075,6 +1157,10 @@ class ProblemManager:
         return {
             "problems": [p.as_dict() for p in self.problems.values()],
             "exceptions": self.exceptions,
+            "maintenance": self.maintenance,
+            "maintenance_active": any(
+                window_active(w, dt_util.utcnow()) for w in self.maintenance
+            ),
             "batteries": self.batteries,
             "battery_threshold": self.battery_threshold,
             "warranty_days": self.warranty_days,
@@ -1090,8 +1176,87 @@ class ProblemManager:
             "baseline": self._baseline,
             "acks": self._acks,
             "exceptions": self.exceptions,
+            "maintenance": self.maintenance,
             "learned_outages": self._learned,
         }
+
+
+# --- Schedules and maintenance windows ----------------------------------------
+
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _minutes(value: str) -> int:
+    hours, minutes = value.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def validate_conditions(conditions: dict[str, Any]) -> dict[str, Any]:
+    """Clean schedule (days, from, to) and entity-state conditions."""
+    out: dict[str, Any] = {}
+    days = conditions.get("days")
+    if days:
+        days = sorted({int(d) for d in days})
+        if any(d < 0 or d > 6 for d in days):
+            raise ValueError("Days are 0 (Monday) to 6 (Sunday)")
+        out["days"] = days
+    for key in ("from", "to"):
+        if value := conditions.get(key):
+            if not _TIME_RE.match(str(value)):
+                raise ValueError(f"Invalid time {value}")
+            out[key] = str(value)
+    if ("from" in out) != ("to" in out):
+        raise ValueError("Give both a start and an end time")
+    if entity_id := str(conditions.get("entity_id") or "").strip():
+        if not re.match(r"^[a-z_]+\.[a-z0-9_]+$", entity_id):
+            raise ValueError(f"Invalid entity {entity_id}")
+        out["entity_id"] = entity_id
+        out["state"] = str(conditions.get("state") or "on").strip()
+    return out
+
+
+def validate_window(window: dict[str, Any]) -> dict[str, Any]:
+    """A maintenance window: start/end (once) and/or days/from/to (weekly)."""
+    out = validate_conditions({k: window.get(k) for k in ("days", "from", "to")})
+    for key in ("start", "end"):
+        if value := window.get(key):
+            parsed = dt_util.parse_datetime(str(value))
+            if parsed is None:
+                raise ValueError(f"Invalid date and time {value}")
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+            out[key] = dt_util.as_utc(parsed).isoformat()
+    if "start" in out and "end" in out and out["end"] <= out["start"]:
+        raise ValueError("The end must be after the start")
+    if not ({"start", "end", "days", "from"} & out.keys()):
+        raise ValueError("Give a period or a weekly schedule")
+    return out
+
+
+def window_active(window: dict[str, Any], now: datetime) -> bool:
+    """Whether a schedule / maintenance window covers this moment.
+
+    start/end bound it once; days and from/to (local time) repeat weekly. A
+    from later than to runs past midnight (22:00-06:00); its days are the
+    days it starts on.
+    """
+    start = dt_util.parse_datetime(window.get("start") or "")
+    end = dt_util.parse_datetime(window.get("end") or "")
+    if (start and now < start) or (end and now >= end):
+        return False
+    local = dt_util.as_local(now)
+    days = window.get("days")
+    if window.get("from") and window.get("to"):
+        begin, finish = _minutes(window["from"]), _minutes(window["to"])
+        minute = local.hour * 60 + local.minute
+        if begin <= finish:
+            inside, day = begin <= minute < finish, local.weekday()
+        elif minute >= begin:
+            inside, day = True, local.weekday()
+        else:
+            inside, day = minute < finish, (local.weekday() - 1) % 7
+        return inside and (not days or day in days)
+    return not days or local.weekday() in days
 
 
 # --- Priority ----------------------------------------------------------------

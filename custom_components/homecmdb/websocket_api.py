@@ -54,6 +54,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_ignore_problem)
     websocket_api.async_register_command(hass, ws_unignore_problem)
     websocket_api.async_register_command(hass, ws_delete_exception)
+    websocket_api.async_register_command(hass, ws_add_maintenance)
+    websocket_api.async_register_command(hass, ws_delete_maintenance)
     websocket_api.async_register_command(hass, ws_export)
     websocket_api.async_register_command(hass, ws_add_manual)
     websocket_api.async_register_command(hass, ws_remove_manual)
@@ -310,6 +312,12 @@ def ws_problem_history(
         vol.Optional("reason", default=""): str,
         vol.Optional("ci_id"): str,
         vol.Optional("until"): vol.Any(str, None),
+        # Exceptions only: a weekly schedule and/or an entity state.
+        vol.Optional("days"): [vol.All(int, vol.Range(min=0, max=6))],
+        vol.Optional("from"): str,
+        vol.Optional("to"): str,
+        vol.Optional("entity_id"): str,
+        vol.Optional("state"): str,
     }
 )
 @websocket_api.require_admin
@@ -328,7 +336,51 @@ def ws_ignore_problem(
             msg["reason"],
             ci_id=msg.get("ci_id"),
             until=msg.get("until") or None,
+            conditions={
+                k: msg[k]
+                for k in ("days", "from", "to", "entity_id", "state")
+                if msg.get(k) not in (None, "", [])
+            },
         ),
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/problems/maintenance/add",
+        vol.Optional("name", default=""): str,
+        vol.Optional("start"): str,
+        vol.Optional("end"): str,
+        vol.Optional("days"): [vol.All(int, vol.Range(min=0, max=6))],
+        vol.Optional("from"): str,
+        vol.Optional("to"): str,
+        vol.Optional("ci_ids"): [str],
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_add_maintenance(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add a maintenance window (once and/or weekly)."""
+    window = {k: v for k, v in msg.items() if k not in ("type", "id")}
+    _run_problems(hass, connection, msg, lambda p: p.async_add_maintenance(window))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/problems/maintenance/delete",
+        vol.Required("window_id"): str,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_delete_maintenance(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Remove a maintenance window."""
+    _run_problems(
+        hass, connection, msg, lambda p: p.async_delete_maintenance(msg["window_id"])
     )
 
 
