@@ -25,6 +25,8 @@ KIND_HYPERVISOR = "hypervisor"
 KIND_SWITCH = "switch"
 #: A source of neighbours (MAC + IPv4/IPv6 addresses), like a DNS server.
 KIND_NEIGHBORS = "neighbors"
+#: Container engines (Docker) and their containers.
+KIND_CONTAINERS = "containers"
 
 
 @dataclass(slots=True)
@@ -92,6 +94,36 @@ class Node:
 
 
 @dataclass(slots=True)
+class DockerHost:
+    """One Docker engine (a Portainer environment or the host itself)."""
+
+    key: str  # stable id within the connection
+    name: str  # hostname the engine reports
+    address: str | None = None  # IP / hostname of the machine
+    engine_version: str | None = None
+    os: str | None = None
+    online: bool | None = None
+
+
+@dataclass(slots=True)
+class Container:
+    """One container."""
+
+    name: str
+    host: str  # DockerHost.key
+    image: str | None = None  # repository without tag
+    tag: str | None = None
+    version: str | None = None  # image version label, else the tag
+    running: bool | None = None
+    state: str | None = None  # running, exited, ...
+    project: str | None = None  # Compose project / stack
+    ports: list[int] = field(default_factory=list)  # published ports
+    macs: list[str] = field(default_factory=list)  # own MACs (macvlan)
+    ips: list[str] = field(default_factory=list)
+    network_mode: str | None = None
+
+
+@dataclass(slots=True)
 class DeviceData:
     """What one poll of a connection returned."""
 
@@ -108,6 +140,9 @@ class DeviceData:
     guests: list[Guest] = field(default_factory=list)
     # Neighbours per MAC (KIND_NEIGHBORS), merged like router clients.
     clients: dict[str, NetworkClient] = field(default_factory=dict)
+    # Container engines and their containers (KIND_CONTAINERS).
+    docker_hosts: list[DockerHost] = field(default_factory=list)
+    containers: list[Container] = field(default_factory=list)
     # Rights the credentials have but HomeCMDB does not need.
     excess_privileges: list[str] = field(default_factory=list)
 

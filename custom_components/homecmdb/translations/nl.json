@@ -240,6 +240,29 @@
           "report_hour": "Uur van het rapport",
           "report_notify": "Rapport ook als melding tonen"
         }
+      },
+      "connection_docker": {
+        "title": "Docker-host",
+        "description": "HomeCMDB leest de Docker Engine API van één host: de containers (image, versie, status, gepubliceerde poorten, Compose-project) en de Docker-versie. Zet nooit de Docker-socket zelf open op het netwerk (dat geeft volledige controle over de machine). Gebruik een proxy met alleen leesrechten, bijvoorbeeld tecnativa/docker-socket-proxy met CONTAINERS=1 en INFO=1 (schrijven blijft uit), en vul het adres daarvan in, meestal poort 2375 van die host. Staat schrijven toch open, dan meldt HomeCMDB dat als probleem.",
+        "data": {
+          "url": "Adres van de Docker-API (proxy)",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.10:2375"
+        }
+      },
+      "connection_portainer": {
+        "title": "Portainer",
+        "description": "HomeCMDB leest alle Docker-omgevingen in Portainer (containers, image, versie, status, gepubliceerde poorten, stacks). Maak een toegangstoken aan onder My account, Access tokens. Gebruik een gebruiker met zo min mogelijk rechten; een beheerdersaccount wordt als probleem gemeld.",
+        "data": {
+          "url": "Adres",
+          "api_key": "Toegangstoken",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.10:9443"
+        }
       }
     },
     "error": {
@@ -307,7 +330,9 @@
         "proxmox": "Proxmox VE (API-token, alleen lezen)",
         "tplink_easy_smart": "TP-Link Easy Smart-switch (TL-SG108E, ...)",
         "pihole": "Pi-hole 6 (netwerktabel, ook IPv6)",
-        "snmp_switch": "Managed switch via SNMP (v2c/v3)"
+        "snmp_switch": "Managed switch via SNMP (v2c/v3)",
+        "docker": "Docker-host (Engine-API via proxy met leesrechten)",
+        "portainer": "Portainer (alle Docker-omgevingen)"
       }
     },
     "rules": {

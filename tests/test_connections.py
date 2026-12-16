@@ -104,6 +104,10 @@ def _mock_router(aioclient_mock: AiohttpClientMocker) -> None:
         "/api/dhcpv4/leases/search_lease",
         "/api/dhcpv4/leases/searchLease",
         "/api/dnsmasq/leases/search",
+        "/api/unbound/settings/search_host_override",
+        "/api/unbound/settings/searchHostOverride",
+        "/api/dnsmasq/settings/search_host",
+        "/api/dnsmasq/settings/searchHost",
     ):
         aioclient_mock.get(f"{ROUTER_URL}{path}", status=404)
     aioclient_mock.get(
@@ -374,6 +378,10 @@ async def test_router_privilege_test(
         "/api/firewall/filter/searchRule",
         "/api/core/system/status",
         "/api/dnsmasq/leases/search",
+        "/api/unbound/settings/search_host_override",
+        "/api/unbound/settings/searchHostOverride",
+        "/api/dnsmasq/settings/search_host",
+        "/api/dnsmasq/settings/searchHost",
     ):
         aioclient_mock.get(f"{ROUTER_URL}{path}", status=403)
     aioclient_mock.get(f"{ROUTER_URL}/api/dhcpv4/leases/search_lease", status=404)

@@ -14,6 +14,7 @@ from .base import (
     normalize_mac,
 )
 from .devices import DeviceAdapter, DeviceData
+from .docker import DockerAdapter, PortainerAdapter
 from .easy_smart import EasySmartSwitchAdapter
 from .openwrt import OpenWrtAdapter
 from .opnsense import OPNsenseAdapter
@@ -31,6 +32,8 @@ CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     EasySmartSwitchAdapter.adapter_type: EasySmartSwitchAdapter,
     PiHoleAdapter.adapter_type: PiHoleAdapter,
     SnmpSwitchAdapter.adapter_type: SnmpSwitchAdapter,
+    DockerAdapter.adapter_type: DockerAdapter,
+    PortainerAdapter.adapter_type: PortainerAdapter,
 }
 
 __all__ = [

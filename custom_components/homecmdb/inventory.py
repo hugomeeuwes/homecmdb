@@ -150,6 +150,10 @@ CONNECTION_RECORD_KEYS = (
     "pve_guest",
     "pci",
     "pve_nic",
+    "docker_machine",
+    "docker_engine",
+    "docker_container",
+    "docker_stack",
 )
 
 # Life cycle fields: only ever entered by hand (no source supplies them).

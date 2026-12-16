@@ -129,6 +129,14 @@ For Pi-hole 6 or newer. HomeCMDB reads the network table (devices that ask Pi-ho
 
 With a router connection the router decides whether a device is online; Pi-hole only adds addresses (such as IPv6) and devices the router does not show.
 
+### Connection: Docker host
+
+The Docker Engine API of one host, through a read-only proxy (for example `tecnativa/docker-socket-proxy` with `CONTAINERS=1` and `INFO=1`). Address: `host:2375` (http when no scheme is given). Each container becomes a CI that runs on *Docker (<host>)*, which runs on the machine with that address (the CI with that IP, host name or web address, else one is made). Containers of one Compose project are part of an application CI with the project's name. A CI whose web address is that machine with a port a container publishes (for example an app's Home Assistant integration) runs on that container. Containers on a macvlan network with their own MAC are linked to what the network sees under that MAC.
+
+### Connection: Portainer
+
+Address (`host:9443`, https when no scheme is given) and an access token. Same result as a Docker host connection, for every Docker environment in Portainer; environments on the Docker socket run on the Portainer machine, agents on the agent's address. Portainer itself becomes an application CI.
+
 ## Defaults
 
 Units: `interval` in seconds, `*_grace` in minutes, `*_days` in days, `battery_threshold` in %, `report_day` 0 = Monday.

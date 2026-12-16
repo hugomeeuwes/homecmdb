@@ -18,6 +18,12 @@ Generic per kind of device, never per network:
   router data; the application itself is the CI whose web interface is at
   the connection's address (e.g. from its HA integration), else one is made.
   It gets that address and runs on the machine with that address.
+* Containers (Docker, Portainer): ``container -> runs_on -> Docker engine
+  -> runs_on -> machine`` (the CI with the engine's address, else one is
+  made). Containers of one Compose project / stack are ``part_of`` one
+  application CI. A CI whose web address is the machine's address and a
+  port a container publishes runs on that container; network items with a
+  container's own MAC (macvlan) too.
 """
 
 from __future__ import annotations
@@ -25,8 +31,10 @@ from __future__ import annotations
 import ipaddress
 from dataclasses import asdict
 from typing import Any
+from urllib.parse import urlparse
 
 from .adapters.devices import (
+    KIND_CONTAINERS,
     KIND_HYPERVISOR,
     KIND_NEIGHBORS,
     KIND_SWITCH,
@@ -57,6 +65,21 @@ from .proxmox import DOMAIN_PROXMOX, host_matches, same_name, url_host
 
 # Fields a connection may fill in (never over a manual value).
 _IDENTITY = ("manufacturer", "model", "firmware", "hardware_version")
+
+
+_SOFTWARE_CLASSES = (CLASS_APPLICATION, CLASS_CONTAINER)
+
+
+def _url_address(url: str) -> tuple[str, int] | None:
+    """(host, port) of a URL, with the scheme's default port."""
+    try:
+        parsed = urlparse(url)
+        port = parsed.port or {"http": 80, "https": 443}.get(parsed.scheme)
+    except ValueError:
+        return None
+    if not parsed.hostname or port is None:
+        return None
+    return parsed.hostname.lower(), port
 
 
 def _ip_only(address: str | None) -> str | None:
@@ -95,6 +118,8 @@ class ConnectionMergeMixin:
                 self._merge_hypervisor(conn_id, data, now)
             elif data.kind == KIND_NEIGHBORS:
                 self._merge_application(conn_id, data, now)
+            elif data.kind == KIND_CONTAINERS:
+                self._merge_containers(conn_id, data, now)
         if switches:
             self._place_on_switch_ports(switches)
 
@@ -217,7 +242,11 @@ class ConnectionMergeMixin:
         else:
             for key in _IDENTITY:
                 val = getattr(data, key)
-                if val and not getattr(app, key) and app.sources.get(key) != SOURCE_MANUAL:
+                if (
+                    val
+                    and not getattr(app, key)
+                    and app.sources.get(key) != SOURCE_MANUAL
+                ):
                     setattr(app, key, val)
                     app.sources[key] = SOURCE_CONNECTION
             if ip and ip not in app.ip_addresses:
@@ -232,6 +261,176 @@ class ConnectionMergeMixin:
         self.relationships.append(
             Relationship(app.ci_id, machine.ci_id, REL_RUNS_ON, SOURCE_CONNECTION)
         )
+
+    # --- Containers ---------------------------------------------------------
+
+    def _merge_containers(self, conn_id: str, data: DeviceData, now: str) -> None:
+        """Docker engines, their containers and Compose projects."""
+        adapter_type = self.connections[conn_id].adapter.adapter_type
+        runs_on = {
+            r.from_ci: r.to_ci for r in self.relationships if r.type == REL_RUNS_ON
+        }
+        software = {
+            c.ci_id
+            for c in self.cis.values()
+            if c.ci_class in _SOFTWARE_CLASSES or c.connection == adapter_type
+        }
+        ha_containers = [
+            c
+            for c in self.cis.values()
+            if c.present_in_ha and c.ci_class == CLASS_CONTAINER
+        ]
+        engines: dict[str, ConfigurationItem] = {}
+        machines: dict[str, ConfigurationItem] = {}
+        for host in data.docker_hosts:
+            # Web interfaces at a published port are apps in containers,
+            # not the machine itself.
+            published = {
+                (str(host.address).lower(), port)
+                for item in data.containers
+                if item.host == host.key
+                for port in item.ports
+            }
+            in_container = {
+                c.ci_id
+                for c in self.cis.values()
+                if c.configuration_url
+                and _url_address(c.configuration_url) in published
+            }
+            machine = (
+                self._find_device_ci(
+                    host.address, None, exclude=software | in_container
+                )
+                if host.address
+                else None
+            ) or self._record_ci(
+                "docker_machine",
+                f"{conn_id}/{host.key}",
+                {"name": host.name, "ci_class": CLASS_HARDWARE},
+                now,
+                ip_addresses=[ip] if (ip := _ip_only(host.address)) else [],
+            )
+            engine = self._record_ci(
+                "docker_engine",
+                f"{conn_id}/{host.key}",
+                {
+                    "name": f"Docker ({host.name})",
+                    "ci_class": CLASS_APPLICATION,
+                    "manufacturer": "Docker",
+                    "model": "Docker Engine",
+                    "firmware": host.engine_version,
+                },
+                now,
+                online=host.online,
+                container={"os": host.os} if host.os else {},
+            )
+            engine.connection = adapter_type
+            engines[host.key] = engine
+            machines[host.key] = machine
+            if runs_on.get(engine.ci_id) != machine.ci_id:
+                self._set_runs_on(engine.ci_id, machine.ci_id, runs_on)
+
+        if adapter_type == "portainer":
+            # Portainer itself: an application at the connection's address,
+            # running on the machine there (made above when unknown).
+            self._merge_application(conn_id, data, now)
+            runs_on = {
+                r.from_ci: r.to_ci for r in self.relationships if r.type == REL_RUNS_ON
+            }
+
+        stacks: dict[tuple[str, str], ConfigurationItem] = {}
+        by_port: dict[tuple[str, int], ConfigurationItem] = {}
+        for item in data.containers:
+            engine = engines.get(item.host)
+            if engine is None:
+                continue
+            values: dict[str, Any] = {
+                "name": item.name,
+                "ci_class": CLASS_CONTAINER,
+                "model": item.image,
+                "firmware": item.version,
+            }
+            ci = next((c for c in ha_containers if same_name(c.name, item.name)), None)
+            if ci is None:
+                ci = self._record_ci(
+                    "docker_container",
+                    f"{conn_id}/{item.host}/{item.name}",
+                    values,
+                    now,
+                    online=item.running,
+                )
+            else:
+                for key in ("model", "firmware"):
+                    if values[key] and ci.sources.get(key) != SOURCE_MANUAL:
+                        setattr(ci, key, values[key])
+                        ci.sources[key] = SOURCE_CONNECTION
+            ci.connection = adapter_type
+            ci.container = {
+                k: v
+                for k, v in (
+                    ("image", item.image),
+                    ("tag", item.tag),
+                    ("state", item.state),
+                    ("project", item.project),
+                    ("ports", item.ports),
+                    ("network_mode", item.network_mode),
+                )
+                if v
+            }
+            if runs_on.get(ci.ci_id) != engine.ci_id:
+                self._set_runs_on(ci.ci_id, engine.ci_id, runs_on)
+            self._link_guest_macs(item, ci, runs_on)  # type: ignore[arg-type]
+            if item.project:
+                stack = stacks.get((item.host, item.project))
+                if stack is None:
+                    stack = stacks[(item.host, item.project)] = self._record_ci(
+                        "docker_stack",
+                        f"{conn_id}/{item.host}/{item.project}",
+                        {"name": item.project, "ci_class": CLASS_APPLICATION},
+                        now,
+                        online=False,
+                        container={"project": item.project},
+                    )
+                    stack.connection = adapter_type
+                    self._set_runs_on(stack.ci_id, engine.ci_id, runs_on)
+                stack.online = bool(stack.online or item.running)
+                self.relationships.append(
+                    Relationship(ci.ci_id, stack.ci_id, REL_PART_OF, SOURCE_CONNECTION)
+                )
+            machine = machines[item.host]
+            address = next(
+                (h.address for h in data.docker_hosts if h.key == item.host), None
+            )
+            addresses = {
+                *machine.ip_addresses,
+                *([address] if address else []),
+                *([machine.hostname] if machine.hostname else []),
+            }
+            for address in addresses:
+                for port in item.ports:
+                    by_port.setdefault((address.lower(), port), ci)
+
+        if not by_port:
+            return
+        # A web interface at <machine>:<published port> runs in that container
+        # (e.g. an HA integration's device of the app in the container).
+        engine_ids = {e.ci_id for e in engines.values()}
+        machine_ids = {m.ci_id for m in machines.values()}
+        for ci in list(self.cis.values()):
+            if (
+                not ci.configuration_url
+                or ci.ci_class
+                in (CLASS_CONTAINER, CLASS_HYPERVISOR, CLASS_VIRTUAL_MACHINE)
+                or ci.ci_id in engine_ids
+                or ci.ci_id in machine_ids
+            ):
+                continue
+            current = runs_on.get(ci.ci_id)
+            if current is not None and current not in machine_ids:
+                continue
+            target = by_port.get(_url_address(ci.configuration_url) or ("", 0))
+            if target is not None and target.ci_id != ci.ci_id:
+                self._set_runs_on(ci.ci_id, target.ci_id, runs_on)
 
     # --- Switches -----------------------------------------------------------
 

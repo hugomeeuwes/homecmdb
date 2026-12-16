@@ -10,7 +10,7 @@ HomeCMDB works without a router adapter. Configure one under the integration's o
 
 | Router | Notes |
 | --- | --- |
-| OPNsense | REST API with key and secret. Make a separate user (System → Access → Users, scrambled password, no login shell) with only these privileges: *Lobby: Dashboard*, *Diagnostics: ARP Table* and the leases page of your DHCP server (*Status: DHCP leases*, from 26.1 *Services: ISC DHCPv4: Leases*; *Services: DHCP: Kea(v4)*; or *Services: Dnsmasq DNS/DHCP: Settings*). Then create an API key for that user. A root key works, but HomeCMDB will advise against it. |
+| OPNsense | REST API with key and secret. Make a separate user (System → Access → Users, scrambled password, no login shell) with only these privileges: *Lobby: Dashboard*, *Diagnostics: ARP Table* and the leases page of your DHCP server (*Status: DHCP leases*, from 26.1 *Services: ISC DHCPv4: Leases*; *Services: DHCP: Kea(v4)*; or *Services: Dnsmasq DNS/DHCP: Settings*). Then create an API key for that user. Optional, for better host names: *Services: Unbound DNS: Edit Host and Domain Override* (Unbound host overrides) or *Services: Dnsmasq DNS/DHCP: Settings* (dnsmasq hosts); a name you entered there beats the name a device gave DHCP. OPNsense has no read-only variant of these pages; HomeCMDB only reads them. A root key works, but HomeCMDB will advise against it. |
 | OpenWrt | ubus over HTTP, the API LuCI uses (needs `rpcd-mod-luci` and `rpcd-mod-file`, included with LuCI). Reads hosts, DHCPv4/v6 leases, static leases, the ARP table and the wifi clients of the router's own radios. Root works, but a read-only user is better (see below); rights to change settings are reported. |
 
 ### OpenWrt read-only user
@@ -73,6 +73,8 @@ In HomeCMDB pick router *OpenWrt* with user `homecmdb` and that password. The pr
 | --- | --- |
 | Proxmox VE | API token (`user@pve!token`). Make a user `homecmdb@pve`, an API token for it (privilege separation on), and give both the user and the token the role *PVEAuditor* on `/` (with privilege separation a token only gets what both may do). Only `.Audit` rights: it can read, never change. |
 | TP-Link Easy Smart switch | Web interface login (admin; these switches have no read-only user). HomeCMDB logs out after each read. Plain HTTP: use on a trusted network only. |
+| Docker host | The Docker Engine API through a read-only proxy, never the socket itself (that is root on the host). For example `tecnativa/docker-socket-proxy` with `CONTAINERS=1`, `INFO=1` and `POST=0` (default) on port 2375. Reads containers (image, version, state, published ports, Compose project) and the engine version. HomeCMDB checks whether writes get through (by starting a container that does not exist) and reports it. |
+| Portainer | Access token (My account → Access tokens) of a user with as few rights as possible. Reads every Docker environment (socket, agent, Edge agent). An administrator token is reported. |
 | Managed switch (SNMP) | Any switch that speaks SNMP v2c or v3 (Cisco, HPE/Aruba, Netgear, TP-Link JetStream/Omada, Zyxel, D-Link, MikroTik, UniFi, ...). Reads IF-MIB (ports, state, speed), BRIDGE-MIB / Q-BRIDGE-MIB (which MAC was learned on which port, so devices are placed on their port) and LLDP-MIB (the neighbour on each port, when LLDP is on). Use a read-only community, or better an SNMP v3 user with a read-only view, SHA-2 authentication and AES privacy. Supported: v3 authentication MD5, SHA-1, SHA-224/256/384/512; privacy AES-128. No extra Python packages. |
 | Pi-hole 6 | App password (Settings → Web interface / API → app password), or none if Pi-hole has no password. Reads the network table (MAC, IPv4/IPv6, host names) and logs out after each read. Pi-hole has no read-only login. |
 
@@ -101,6 +103,8 @@ Any integration whose trackers name the access point can be added: subclass `Tra
 | Proxmox VE | User and token with role *PVEAuditor* on `/` (`.Audit` rights only) | Yes: reports a token that can do more than read, and explains empty results caused by privilege separation |
 | TP-Link Easy Smart | Admin login (no read-only user exists) | Logs out after each read; backs off after a refused login |
 | Pi-hole 6 | App password | Logs out after each read |
+| Docker host | A read-only API proxy (containers and info only) | Yes: reports an API that allows writes |
+| Portainer | Access token of a non-administrator user | Yes: reports an administrator token |
 | Managed switch (SNMP) | Read-only community (v2c), or a v3 user with a read-only view (recommended: v2c sends the community unencrypted) | No: SNMP cannot tell whether a community may also write, so give it read access only |
 | Wifi systems and routers through Home Assistant | Nothing extra: uses the entities of the integration you already have | – |
 | Certificates | Nothing: reads the TLS certificate of devices with an `https://` web address, of the router and connections that use https, and Home Assistant's own certificate (its `ssl_certificate` file, else its external https URL) | – |

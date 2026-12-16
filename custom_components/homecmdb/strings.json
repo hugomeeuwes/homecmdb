@@ -240,6 +240,29 @@
           "report_hour": "Hour of the report",
           "report_notify": "Show the report as a notification"
         }
+      },
+      "connection_docker": {
+        "title": "Docker host",
+        "description": "HomeCMDB reads the Docker Engine API of one host: its containers (image, version, state, published ports, Compose project) and the engine version. Never open the Docker socket itself to the network (that gives full control of the machine). Run a read-only proxy instead, for example tecnativa/docker-socket-proxy with CONTAINERS=1 and INFO=1 (writes stay off), and enter its address, usually port 2375 of that host. If the API allows writes, HomeCMDB reports it as a problem.",
+        "data": {
+          "url": "Address of the Docker API (proxy)",
+          "verify_ssl": "Verify certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.10:2375"
+        }
+      },
+      "connection_portainer": {
+        "title": "Portainer",
+        "description": "HomeCMDB reads every Docker environment in Portainer (containers, image, version, state, published ports, stacks). Create an access token under My account, Access tokens. Use a user with as few rights as possible; an administrator account is reported as a problem.",
+        "data": {
+          "url": "Address",
+          "api_key": "Access token",
+          "verify_ssl": "Verify certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.10:9443"
+        }
       }
     },
     "error": {
@@ -307,7 +330,9 @@
         "proxmox": "Proxmox VE (API token, read only)",
         "tplink_easy_smart": "TP-Link Easy Smart switch (TL-SG108E, ...)",
         "pihole": "Pi-hole 6 (network table, also IPv6)",
-        "snmp_switch": "Managed switch via SNMP (v2c/v3)"
+        "snmp_switch": "Managed switch via SNMP (v2c/v3)",
+        "docker": "Docker host (Engine API via read-only proxy)",
+        "portainer": "Portainer (all Docker environments)"
       }
     },
     "rules": {

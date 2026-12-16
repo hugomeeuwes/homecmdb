@@ -112,6 +112,8 @@ class ConfigurationItem:
     # Made by HomeCMDB from another CI's data (a smart meter from its P1
     # reader): the CI id it was derived from.
     derived_from: str | None = None
+    # Containers (Docker): image, tag, project, ports, state, network mode.
+    container: dict[str, Any] = field(default_factory=dict)
     # Not seen for longer than the clean-up setting allows (hidden by default).
     stale: bool = False
     # Life cycle (entered by hand): purchase, warranty, end of life, manual.
