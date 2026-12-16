@@ -49,6 +49,10 @@ class RouterInfo:
     configuration_url: str | None = None
     # Firmware update waiting on the router (None = cannot tell).
     update_available: bool | None = None
+    # Internet connection: {"interface", "status" ("up"/"down"/...),
+    # "ipv4", "ipv6", "gateway", "gateway_status" ("online"/"offline"/
+    # "loss"/"delay"), "delay_ms", "loss_pct"}; None = cannot tell.
+    wan: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)

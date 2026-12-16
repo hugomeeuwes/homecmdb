@@ -112,6 +112,8 @@ class ConfigurationItem:
     # Made by HomeCMDB from another CI's data (a smart meter from its P1
     # reader): the CI id it was derived from.
     derived_from: str | None = None
+    # The router's internet connection (see RouterInfo.wan).
+    wan: dict[str, Any] = field(default_factory=dict)
     # Updates a source knows of besides HA update entities (router firmware,
     # host packages): [{"source", "title", "installed", "latest", "count"}].
     pending_updates: list[dict[str, Any]] = field(default_factory=list)

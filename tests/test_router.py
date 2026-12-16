@@ -129,6 +129,36 @@ def _mock_opnsense(aioclient_mock: AiohttpClientMocker, read_only: bool = True) 
             ]
         },
     )
+    aioclient_mock.get(
+        f"{URL}/api/interfaces/overview/interfaces_info",
+        json={
+            "rows": [
+                {"identifier": "lan", "status": "up", "addr4": "192.168.1.1/24"},
+                {
+                    "identifier": "wan",
+                    "description": "WAN",
+                    "status": "up",
+                    "addr4": "203.0.113.7/24",
+                    "gateways": ["203.0.113.1"],
+                },
+            ]
+        },
+    )
+    aioclient_mock.get(
+        f"{URL}/api/routes/gateway/status",
+        json={
+            "items": [
+                {
+                    "name": "WAN_DHCP",
+                    "address": "203.0.113.1",
+                    "status": "loss",
+                    "delay": "5.2 ms",
+                    "loss": "12.0 %",
+                }
+            ],
+            "status": "ok",
+        },
+    )
     for path in (
         "/api/dnsmasq/settings/search_host",
         "/api/dnsmasq/settings/searchHost",
@@ -155,6 +185,15 @@ async def test_opnsense_adapter(
 
     assert snapshot.router.name == "fw.home.arpa"
     assert snapshot.router.firmware == "25.7.9"
+    assert snapshot.router.wan == {
+        "interface": "WAN",
+        "status": "up",
+        "ipv4": "203.0.113.7",
+        "gateway": "203.0.113.1",
+        "gateway_status": "loss",
+        "delay_ms": 5.2,
+        "loss_pct": 12.0,
+    }
     clients = snapshot.clients
     assert set(clients) == {
         "aa:aa:aa:00:00:01",
@@ -239,6 +278,12 @@ async def test_router_options_and_merge(
     await hass.async_block_till_done()  # entry reloads with the router
 
     manager = entry.runtime_data
+    router_ci = manager.cis[manager.router_ci_id]
+    assert router_ci.wan["ipv4"] == "203.0.113.7"
+    manager.problems.async_evaluate()
+    wan = manager.problems.problems[f"internet_down:{router_ci.ci_id}"]
+    assert wan.severity == "warning"
+    assert wan.details["name"] == "WAN, link up, gateway loss, 12% loss"
     assert manager.router is not None
     cis = list(manager.cis.values())
     by_mac = {i.address: c for c in cis for i in c.interfaces if i.kind == "mac"}

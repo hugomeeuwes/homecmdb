@@ -97,6 +97,9 @@ class Node:
     nics: list[HostNic] = field(default_factory=list)
     # Package updates waiting on the node: [{"package", "installed", "latest"}].
     updates: list[dict[str, str]] = field(default_factory=list)
+    # Physical disks: {"device", "model", "vendor", "serial", "size", "smart",
+    # "wearout" (% life left, SSDs), "type"}.
+    disks: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(slots=True)

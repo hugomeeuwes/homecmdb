@@ -684,6 +684,7 @@ class ConnectionMergeMixin:
             host_ci[node.name] = host
             if runs_on.get(ci.ci_id) != host.ci_id:
                 self._set_runs_on(ci.ci_id, host.ci_id, runs_on)
+            self._merge_host_disks(conn_id, node, host, now)
             nic_by_bridge.update(
                 {
                     (node.name, bridge): nic_ci
@@ -752,6 +753,35 @@ class ConnectionMergeMixin:
                 self._merge_passthrough(
                     conn_id, guest, guest_ci[guest.guest_id], host, runs_on, now
                 )
+
+    def _merge_host_disks(
+        self, conn_id: str, node: Node, host: ConfigurationItem, now: str
+    ) -> None:
+        """Physical disks of a hypervisor node: hardware, part of the host."""
+        for disk in node.disks:
+            name = " ".join(p for p in (disk.get("vendor"), disk.get("model")) if p)
+            ci = self._record_ci(
+                "pve_disk",
+                f"{conn_id}/{node.name}/{disk.get('serial') or disk['device']}",
+                {
+                    "name": f"{name or disk['device']} ({disk['device']}, {node.name})",
+                    "ci_class": CLASS_HARDWARE,
+                    "manufacturer": disk.get("vendor"),
+                    "model": disk.get("model"),
+                    "serial_number": disk.get("serial"),
+                },
+                now,
+                online=True,
+                storage={
+                    k: disk.get(k)
+                    for k in ("device", "size", "smart", "wearout", "type")
+                    if disk.get(k) is not None
+                },
+            )
+            ci.connection = self.connections[conn_id].adapter.adapter_type
+            self.relationships.append(
+                Relationship(ci.ci_id, host.ci_id, REL_PART_OF, SOURCE_CONNECTION)
+            )
 
     def _merge_host_nics(
         self, conn_id: str, node: Node, host: ConfigurationItem, now: str

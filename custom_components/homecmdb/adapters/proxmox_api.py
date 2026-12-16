@@ -100,6 +100,29 @@ def pci_ids(value: str) -> list[str]:
     return ids
 
 
+def parse_pve_disks(rows: Any) -> list[dict[str, Any]]:
+    """Disks of ``GET /nodes/<node>/disks/list``."""
+    disks = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not row.get("devpath"):
+            continue
+        wearout = row.get("wearout")
+        disks.append(
+            {
+                "device": str(row["devpath"]).rsplit("/", 1)[-1],
+                "model": str(row.get("model") or "").strip() or None,
+                "vendor": str(row.get("vendor") or "").strip() or None,
+                "serial": str(row.get("serial") or "").strip() or None,
+                "size": row.get("size") if isinstance(row.get("size"), int) else None,
+                # PASSED / OK / FAILED / UNKNOWN
+                "smart": str(row.get("health") or "").upper() or None,
+                "wearout": wearout if isinstance(wearout, int) else None,
+                "type": row.get("type") or None,
+            }
+        )
+    return disks
+
+
 class ProxmoxApiAdapter(DeviceAdapter):
     """Read nodes, guests, virtual NICs and PCI passthrough from Proxmox VE."""
 
@@ -220,6 +243,10 @@ class ProxmoxApiAdapter(DeviceAdapter):
                     for pkg in await self._get_or(f"/nodes/{node.name}/apt/update", [])
                     if isinstance(pkg, dict) and pkg.get("Package")
                 ]
+                # Physical disks with SMART health and SSD wear (Sys.Audit).
+                node.disks = parse_pve_disks(
+                    await self._get_or(f"/nodes/{node.name}/disks/list", [])
+                )
             nodes.append(node)
 
         guests: list[Guest] = []

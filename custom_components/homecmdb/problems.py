@@ -126,8 +126,13 @@ RULE_END_OF_LIFE = "end_of_life"
 RULE_CERTIFICATE = "certificate_expiring"
 RULE_SUPPLY = "supply_low"
 RULE_STORAGE = "storage_problem"
+RULE_WAN = "internet_down"
 #: File systems this full (percent) are a warning, from the second an error.
 STORAGE_WARN, STORAGE_ERROR = 90, 95
+#: SMART results that mean healthy or unknown (openmediavault, Proxmox VE).
+SMART_OK = frozenset({"GOOD", "PASSED", "OK", "UNKNOWN"})
+#: SSDs with this share of life left (percent) or less are reported.
+WEAROUT_WARN = 10
 #: Printer supplies at or below this share (percent) are reported.
 SUPPLY_THRESHOLD = 10
 #: Rules that are advice, not problems (not counted, not on the card).
@@ -145,6 +150,7 @@ RULES = (
     RULE_BATTERY,
     RULE_SUPPLY,
     RULE_STORAGE,
+    RULE_WAN,
     RULE_WARRANTY,
     RULE_END_OF_LIFE,
     RULE_CERTIFICATE,
@@ -325,6 +331,7 @@ class ProblemManager:
                 *self._check_batteries(),
                 *self._check_supplies(cis),
                 *self._check_storage(cis),
+                *self._check_wan(cis),
                 *self._check_lifecycle(cis),
                 *self._check_certificates(cis),
                 *self._check_router_privileges(),
@@ -766,6 +773,45 @@ class ProblemManager:
             )
         return problems
 
+    def _check_wan(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+        """The router says its internet connection is down or degraded."""
+        problems: list[Problem] = []
+        for ci in cis.values():
+            wan = ci.wan
+            if not wan:
+                continue
+            gateway = wan.get("gateway_status")
+            link = wan.get("status")
+            if gateway == "offline" or (link and link != "up"):
+                severity = SEVERITY_ERROR
+            elif gateway in ("loss", "delay", "delay+loss"):
+                severity = SEVERITY_WARNING
+            else:
+                continue
+            problems.append(
+                Problem(
+                    key=f"{RULE_WAN}:{ci.ci_id}",
+                    rule=RULE_WAN,
+                    severity=severity,
+                    ci_ids=[ci.ci_id],
+                    since=dt_util.utcnow().isoformat(),
+                    details={
+                        "name": ", ".join(
+                            str(p)
+                            for p in (
+                                wan.get("interface"),
+                                link and f"link {link}",
+                                gateway and f"gateway {gateway}",
+                                wan.get("loss_pct") is not None
+                                and f"{wan['loss_pct']:g}% loss",
+                            )
+                            if p
+                        ),
+                    },
+                )
+            )
+        return problems
+
     def _check_storage(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
         """Nearly full file systems and disks whose SMART health is not good."""
         problems: list[Problem] = []
@@ -791,7 +837,19 @@ class ProblemManager:
                     )
                 )
             smart = ci.storage.get("smart")
-            if smart and smart not in ("GOOD", "UNKNOWN"):
+            wearout = ci.storage.get("wearout")
+            if isinstance(wearout, int) and wearout <= WEAROUT_WARN:
+                problems.append(
+                    Problem(
+                        key=f"{RULE_STORAGE}:{ci.ci_id}:wearout",
+                        rule=RULE_STORAGE,
+                        severity=SEVERITY_WARNING,
+                        ci_ids=[ci.ci_id],
+                        since=now,
+                        details={"name": f"SSD wear: {wearout}% life left"},
+                    )
+                )
+            if smart and smart not in SMART_OK:
                 problems.append(
                     Problem(
                         key=f"{RULE_STORAGE}:{ci.ci_id}:smart",
@@ -1372,6 +1430,7 @@ RULE_WEIGHT = {
     RULE_BATTERY: 0,
     RULE_SUPPLY: 0,
     RULE_STORAGE: 5,
+    RULE_WAN: 10,
     RULE_NEW_DEVICE: -5,
     RULE_ROUTER_PRIVILEGES: -5,
     RULE_CONNECTION_PRIVILEGES: -5,

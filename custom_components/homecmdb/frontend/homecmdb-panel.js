@@ -212,12 +212,26 @@ const TEXT = {
     rule_battery_low: "Battery low",
     rule_supply_low: "Printer supply low",
     rule_storage_problem: "Storage problem",
+    rule_internet_down: "Internet connection down",
+    desc_internet_down: "{name}",
+    section_wan: "Internet connection",
+    f_wan_interface: "Interface",
+    f_wan_status: "Link",
+    f_wan_ipv4: "WAN IPv4",
+    f_wan_ipv6: "WAN IPv6",
+    f_wan_gateway: "Gateway",
+    f_wan_gateway_status: "Gateway status",
+    f_wan_delay: "Delay",
+    f_wan_loss: "Packet loss",
+    f_wan_ip: "WAN IP",
     desc_storage_problem: "{name}",
     section_storage: "Storage",
     f_filesystems: "File systems",
     f_disk_size: "Size",
     f_smart: "SMART health",
     f_system_disk: "System disk",
+    f_wearout: "Life left (SSD)",
+    f_disk_type: "Type",
     f_share_path: "Path",
     f_share_protocols: "Shared via",
     f_share_fs: "File system",
@@ -763,12 +777,26 @@ const TEXT = {
     rule_battery_low: "Batterij bijna leeg",
     rule_supply_low: "Toner of inkt bijna op",
     rule_storage_problem: "Opslagprobleem",
+    rule_internet_down: "Internetverbinding weg",
+    desc_internet_down: "{name}",
+    section_wan: "Internetverbinding",
+    f_wan_interface: "Interface",
+    f_wan_status: "Link",
+    f_wan_ipv4: "WAN-IPv4",
+    f_wan_ipv6: "WAN-IPv6",
+    f_wan_gateway: "Gateway",
+    f_wan_gateway_status: "Gatewaystatus",
+    f_wan_delay: "Vertraging",
+    f_wan_loss: "Pakketverlies",
+    f_wan_ip: "WAN-IP",
     desc_storage_problem: "{name}",
     section_storage: "Opslag",
     f_filesystems: "Bestandssystemen",
     f_disk_size: "Grootte",
     f_smart: "SMART-gezondheid",
     f_system_disk: "Systeemschijf",
+    f_wearout: "Resterende levensduur (SSD)",
+    f_disk_type: "Type",
     f_share_path: "Pad",
     f_share_protocols: "Gedeeld via",
     f_share_fs: "Bestandssysteem",
@@ -2961,6 +2989,22 @@ class HomeCMDBPanel extends HTMLElement {
       </dl>`;
   }
 
+  _wanSection(ci, field) {
+    const w = ci.wan || {};
+    if (!Object.keys(w).length) return "";
+    return `<h3>${esc(this._t("section_wan"))}</h3>
+      <dl>
+        ${field("f_wan_interface", w.interface)}
+        ${field("f_wan_status", w.status)}
+        ${field("f_wan_ipv4", w.ipv4)}
+        ${field("f_wan_ipv6", w.ipv6)}
+        ${field("f_wan_gateway", w.gateway)}
+        ${field("f_wan_gateway_status", w.gateway_status)}
+        ${field("f_wan_delay", w.delay_ms != null ? `${w.delay_ms} ms` : null)}
+        ${field("f_wan_loss", w.loss_pct != null ? `${w.loss_pct}%` : null)}
+      </dl>`;
+  }
+
   _storageSection(ci, field) {
     const s = ci.storage || {};
     if (!Object.keys(s).length) return "";
@@ -2973,6 +3017,8 @@ class HomeCMDBPanel extends HTMLElement {
         ${fss ? `<dt>${esc(this._t("f_filesystems"))}</dt><dd class="pre">${esc(fss)}</dd>` : ""}
         ${field("f_disk_size", s.size != null ? size(s.size) : null)}
         ${field("f_smart", s.smart)}
+        ${field("f_wearout", s.wearout != null ? `${s.wearout}%` : null)}
+        ${field("f_disk_type", s.type)}
         ${field("f_system_disk", s.system_disk ? this._t("yes") : null)}
         ${s.share ? field("f_share_path", s.share.path) : ""}
         ${s.share ? field("f_share_protocols", s.share.protocols) : ""}
@@ -3746,6 +3792,7 @@ class HomeCMDBPanel extends HTMLElement {
       ${this._containerSection(ci, field)}
       ${this._printerSection(ci, field)}
       ${this._storageSection(ci, field)}
+      ${this._wanSection(ci, field)}
       ${this._lifeSection(ci)}
       ${this._cveSection(ci)}
       <h3>${esc(this._t("section_ha"))}</h3>

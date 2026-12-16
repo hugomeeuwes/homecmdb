@@ -108,6 +108,9 @@ def _mock_router(aioclient_mock: AiohttpClientMocker, updates: bool = False) -> 
         "/api/unbound/settings/searchHostOverride",
         "/api/dnsmasq/settings/search_host",
         "/api/dnsmasq/settings/searchHost",
+        "/api/interfaces/overview/interfaces_info",
+        "/api/interfaces/overview/interfacesInfo",
+        "/api/routes/gateway/status",
     ):
         aioclient_mock.get(f"{ROUTER_URL}{path}", status=404)
     aioclient_mock.get(
@@ -191,6 +194,28 @@ def _mock_proxmox(aioclient_mock: AiohttpClientMocker) -> None:
     get(
         "/access/permissions",
         {"/": {"Sys.Audit": 1, "VM.Audit": 1, "VM.PowerMgmt": 1}},
+    )
+    get(
+        "/nodes/pve/disks/list",
+        [
+            {
+                "devpath": "/dev/nvme0n1",
+                "model": "Samsung SSD 980 1TB",
+                "serial": "S64ANS0T1",
+                "size": 1000204886016,
+                "health": "PASSED",
+                "wearout": 7,
+                "type": "nvme",
+            },
+            {
+                "devpath": "/dev/sda",
+                "model": "WDC WD40EFRX",
+                "serial": "WD-1",
+                "health": "FAILED",
+                "wearout": "N/A",
+                "type": "hdd",
+            },
+        ],
     )
     get(
         "/nodes/pve/apt/update",
@@ -308,6 +333,20 @@ async def test_connections_merge(
     assert (store_vm.ci_id, "connected_to", eno1.ci_id) in rels
     assert not any(c.name.startswith("vmbr0") for c in cis.values())
 
+    # Physical disks of the node are part of the host.
+    ssd = next(c for c in cis.values() if c.serial_number == "S64ANS0T1")
+    hdd = next(c for c in cis.values() if c.serial_number == "WD-1")
+    assert ssd.name == "Samsung SSD 980 1TB (nvme0n1, pve)"
+    assert ssd.storage == {
+        "device": "nvme0n1",
+        "size": 1000204886016,
+        "smart": "PASSED",
+        "wearout": 7,
+        "type": "nvme",
+    }
+    assert (ssd.ci_id, "part_of", host.ci_id) in rels
+    assert "wearout" not in hdd.storage
+
     # Updates the router and the Proxmox node know of become problems.
     manager.problems.async_evaluate()
     updates = {
@@ -318,6 +357,14 @@ async def test_connections_merge(
     assert updates[node.ci_id]["latest_version"] == "8.4.5"
     assert updates[node.ci_id]["count"] == 2
     assert updates[router.ci_id]["installed_version"] == "25.7.9"
+    storage = {
+        p.key.rsplit(":", 1)[-1]: p
+        for p in manager.problems.problems.values()
+        if p.rule == "storage_problem"
+    }
+    assert storage["wearout"].ci_ids == [ssd.ci_id]
+    assert storage["smart"].ci_ids == [hdd.ci_id]
+    assert storage["smart"].severity == "error"
 
     # The switch item is enriched, not duplicated.
     switch = by_mac["50:91:e3:00:00:01"]
@@ -406,6 +453,9 @@ async def test_router_privilege_test(
         "/api/unbound/settings/searchHostOverride",
         "/api/dnsmasq/settings/search_host",
         "/api/dnsmasq/settings/searchHost",
+        "/api/interfaces/overview/interfaces_info",
+        "/api/interfaces/overview/interfacesInfo",
+        "/api/routes/gateway/status",
     ):
         aioclient_mock.get(f"{ROUTER_URL}{path}", status=403)
     aioclient_mock.get(f"{ROUTER_URL}/api/dhcpv4/leases/search_lease", status=404)

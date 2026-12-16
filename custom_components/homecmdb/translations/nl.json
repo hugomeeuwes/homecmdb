@@ -388,7 +388,8 @@
         "connection_failed": "Koppeling mislukt",
         "certificate_expiring": "Certificaat verloopt",
         "supply_low": "Toner of inkt bijna op",
-        "storage_problem": "Opslag bijna vol of schijf ongezond"
+        "storage_problem": "Opslag bijna vol of schijf ongezond",
+        "internet_down": "Internetverbinding weg"
       }
     },
     "grace": {
