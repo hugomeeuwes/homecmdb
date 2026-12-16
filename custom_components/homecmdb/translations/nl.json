@@ -55,6 +55,19 @@
           "verify_ssl": "Laat uit bij het standaard zelfondertekende certificaat van de router."
         }
       },
+      "router_openwrt": {
+        "title": "OpenWrt",
+        "description": "HomeCMDB logt in zoals LuCI dat doet (ubus via HTTP) en leest alleen: hosts, DHCP-leases, de ARP-tabel en wifi-clients van de eigen radio's van de router. Het werkt met root, maar een gebruiker met alleen leesrechten is beter. Op de router (SSH):\n1. Maak het bestand /usr/share/rpcd/acl.d/homecmdb.json met de alleen-lezen-ACL uit de HomeCMDB-documentatie (Sources and permissions, OpenWrt).\n2. uci add rpcd login; uci set rpcd.@login[-1].username='homecmdb'; uci set rpcd.@login[-1].password=\"$(uhttpd -m 'je wachtwoord')\"; uci add_list rpcd.@login[-1].read='homecmdb'; uci commit rpcd; service rpcd restart\n3. Vul hieronder gebruiker homecmdb en dat wachtwoord in.\n\nHeeft de pakketten rpcd-mod-luci en rpcd-mod-file nodig (zitten bij LuCI). Mag de gebruiker instellingen wijzigen, dan meldt HomeCMDB dat als probleem bij de router.",
+        "data": {
+          "url": "Adres",
+          "username": "Gebruikersnaam",
+          "password": "Wachtwoord",
+          "verify_ssl": "SSL-certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld http://192.168.1.1 of https://openwrt.lan"
+        }
+      },
       "schedule": {
         "title": "Scanfrequentie",
         "description": "Hoe vaak HomeCMDB zelf kijkt. Kies 'Handmatig' om alleen te scannen met de knop 'Nu scannen' in het paneel. Minder vaak betekent minder belasting van de Raspberry Pi; wijzigingen in Home Assistant zelf (nieuwe of hernoemde apparaten) worden altijd direct verwerkt.",
@@ -106,7 +119,7 @@
       },
       "router_check": {
         "title": "Rechtentest",
-        "description": "De verbinding werkt. Resultaat per recht (✅ werkt, ❌ ontbreekt, ➖ niet nodig: die DHCP-server is niet geïnstalleerd, of een andere is leesbaar):\n\n{checks}\n\nMeer rechten dan nodig: {excess}\n\nVoeg ontbrekende rechten toe in OPNsense (System > Access > Users > de gebruiker > Effective Privileges) en zet 'Toch opslaan' uit om opnieuw te testen.",
+        "description": "De verbinding werkt. Resultaat per recht (✅ werkt, ❌ ontbreekt, ➖ niet nodig: die DHCP-server is niet geïnstalleerd, of een andere is leesbaar):\n\n{checks}\n\nMeer rechten dan nodig: {excess}\n\nVoeg ontbrekende rechten toe op de router (OPNsense: System > Access > Users > de gebruiker > Effective Privileges; OpenWrt: het ACL-bestand van de gebruiker) en zet 'Toch opslaan' uit om opnieuw te testen.",
         "data": {
           "save_anyway": "Toch opslaan"
         }
@@ -232,7 +245,8 @@
     "adapter": {
       "options": {
         "none": "Geen router",
-        "opnsense": "OPNsense"
+        "opnsense": "OPNsense",
+        "openwrt": "OpenWrt"
       }
     },
     "interval": {

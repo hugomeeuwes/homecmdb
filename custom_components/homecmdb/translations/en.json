@@ -55,6 +55,19 @@
           "verify_ssl": "Leave off for the router's default self-signed certificate."
         }
       },
+      "router_openwrt": {
+        "title": "OpenWrt",
+        "description": "HomeCMDB logs in the way LuCI does (ubus over HTTP) and only reads: hosts, DHCP leases, the ARP table and wifi clients of the router's own radios. It works with root, but a read-only user is better. On the router (SSH):\n1. Create the file /usr/share/rpcd/acl.d/homecmdb.json with the read-only ACL from the HomeCMDB documentation (Sources and permissions, OpenWrt).\n2. uci add rpcd login; uci set rpcd.@login[-1].username='homecmdb'; uci set rpcd.@login[-1].password=\"$(uhttpd -m 'your password')\"; uci add_list rpcd.@login[-1].read='homecmdb'; uci commit rpcd; service rpcd restart\n3. Enter user homecmdb and that password below.\n\nNeeds the packages rpcd-mod-luci and rpcd-mod-file (included with LuCI). If the user may change settings, HomeCMDB reports it as a problem on the router.",
+        "data": {
+          "url": "Address",
+          "username": "User name",
+          "password": "Password",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example http://192.168.1.1 or https://openwrt.lan"
+        }
+      },
       "schedule": {
         "title": "Scan schedule",
         "description": "How often HomeCMDB looks by itself. Choose 'Manually' to only scan with the 'Scan now' button in the panel. Less often means less load on the Raspberry Pi; changes in Home Assistant itself (new or renamed devices) are always picked up right away.",
@@ -106,7 +119,7 @@
       },
       "router_check": {
         "title": "Privilege test",
-        "description": "The connection works. Result per privilege (✅ works, ❌ missing, ➖ not needed: that DHCP server is not installed, or another one is readable):\n\n{checks}\n\nMore rights than needed: {excess}\n\nAdd missing privileges in OPNsense (System > Access > Users > the user > Effective Privileges) and turn 'Save anyway' off to test again.",
+        "description": "The connection works. Result per privilege (✅ works, ❌ missing, ➖ not needed: that DHCP server is not installed, or another one is readable):\n\n{checks}\n\nMore rights than needed: {excess}\n\nAdd missing privileges on the router (OPNsense: System > Access > Users > the user > Effective Privileges; OpenWrt: the user's ACL file) and turn 'Save anyway' off to test again.",
         "data": {
           "save_anyway": "Save anyway"
         }
@@ -232,7 +245,8 @@
     "adapter": {
       "options": {
         "none": "No router",
-        "opnsense": "OPNsense"
+        "opnsense": "OPNsense",
+        "openwrt": "OpenWrt"
       }
     },
     "interval": {
