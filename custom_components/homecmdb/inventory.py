@@ -43,6 +43,7 @@ from .const import (
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
     CONF_FOLLOW_RANDOM_MAC,
+    CONF_IPAM_SUBNETS,
     CONF_MESH_ENABLED,
     CONF_STALE_ACTION,
     CONF_WIFI_ENABLED,
@@ -73,6 +74,7 @@ from .const import (
 )
 from .cve import is_generic_model
 from .guess import guess_class, host_key, is_random_mac
+from .ipam import parse_subnets, subnet_of
 from .manuals import DOC_KINDS, async_remove_document, doc_field
 from .mesh import (
     NeighborEntry,
@@ -723,6 +725,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._merge_manual()
         self._add_manual_relations()
         self._clean_names()
+        self._assign_subnets()
         self._mark_stale(now)
         self.changes.async_update(self.cis, self.relationships, dt_util.utcnow())
         if self._dirty:
@@ -730,6 +733,15 @@ class InventoryManager(ConnectionMergeMixin):
             # similar volatile data is written on shutdown (storage-friendly).
             self._dirty = False
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    def _assign_subnets(self) -> None:
+        """Put every CI with a private IPv4 address in its subnet."""
+        subnets = parse_subnets(self.entry.options.get(CONF_IPAM_SUBNETS))
+        for ci in self.cis.values():
+            ci.subnet = next(
+                (net for ip in ci.ip_addresses if (net := subnet_of(ip, subnets))),
+                None,
+            )
 
     def _mark_stale(self, now: str) -> None:
         """Hide or forget items that have been gone longer than the setting.
@@ -1509,6 +1521,8 @@ class InventoryManager(ConnectionMergeMixin):
                 if ip not in ci.ip_addresses:
                     ci.ip_addresses.append(ip)
             ci.hostname = ci.hostname or client.hostname
+            if client.interface and not client.own:
+                ci.network_segment = client.interface
             if client.ips:
                 ci.sources.setdefault(
                     "ip_addresses",

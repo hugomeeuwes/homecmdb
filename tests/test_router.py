@@ -402,3 +402,30 @@ async def test_root_key_gives_advice(
     assert len(problems) == 1
     assert problems[0].ci_ids == [manager.router_ci_id]
     assert problems[0].details["adapter"] == "opnsense"
+
+
+async def test_subnet_and_router_interface(hass: HomeAssistant) -> None:
+    """CIs know their subnet (configured or /24) and router interface (VLAN)."""
+    entry = MockConfigEntry(domain=DOMAIN, options={"ipam_subnets": "10.0.0.0/23"})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+
+    snapshot = NetworkSnapshot(
+        router=RouterInfo(name="router"),
+        clients={
+            "aa:aa:aa:00:00:01": NetworkClient(
+                mac="aa:aa:aa:00:00:01", ips=["192.168.20.7"], interface="IOT", online=True
+            ),
+            "aa:aa:aa:00:00:02": NetworkClient(
+                mac="aa:aa:aa:00:00:02", ips=["10.0.1.4"], interface="LAN", online=True
+            ),
+        },
+    )
+    manager.async_set_network(snapshot)
+    by_ip = {c.ip_addresses[0]: c for c in manager.cis.values() if c.ip_addresses}
+    assert by_ip["192.168.20.7"].subnet == "192.168.20.0/24"
+    assert by_ip["192.168.20.7"].network_segment == "IOT"
+    assert by_ip["10.0.1.4"].subnet == "10.0.0.0/23"
+    assert by_ip["10.0.1.4"].network_segment == "LAN"
