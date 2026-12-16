@@ -66,6 +66,9 @@ CONF_IPAM_ENABLED: Final = "ipam_enabled"
 CONF_API_ENABLED: Final = "api_enabled"
 CONF_IPAM_SUBNETS: Final = "ipam_subnets"  # "192.168.0.0/23, 10.0.0.0/24"
 CONF_CERTS_ENABLED: Final = "certs_enabled"
+# Online look-ups (off by default): newer Docker images, end of support.
+CONF_IMAGE_UPDATES_ENABLED: Final = "image_updates_enabled"
+CONF_EOL_ENABLED: Final = "eol_enabled"
 CONF_CERT_DAYS: Final = "cert_days"  # warn this many days before expiry
 DEFAULT_CERT_DAYS: Final = 30
 CERT_DAY_CHOICES: Final = (7, 14, 21, 30, 60, 90)

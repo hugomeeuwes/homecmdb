@@ -110,9 +110,33 @@ def parse_containers(rows: Any, host: str) -> list[Container]:
                 macs=macs,
                 ips=ips,
                 network_mode=mode,
+                image_ref=row.get("Image") or None,
+                image_id=row.get("ImageID") or None,
             )
         )
     return result
+
+
+#: Engine "Architecture" (uname) -> OCI platform architecture[/variant].
+_ARCHES = {
+    "x86_64": "amd64",
+    "amd64": "amd64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+    "armv7l": "arm/v7",
+    "armv6l": "arm/v6",
+    "i686": "386",
+    "i386": "386",
+    "ppc64le": "ppc64le",
+    "s390x": "s390x",
+    "riscv64": "riscv64",
+}
+
+
+def engine_platform(info: dict[str, Any]) -> str | None:
+    """ "linux/amd64" from the engine's /info."""
+    arch = _ARCHES.get(str(info.get("Architecture") or "").lower())
+    return f"{info.get('OSType') or 'linux'}/{arch}" if arch else None
 
 
 def endpoint_address(url: str | None, fallback: str | None) -> str | None:
@@ -218,6 +242,7 @@ class DockerAdapter(_DockerBase):
             engine_version=(version or {}).get("Version") or info.get("ServerVersion"),
             os=info.get("OperatingSystem"),
             online=True,
+            platform=engine_platform(info),
         )
         excess = []
         if await self._can_write(""):
@@ -298,6 +323,7 @@ class PortainerAdapter(_DockerBase):
             host.name = info.get("Name") or host.name
             host.engine_version = info.get("ServerVersion")
             host.os = info.get("OperatingSystem")
+            host.platform = engine_platform(info)
             containers.extend(parse_containers(rows, key))
         me = await self._request("GET", "/api/users/me", ok404=True)
         if isinstance(me, dict) and me.get("Role") == 1:

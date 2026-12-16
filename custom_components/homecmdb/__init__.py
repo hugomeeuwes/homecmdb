@@ -20,6 +20,8 @@ from .connections import (
 from .const import (
     CONF_CERTS_ENABLED,
     CONF_CVE_ENABLED,
+    CONF_EOL_ENABLED,
+    CONF_IMAGE_UPDATES_ENABLED,
     CONF_MESH_ENABLED,
     CONF_NVD_API_KEY,
     CONF_REPORT_ENABLED,
@@ -28,6 +30,7 @@ from .cve import SIGNAL_CVE_UPDATED, CveChecker
 from .inventory import InventoryManager
 from .manuals import async_register_views
 from .mesh import Zigbee2MqttMesh
+from .outdated import OutdatedChecker
 from .panel import async_register_panel, async_unregister_panel
 from .problems import ProblemManager
 from .report import WeeklyReport
@@ -42,6 +45,12 @@ type HomeCMDBConfigEntry = ConfigEntry[InventoryManager]
 async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> bool:
     """Set up HomeCMDB from a config entry."""
     manager = InventoryManager(hass, entry)
+    images = bool(entry.options.get(CONF_IMAGE_UPDATES_ENABLED))
+    eol = bool(entry.options.get(CONF_EOL_ENABLED))
+    if images or eol:
+        # Before the first rebuild, so cached results show right away.
+        manager.outdated = OutdatedChecker(hass, manager, images=images, eol=eol)
+        await manager.outdated.async_setup()
     await manager.async_setup()
     entry.runtime_data = manager
 
@@ -135,6 +144,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) ->
         await manager.problems.async_flush()
         if manager.certs is not None:
             manager.certs.async_shutdown()
+        if manager.outdated is not None:
+            manager.outdated.async_shutdown()
         if manager.cve is not None:
             manager.cve.async_shutdown()
             await manager.cve.async_flush()

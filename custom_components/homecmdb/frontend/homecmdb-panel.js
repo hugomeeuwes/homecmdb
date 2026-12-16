@@ -191,6 +191,10 @@ const TEXT = {
     f_purchase_price: "Price",
     f_warranty_until: "Warranty until",
     f_end_of_life: "Expected end of life",
+    f_support: "Support",
+    support_ended: "no longer supported",
+    support_security_only: "security fixes only",
+    support_latest: "latest {version}",
     f_manual: "Manual",
     f_manual_url: "Manual (link)",
     f_invoice: "Invoice",
@@ -770,6 +774,10 @@ const TEXT = {
     f_purchase_price: "Prijs",
     f_warranty_until: "Garantie tot",
     f_end_of_life: "Verwacht einde levensduur",
+    f_support: "Ondersteuning",
+    support_ended: "niet meer ondersteund",
+    support_security_only: "alleen nog beveiligingsupdates",
+    support_latest: "nieuwste {version}",
     f_manual: "Handleiding",
     f_manual_url: "Handleiding (link)",
     f_invoice: "Factuur",
@@ -3092,13 +3100,25 @@ class HomeCMDBPanel extends HTMLElement {
       </dl>`;
   }
 
+  // Release cycle from endoflife.date (module "end of support").
+  _supportText(ci) {
+    const s = ci.support;
+    if (!s?.product) return "";
+    const parts = [`${s.product} ${s.release || ""}`.trim()];
+    if (s.is_eol) parts.push(this._t("support_ended"));
+    else if (s.maintained === false) parts.push(this._t("support_security_only"));
+    if (s.latest) parts.push(this._t("support_latest", { version: s.latest }));
+    return `${esc(parts.join(" · "))} <a href="${esc(s.link)}" target="_blank" rel="noreferrer">endoflife.date</a>`;
+  }
+
   _lifeSection(ci) {
     if (SOFTWARE_CLASSES.has(ci.ci_class) && !LIFE_FIELDS.some(([k]) => ci[k])) return "";
     const editing = this._editing === `life:${ci.ci_id}`;
     const head = `<h3>${esc(this._t("section_lifecycle"))}${editing ? "" : ` <button class="link" data-action="edit-life">${esc(this._t("edit"))}</button>`}</h3>`;
     if (editing) {
       const rows = LIFE_FIELDS.map(([key, label, type]) => {
-        const value = ci[key] ?? "";
+        // A date found online is not copied into the form as if typed.
+        const value = key === "end_of_life" && ci.sources?.end_of_life === "endoflife.date" ? "" : ci[key] ?? "";
         const input =
           type === "textarea"
             ? `<textarea data-field="${key}" rows="3">${esc(value)}</textarea>`
@@ -3136,6 +3156,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${dd("f_purchase_price", price)}
         ${dd("f_warranty_until", dated(ci.warranty_until, false))}
         ${dd("f_end_of_life", dated(ci.end_of_life, true))}
+        ${dd("f_support", this._supportText(ci))}
         ${dd("f_manual", manual)}
         ${dd("f_invoice", this._docLinks(ci, "invoice"))}
       </dl>

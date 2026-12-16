@@ -106,6 +106,8 @@
           "problems_enabled": "Probleemdetectie",
           "problem_events": "Gebeurtenis bij nieuw probleem (voor automatiseringen)",
           "cve_enabled": "Kwetsbaarheden (CVE) controleren",
+          "image_updates_enabled": "Controleren op nieuwere Docker-images (vraagt de image-registries)",
+          "eol_enabled": "Einde ondersteuning controleren (endoflife.date)",
           "nvd_api_key": "NVD API-sleutel (optioneel)",
           "change_days": "Wijzigingshistorie bewaren",
           "ipam_enabled": "IP-overzicht (per subnet)",
@@ -115,6 +117,8 @@
         },
         "data_description": {
           "nvd_api_key": "Zonder sleutel is de NVD beperkt tot 5 verzoeken per 30 seconden; de eerste controle duurt dan langer. Een gratis sleutel vraag je aan op nvd.nist.gov/developers/request-an-api-key.",
+          "image_updates_enabled": "Eens per dag per container: wijst de tag (bijv. 1.27 of latest) naar een nieuwer image dan het draaiende? Alleen een gratis controle per image, tenzij de tag verschoven is. Vereist een Docker- of Portainer-koppeling.",
+          "eol_enabled": "Eens per dag: zoekt releasecycli van herkende software en systemen (Proxmox VE, OPNsense, databases, ...) op in de open lijst van endoflife.date en vult het einde van de ondersteuning in. Een datum die je zelf invulde blijft staan.",
           "ipam_subnets": "Gescheiden door komma's, bv. 192.168.0.0/23, 10.0.0.0/16. Leeg: elk adres valt in zijn eigen /24."
         }
       },

@@ -126,6 +126,9 @@ class ConfigurationItem:
     printer_status: str | None = None
     # Containers (Docker): image, tag, project, ports, state, network mode.
     container: dict[str, Any] = field(default_factory=dict)
+    # Release cycle from endoflife.date (see outdated.py): product, release,
+    # eol, is_eol, maintained, latest, link.
+    support: dict[str, Any] = field(default_factory=dict)
     # Service mapping (see services.py): on a business service the CI ids it
     # needs, on any other CI the business services that need it.
     service_members: list[str] = field(default_factory=list)

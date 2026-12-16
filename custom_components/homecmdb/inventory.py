@@ -411,6 +411,7 @@ class InventoryManager(ConnectionMergeMixin):
         self.cis: dict[str, ConfigurationItem] = {}
         self.relationships: list[Relationship] = []
         self.services: dict[str, list[str]] = {}
+        self.outdated: Any = None  # OutdatedChecker when a module is on
         self.suggestions: list[Suggestion] = []
         # Manual identification decisions, as pairs of record ids.
         self._links: set[tuple[str, str]] = set()
@@ -766,6 +767,8 @@ class InventoryManager(ConnectionMergeMixin):
         self._add_manual_relations()
         self._clean_names()
         self._assign_subnets()
+        if self.outdated is not None:
+            self.outdated.async_apply(self.cis)
         self._mark_stale(now)
         self.services = map_services(self.cis, self.relationships)
         self.changes.async_update(self.cis, self.relationships, dt_util.utcnow())
