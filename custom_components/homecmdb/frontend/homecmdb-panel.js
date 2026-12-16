@@ -386,7 +386,7 @@ const TEXT = {
     connect_ha_supported: "This device looks supported by the Home Assistant integration {name}, which is not set up yet.",
     connect_setup: "Set up",
     connect_ignore_hint: "Not useful? Ignore it.",
-    suggestions: "Suggestions ({count})",
+    advice_title: "Suggestions ({count})",
     f_connection_source: "Read via login",
     f_switch_port: "Switch port",
     f_ports: "Ports",
@@ -409,6 +409,31 @@ const TEXT = {
     stale: "old",
     stale_title: "Gone longer than the clean-up setting; hidden unless 'Show old items' is on.",
     transient: "seen briefly",
+    delete: "Delete",
+    investigate: "Investigate",
+    runbook: "Things to check",
+    ai_ask: "Ask AI",
+    ai_busy: "AI is thinking…",
+    ai_privacy: "The AI gets the problem, this device (name, model, IP, firmware), what it hangs off, recent changes and earlier problems; it can only answer, not change anything.",
+    ai_none: "No AI set up in Home Assistant. Add an AI Task or conversation agent (e.g. OpenAI, Google, Anthropic or a local Ollama) to ask an AI here.",
+    maintenance: "Maintenance",
+    maintenance_active: "active now",
+    maintenance_hint: "Problems that start during maintenance are held back; if they are still there afterwards, they open. Give a period, a weekly schedule, or both.",
+    maintenance_name: "What (e.g. router update)",
+    maintenance_start: "From",
+    maintenance_end: "Until",
+    maintenance_weekly: "Or every week (optional):",
+    maintenance_hour: "{n} h maintenance now",
+    maintenance_plan: "Plan…",
+    exc_conditions: "Only at certain times or while… (optional)",
+    exc_conditions_hint: "Without these the exception always holds. With days/times it holds only then (22:00–06:00 runs past midnight); with an entity only while it has that state.",
+    exc_entity: "Entity",
+    exc_state: "has state",
+    exc_when: "while {entity} is {state}",
+    time_from: "from",
+    time_to: "to",
+    from_date: "from {date}",
+    day_0: "Mon", day_1: "Tue", day_2: "Wed", day_3: "Thu", day_4: "Fri", day_5: "Sat", day_6: "Sun",
     new_devices: "New devices ({count})",
     confirm_all_new: "Confirm all",
     confirmed: "Confirmed",
@@ -470,6 +495,7 @@ const TEXT = {
     delete_exception: "Remove exception",
     status_ignored: "ignored",
     status_exception: "exception",
+    status_maintenance: "maintenance",
     section_problems: "Problems",
     section_exceptions: "Exceptions",
     no_problems: "No problems.",
@@ -816,7 +842,7 @@ const TEXT = {
     connect_ha_supported: "Dit apparaat lijkt ondersteund door de Home Assistant-integratie {name}, die nog niet is ingesteld.",
     connect_setup: "Instellen",
     connect_ignore_hint: "Niet nuttig? Negeer de suggestie.",
-    suggestions: "Suggesties ({count})",
+    advice_title: "Suggesties ({count})",
     f_connection_source: "Gelezen via login",
     f_switch_port: "Switchpoort",
     f_ports: "Poorten",
@@ -839,6 +865,31 @@ const TEXT = {
     stale: "oud",
     stale_title: "Langer weg dan de opruiminstelling; verborgen tenzij 'Oude items tonen' aan staat.",
     transient: "kort gezien",
+    delete: "Verwijderen",
+    investigate: "Onderzoeken",
+    runbook: "Om te controleren",
+    ai_ask: "Vraag AI",
+    ai_busy: "AI denkt na…",
+    ai_privacy: "De AI krijgt het probleem, dit apparaat (naam, model, IP, firmware), waar het aan hangt, recente wijzigingen en eerdere problemen; hij kan alleen antwoorden, niets veranderen.",
+    ai_none: "Geen AI ingesteld in Home Assistant. Voeg een AI-taak of gespreksagent toe (bijv. OpenAI, Google, Anthropic of een lokale Ollama) om hier een AI te vragen.",
+    maintenance: "Onderhoud",
+    maintenance_active: "nu actief",
+    maintenance_hint: "Problemen die tijdens onderhoud beginnen, worden tegengehouden; zijn ze er daarna nog, dan openen ze. Geef een periode, een wekelijks schema of beide.",
+    maintenance_name: "Wat (bijv. routerupdate)",
+    maintenance_start: "Van",
+    maintenance_end: "Tot",
+    maintenance_weekly: "Of elke week (optioneel):",
+    maintenance_hour: "Nu {n} uur onderhoud",
+    maintenance_plan: "Plannen…",
+    exc_conditions: "Alleen op bepaalde tijden of zolang… (optioneel)",
+    exc_conditions_hint: "Zonder deze velden geldt de uitzondering altijd. Met dagen/tijden alleen dan (22:00–06:00 loopt over middernacht); met een entiteit alleen zolang die die status heeft.",
+    exc_entity: "Entiteit",
+    exc_state: "heeft status",
+    exc_when: "zolang {entity} {state} is",
+    time_from: "van",
+    time_to: "tot",
+    from_date: "vanaf {date}",
+    day_0: "ma", day_1: "di", day_2: "wo", day_3: "do", day_4: "vr", day_5: "za", day_6: "zo",
     new_devices: "Nieuwe apparaten ({count})",
     confirm_all_new: "Alles bevestigen",
     confirmed: "Bevestigd",
@@ -900,6 +951,7 @@ const TEXT = {
     delete_exception: "Uitzondering verwijderen",
     status_ignored: "genegeerd",
     status_exception: "uitzondering",
+    status_maintenance: "onderhoud",
     section_problems: "Problemen",
     section_exceptions: "Uitzonderingen",
     no_problems: "Geen problemen.",
@@ -1026,6 +1078,12 @@ class HomeCMDBPanel extends HTMLElement {
     this._suggestions = [];
     this._problems = [];
     this._exceptions = [];
+    this._maintenance = [];
+    this._maintenanceActive = false;
+    this._maintenanceForm = false;
+    this._aiAgents = [];
+    this._aiAgent = localStorage.getItem("homecmdb-ai-agent") || "";
+    this._investigation = null; // {key, runbook, answer, busy, error}
     this._ignoreForm = null; // problem key whose ignore form is open
     this._showIgnored = false;
     this._selected = null;
@@ -1115,6 +1173,7 @@ class HomeCMDBPanel extends HTMLElement {
       const [data, problems] = await Promise.all([
         this._hass.callWS({ type: "homecmdb/inventory" }),
         this._hass.callWS({ type: "homecmdb/problems" }).catch(() => null),
+        this._hass.callWS({ type: "homecmdb/ai/agents" }).then((r) => (this._aiAgents = r.agents || [])).catch(() => null),
         this._hass.callWS({ type: "homecmdb/cve/status" }).catch(() => null),
         this._hass.callWS({ type: "homecmdb/certs" }).catch(() => null),
         this._hass.callWS({ type: "homecmdb/ipam" }).catch(() => null),
@@ -1126,6 +1185,8 @@ class HomeCMDBPanel extends HTMLElement {
       });
       this._problems = problems?.problems || [];
       this._exceptions = problems?.exceptions || [];
+      this._maintenance = problems?.maintenance || [];
+      this._maintenanceActive = !!problems?.maintenance_active;
       this._batteries = problems?.batteries || [];
       this._batteryThreshold = problems?.battery_threshold ?? 20;
       this._warrantyDays = problems?.warranty_days ?? 30;
@@ -1235,6 +1296,8 @@ class HomeCMDBPanel extends HTMLElement {
       key: form.dataset.key,
       values: [...form.querySelectorAll("[data-field]")].map((el) => el.value),
       scope: form.querySelector("input[name=scope]:checked")?.value,
+      days: [...form.querySelectorAll("[data-day]")].map((el) => el.checked),
+      conditionsOpen: form.querySelector("details.conditions")?.open,
     };
     render();
     const again = state && container.querySelector(`form.ignore-form[data-key="${CSS.escape(state.key)}"]`);
@@ -1244,6 +1307,9 @@ class HomeCMDBPanel extends HTMLElement {
     });
     const radio = again.querySelector(`input[name=scope][value="${state.scope}"]`);
     if (radio) radio.checked = true;
+    again.querySelectorAll("[data-day]").forEach((el, i) => (el.checked = !!state.days[i]));
+    const cond = again.querySelector("details.conditions");
+    if (cond && state.conditionsOpen) cond.open = true;
   }
 
   _problemsOf(ciId) {
@@ -1318,6 +1384,9 @@ class HomeCMDBPanel extends HTMLElement {
         buttons = `<button class="link" data-action="merge-cis" data-value="${esc(p.ci_ids.join(","))}">${esc(this._t("conflict_merge"))}</button> `;
       }
       buttons += `<button class="link" data-action="ignore-form" data-value="${esc(p.key)}">${esc(this._t("ignore"))}</button>`;
+      if (!ADVICE_RULES.has(p.rule)) {
+        buttons += ` <button class="link" data-action="investigate" data-value="${esc(p.key)}">${esc(this._t("investigate"))}</button>`;
+      }
     } else if (p.status === "ignored") {
       buttons = `<button class="link" data-action="unignore" data-value="${esc(p.key)}">${esc(this._t("unignore"))}</button>`;
     } else if (p.status === "exception") {
@@ -1342,6 +1411,14 @@ class HomeCMDBPanel extends HTMLElement {
             ${devices}
             <input type="text" data-field="reason" placeholder="${esc(this._t("ignore_reason"))}">
             <label>${esc(this._t("ignore_until"))} <input type="date" data-field="until"></label>
+            <details class="conditions"><summary>${esc(this._t("exc_conditions"))}</summary>
+              <p class="sub">${esc(this._t("exc_conditions_hint"))}</p>
+              <div>${this._dayBoxes()}</div>
+              <label>${esc(this._t("time_from"))} <input type="time" data-field="from"></label>
+              <label>${esc(this._t("time_to"))} <input type="time" data-field="to"></label>
+              <label>${esc(this._t("exc_entity"))} <input type="text" data-field="entity_id" placeholder="input_boolean.vakantie"></label>
+              <label>${esc(this._t("exc_state"))} <input type="text" data-field="state" placeholder="on"></label>
+            </details>
             <div class="buttons">
               <button class="action" type="submit">${esc(this._t("save"))}</button>
               <button class="action secondary" type="button" data-action="ignore-cancel">${esc(this._t("cancel"))}</button>
@@ -1362,6 +1439,7 @@ class HomeCMDBPanel extends HTMLElement {
         )}</div>`)
         .join("")}
       ${buttons ? `<div class="buttons">${buttons}</div>` : ""}
+      ${this._investigation?.key === p.key ? this._investigationBlock(p) : ""}
       ${form}
     </li>`;
   }
@@ -1389,6 +1467,7 @@ class HomeCMDBPanel extends HTMLElement {
           : ""
       }
       ${this._historyBlock("")} · ${this._changesBlock("")}
+      ${this._maintenanceBlock()}
     </details>
     ${
       news.length
@@ -1399,7 +1478,7 @@ class HomeCMDBPanel extends HTMLElement {
     }
     ${
       advice.length
-        ? `<details class="advice"><summary>${esc(this._t("suggestions", { count: advice.length }))}</summary>
+        ? `<details class="advice"><summary>${esc(this._t("advice_title", { count: advice.length }))}</summary>
             <ul class="problems">${advice.map((p) => this._problemItem(p, true)).join("")}</ul></details>`
         : ""
     }`));
@@ -1524,6 +1603,22 @@ class HomeCMDBPanel extends HTMLElement {
     else if (action === "ignore-cancel") this._ignoreForm = null;
     else if (action === "toggle-ignored") this._showIgnored = !this._showIgnored;
     else if (action === "confirm-new") this._confirmNew();
+    else if (action === "investigate") this._investigate(value, false);
+    else if (action === "investigate-ai") this._investigate(value, true);
+    else if (action === "investigate-close") this._investigation = null;
+    else if (action === "maintenance-form") this._maintenanceForm = true;
+    else if (action === "maintenance-cancel") this._maintenanceForm = false;
+    else if (action === "maintenance-delete") {
+      this._action({ type: "homecmdb/problems/maintenance/delete", window_id: value });
+    } else if (action === "maintenance-now") {
+      const now = new Date();
+      this._action({
+        type: "homecmdb/problems/maintenance/add",
+        name: this._t("maintenance"),
+        start: now.toISOString(),
+        end: new Date(now.getTime() + Number(value) * 60000).toISOString(),
+      });
+    }
     else if (action === "toggle-history") this._toggleHistory(value);
     else if (action === "toggle-changes") this._toggleChanges(value);
     else if (action === "unignore") this._action({ type: "homecmdb/problems/unignore", key: value });
@@ -1533,6 +1628,121 @@ class HomeCMDBPanel extends HTMLElement {
     } else return false;
     this._renderProblems();
     this._renderDetail();
+    return true;
+  }
+
+  _investigationBlock(p) {
+    const inv = this._investigation;
+    const checks = (inv.runbook || []).map((c) => `<li>${esc(c)}</li>`).join("");
+    const agents = this._aiAgents;
+    const select = agents.length
+      ? `<select data-field="ai-agent">${agents
+          .map((a) => `<option value="${esc(a.entity_id)}" ${a.entity_id === this._aiAgent ? "selected" : ""}>${esc(a.name || a.entity_id)}</option>`)
+          .join("")}</select>
+         <button class="link" data-action="investigate-ai" data-value="${esc(p.key)}" ${inv.busy ? "disabled" : ""}>${esc(this._t(inv.busy ? "ai_busy" : "ai_ask"))}</button>
+         <div class="sub">${esc(this._t("ai_privacy"))}</div>`
+      : `<div class="sub">${esc(this._t("ai_none"))}</div>`;
+    return `<div class="investigation">
+      ${checks ? `<strong>${esc(this._t("runbook"))}</strong><ul>${checks}</ul>` : ""}
+      <div>${select}</div>
+      ${inv.error ? `<div class="warn">${esc(inv.error)}</div>` : ""}
+      ${inv.answer ? `<div class="pre ai-answer">${esc(inv.answer)}</div>` : ""}
+      <button class="link" data-action="investigate-close">${esc(this._t("close"))}</button>
+    </div>`;
+  }
+
+  async _investigate(key, withAi) {
+    const box = this.shadowRoot.querySelector(".investigation select");
+    if (withAi && box) {
+      this._aiAgent = box.value;
+      localStorage.setItem("homecmdb-ai-agent", this._aiAgent);
+    }
+    const keep = this._investigation?.key === key ? this._investigation : {};
+    this._investigation = { ...keep, key, busy: withAi, error: null, answer: withAi ? null : keep.answer };
+    this._renderProblems();
+    this._renderDetail();
+    try {
+      const result = await this._hass.callWS({
+        type: "homecmdb/problems/investigate",
+        key,
+        ...(withAi ? { agent: this._aiAgent || this._aiAgents[0]?.entity_id } : {}),
+      });
+      this._investigation = { key, runbook: result.runbook, answer: result.answer || keep.answer || null, busy: false };
+    } catch (err) {
+      this._investigation = { ...this._investigation, busy: false, error: err?.message || String(err) };
+    }
+    this._renderProblems();
+    this._renderDetail();
+  }
+
+  // Weekday check boxes (0 = Monday), used by exceptions and maintenance.
+  _dayBoxes() {
+    return [0, 1, 2, 3, 4, 5, 6]
+      .map((d) => `<label class="check"><input type="checkbox" data-day="${d}">${esc(this._t(`day_${d}`))}</label>`)
+      .join("");
+  }
+
+  _conditionsOf(form) {
+    const get = (name) => form.querySelector(`[data-field="${name}"]`)?.value.trim() || "";
+    const out = {};
+    const days = [...form.querySelectorAll("[data-day]:checked")].map((el) => Number(el.dataset.day));
+    if (days.length) out.days = days;
+    for (const key of ["from", "to", "entity_id", "state"]) if (get(key)) out[key] = get(key);
+    return out;
+  }
+
+  _conditionText(c) {
+    const parts = [];
+    if (c.days?.length) parts.push(c.days.map((d) => this._t(`day_${d}`)).join(", "));
+    if (c.from && c.to) parts.push(`${c.from}–${c.to}`);
+    if (c.start) parts.push(this._t("from_date", { date: this._absolute(c.start) }));
+    if (c.end) parts.push(this._t("until", { date: this._absolute(c.end) }));
+    if (c.entity_id) parts.push(this._t("exc_when", { entity: c.entity_id, state: c.state || "on" }));
+    return parts.join(" · ");
+  }
+
+  // Maintenance windows: problems that start inside one are held back.
+  _maintenanceBlock() {
+    const items = this._maintenance
+      .map((w) => `<li><div><strong>${esc(w.name || this._t("maintenance"))}</strong> <span class="sub">${esc(this._conditionText(w))}</span></div>
+        <div class="buttons"><button class="link" data-action="maintenance-delete" data-value="${esc(w.id)}">${esc(this._t("delete"))}</button></div></li>`)
+      .join("");
+    const form = this._maintenanceForm
+      ? `<form class="maintenance-form">
+          <p class="sub">${esc(this._t("maintenance_hint"))}</p>
+          <input type="text" data-field="name" placeholder="${esc(this._t("maintenance_name"))}">
+          <label>${esc(this._t("maintenance_start"))} <input type="datetime-local" data-field="start"></label>
+          <label>${esc(this._t("maintenance_end"))} <input type="datetime-local" data-field="end"></label>
+          <p class="sub">${esc(this._t("maintenance_weekly"))}</p>
+          <div>${this._dayBoxes()}</div>
+          <label>${esc(this._t("time_from"))} <input type="time" data-field="from"></label>
+          <label>${esc(this._t("time_to"))} <input type="time" data-field="to"></label>
+          <div class="buttons">
+            <button class="action" type="submit">${esc(this._t("save"))}</button>
+            <button class="action secondary" type="button" data-action="maintenance-cancel">${esc(this._t("cancel"))}</button>
+          </div>
+        </form>`
+      : `<button class="link" data-action="maintenance-now" data-value="60">${esc(this._t("maintenance_hour", { n: 1 }))}</button> ·
+         <button class="link" data-action="maintenance-now" data-value="240">${esc(this._t("maintenance_hour", { n: 4 }))}</button> ·
+         <button class="link" data-action="maintenance-form">${esc(this._t("maintenance_plan"))}</button>`;
+    return `<div class="maintenance"><strong>${esc(this._t("maintenance"))}</strong>${
+      this._maintenanceActive ? ` <span class="badge">${esc(this._t("maintenance_active"))}</span>` : ""
+    } ${form}${items ? `<ul class="members">${items}</ul>` : ""}</div>`;
+  }
+
+  async _onMaintenanceSubmit(ev) {
+    const form = ev.target.closest("form.maintenance-form");
+    if (!form) return false;
+    ev.preventDefault();
+    const get = (name) => form.querySelector(`[data-field="${name}"]`)?.value.trim() || "";
+    const message = { type: "homecmdb/problems/maintenance/add", name: get("name"), ...this._conditionsOf(form) };
+    delete message.entity_id;
+    delete message.state;
+    // datetime-local has no time zone: send it with the browser's offset.
+    for (const key of ["start", "end"]) if (get(key)) message[key] = new Date(get(key)).toISOString();
+    const ok = await this._action(message);
+    if (ok !== null) this._maintenanceForm = false;
+    this._renderProblems();
     return true;
   }
 
@@ -1550,6 +1760,8 @@ class HomeCMDBPanel extends HTMLElement {
     if (message.scope === "exception") {
       if (get("ci_id")) message.ci_id = get("ci_id");
       if (get("until")) message.until = get("until");
+      Object.assign(message, this._conditionsOf(form));
+      if (message.entity_id && !message.state) message.state = "on";
     }
     this._ignoreForm = null;
     this._action(message);
@@ -1887,7 +2099,10 @@ class HomeCMDBPanel extends HTMLElement {
       if (target?.dataset.action === "ci") this._select(target.dataset.value);
       else this._onProblemClick(ev);
     });
-    root.getElementById("problems").addEventListener("submit", (ev) => this._onIgnoreSubmit(ev));
+    root.getElementById("problems").addEventListener("submit", (ev) => {
+      if (ev.target.closest("form.maintenance-form")) this._onMaintenanceSubmit(ev);
+      else this._onIgnoreSubmit(ev);
+    });
     root.getElementById("rows").addEventListener("change", (ev) => {
       if (ev.target.id === "backup-file" && ev.target.files?.length) this._uploadBackup(ev.target.files[0]);
     });
@@ -3036,7 +3251,8 @@ class HomeCMDBPanel extends HTMLElement {
     const exceptionItems = ciExceptions.map((e) => {
       const rule = TEXT.en[`rule_${e.rule}`] ? this._t(`rule_${e.rule}`) : e.rule;
       const until = e.until ? ` · ${esc(this._t("until", { date: this._absolute(e.until) }))}` : "";
-      return `<li><div><strong>${esc(rule)}</strong>${until}${e.reason ? ` <span class="sub">— ${esc(e.reason)}</span>` : ""}</div>
+      const cond = this._conditionText({ days: e.days, from: e.from, to: e.to, entity_id: e.entity_id, state: e.state });
+      return `<li><div><strong>${esc(rule)}</strong>${until}${cond ? ` · <span class="sub">${esc(cond)}</span>` : ""}${e.reason ? ` <span class="sub">— ${esc(e.reason)}</span>` : ""}</div>
         <div class="buttons"><button class="link" data-action="delete-exception" data-value="${esc(e.id)}">${esc(this._t("delete_exception"))}</button></div></li>`;
     });
 
@@ -3321,6 +3537,8 @@ const STYLE = `
   .problem-box summary.error { color: var(--error-color, #db4437); }
   .problems { list-style: none; padding: 0; margin: 0; font-size: 14px; }
   .problem-box .problems { max-height: 45vh; overflow-y: auto; }
+  /* Problems, new devices and suggestions: one separator between each. */
+  .problem-box > details + details { border-top: 1px solid var(--hc-border); margin-top: 8px; padding-top: 8px; }
   .problems li { padding: 6px 0; border-bottom: 1px solid var(--hc-border); }
   .problems li.muted { opacity: 0.7; }
   .sev {
@@ -3345,6 +3563,12 @@ const STYLE = `
   }
   .prio.high { font-weight: 600; border-color: var(--error-color, #db4437); }
   .prio.low { opacity: 0.7; }
+  .maintenance { margin-top: 8px; }
+  .investigation { margin: 6px 0 6px 12px; padding: 6px 10px; border-left: 3px solid var(--hc-border); }
+  .investigation ul { margin: 4px 0; padding-left: 18px; }
+  .investigation li { border: none; padding: 2px 0; }
+  .ai-answer { margin-top: 6px; }
+  .maintenance-form label, .conditions label { display: inline-block; margin: 2px 8px 2px 0; }
   .warn { color: var(--warning-color, #ffa600); }
   .edit-form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
   .edit-form label { display: grid; grid-template-columns: 140px 1fr auto; gap: 8px; align-items: center; }
