@@ -60,6 +60,7 @@ CONF_PROBLEMS_ENABLED: Final = "problems_enabled"
 CONF_PROBLEM_EVENTS: Final = "problem_events"
 # IP overview per subnet, and TLS certificate watch (both local only).
 CONF_IPAM_ENABLED: Final = "ipam_enabled"
+CONF_API_ENABLED: Final = "api_enabled"
 CONF_IPAM_SUBNETS: Final = "ipam_subnets"  # "192.168.0.0/23, 10.0.0.0/24"
 CONF_CERTS_ENABLED: Final = "certs_enabled"
 CONF_CERT_DAYS: Final = "cert_days"  # warn this many days before expiry
