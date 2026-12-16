@@ -415,6 +415,8 @@ const TEXT = {
     ai_ask: "Ask AI",
     ai_busy: "AI is thinking…",
     ai_privacy: "The AI gets the problem, this device (name, model, IP, firmware), what it hangs off, recent changes and earlier problems; it can only answer, not change anything.",
+    ai_answered_by: "The chosen AI failed; answered by {agent} (same integration).",
+    ai_any: "Every AI integration of Home Assistant works here, e.g. Anthropic (Claude, needs an Anthropic API key), OpenAI, Google or a local Ollama.",
     ai_none: "No AI set up in Home Assistant. Add an AI Task or conversation agent (e.g. OpenAI, Google, Anthropic or a local Ollama) to ask an AI here.",
     maintenance: "Maintenance",
     maintenance_active: "active now",
@@ -871,6 +873,8 @@ const TEXT = {
     ai_ask: "Vraag AI",
     ai_busy: "AI denkt na…",
     ai_privacy: "De AI krijgt het probleem, dit apparaat (naam, model, IP, firmware), waar het aan hangt, recente wijzigingen en eerdere problemen; hij kan alleen antwoorden, niets veranderen.",
+    ai_answered_by: "De gekozen AI gaf een fout; antwoord van {agent} (zelfde integratie).",
+    ai_any: "Elke AI-integratie van Home Assistant werkt hier, bijv. Anthropic (Claude, met een Anthropic-API-sleutel), OpenAI, Google of een lokale Ollama.",
     ai_none: "Geen AI ingesteld in Home Assistant. Voeg een AI-taak of gespreksagent toe (bijv. OpenAI, Google, Anthropic of een lokale Ollama) om hier een AI te vragen.",
     maintenance: "Onderhoud",
     maintenance_active: "nu actief",
@@ -1640,12 +1644,13 @@ class HomeCMDBPanel extends HTMLElement {
           .map((a) => `<option value="${esc(a.entity_id)}" ${a.entity_id === this._aiAgent ? "selected" : ""}>${esc(a.name || a.entity_id)}</option>`)
           .join("")}</select>
          <button class="link" data-action="investigate-ai" data-value="${esc(p.key)}" ${inv.busy ? "disabled" : ""}>${esc(this._t(inv.busy ? "ai_busy" : "ai_ask"))}</button>
-         <div class="sub">${esc(this._t("ai_privacy"))}</div>`
+         <div class="sub">${esc(this._t("ai_privacy"))} ${esc(this._t("ai_any"))}</div>`
       : `<div class="sub">${esc(this._t("ai_none"))}</div>`;
     return `<div class="investigation">
       ${checks ? `<strong>${esc(this._t("runbook"))}</strong><ul>${checks}</ul>` : ""}
       <div>${select}</div>
       ${inv.error ? `<div class="warn">${esc(inv.error)}</div>` : ""}
+      ${inv.answer && inv.answeredBy ? `<div class="sub">${esc(this._t("ai_answered_by", { agent: agents.find((a) => a.entity_id === inv.answeredBy)?.name || inv.answeredBy }))}</div>` : ""}
       ${inv.answer ? `<div class="pre ai-answer">${esc(inv.answer)}</div>` : ""}
       <button class="link" data-action="investigate-close">${esc(this._t("close"))}</button>
     </div>`;
@@ -1667,7 +1672,13 @@ class HomeCMDBPanel extends HTMLElement {
         key,
         ...(withAi ? { agent: this._aiAgent || this._aiAgents[0]?.entity_id } : {}),
       });
-      this._investigation = { key, runbook: result.runbook, answer: result.answer || keep.answer || null, busy: false };
+      this._investigation = {
+        key,
+        runbook: result.runbook,
+        answer: result.answer || keep.answer || null,
+        answeredBy: result.agent && result.agent !== this._aiAgent ? result.agent : null,
+        busy: false,
+      };
     } catch (err) {
       this._investigation = { ...this._investigation, busy: false, error: err?.message || String(err) };
     }

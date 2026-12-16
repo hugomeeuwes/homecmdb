@@ -13,13 +13,17 @@ Works with any AI the user set up in Home Assistant, or none:
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 if TYPE_CHECKING:
     from .inventory import InventoryManager
+
+_LOGGER = logging.getLogger(__name__)
 
 # The built-in Home Assistant agent understands commands, not questions.
 _SKIP_AGENTS = frozenset({"conversation.home_assistant"})
@@ -225,39 +229,78 @@ async def async_investigate(
     if agent not in {a["entity_id"] for a in ai_agents(hass)}:
         raise ValueError(f"Unknown AI {agent}")
     brief = build_brief(manager, key, language)
-    try:
-        if agent.startswith("ai_task."):
-            response = await hass.services.async_call(
-                "ai_task",
-                "generate_data",
-                {
-                    "entity_id": agent,
-                    "task_name": "HomeCMDB problem investigation",
-                    "instructions": brief,
-                },
-                blocking=True,
-                return_response=True,
-            )
-            answer = (response or {}).get("data")
-        else:
-            response = await hass.services.async_call(
-                "conversation",
-                "process",
-                {"agent_id": agent, "text": brief, "language": language},
-                blocking=True,
-                return_response=True,
-            )
-            answer = (
-                ((response or {}).get("response") or {})
-                .get("speech", {})
-                .get("plain", {})
-                .get("speech")
-            )
-    except HomeAssistantError as err:
-        raise ValueError(f"The AI did not answer: {err}") from err
+    tried: list[str] = []
+    answer: Any = None
+    for candidate in [agent, *_siblings(hass, agent)]:
+        try:
+            answer = await _ask(hass, candidate, brief, language)
+        except Exception as err:  # noqa: BLE001 - any AI library error
+            _LOGGER.warning("HomeCMDB: %s could not investigate: %r", candidate, err)
+            tried.append(f"{candidate}: {_error_text(err)}")
+            continue
+        agent = candidate
+        break
+    else:
+        raise ValueError("The AI did not answer. " + " | ".join(tried))
     result["answer"] = str(answer or "").strip()
     result["agent"] = agent
     return result
+
+
+async def _ask(hass: HomeAssistant, agent: str, brief: str, language: str) -> Any:
+    """One question to an AI Task entity or a conversation agent."""
+    if agent.startswith("ai_task."):
+        response = await hass.services.async_call(
+            "ai_task",
+            "generate_data",
+            {
+                "entity_id": agent,
+                "task_name": "HomeCMDB problem investigation",
+                "instructions": brief,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        data = (response or {}).get("data")
+        return data if isinstance(data, str) else (str(data) if data else None)
+    response = await hass.services.async_call(
+        "conversation",
+        "process",
+        {"agent_id": agent, "text": brief, "language": language},
+        blocking=True,
+        return_response=True,
+    )
+    reply = (response or {}).get("response") or {}
+    if reply.get("response_type") == "error":
+        code = (reply.get("data") or {}).get("code") or "error"
+        speech = reply.get("speech", {}).get("plain", {}).get("speech") or ""
+        raise HomeAssistantError(f"{code}: {speech}".strip(": "))
+    return reply.get("speech", {}).get("plain", {}).get("speech")
+
+
+def _siblings(hass: HomeAssistant, agent: str) -> list[str]:
+    """Other agents of the same integration entry (fallback when one fails).
+
+    An AI integration often offers both an AI Task entity and a
+    conversation agent; when one refuses, the other may still answer.
+    """
+    registry = er.async_get(hass)
+    entry = registry.async_get(agent)
+    if entry is None or entry.config_entry_id is None:
+        return []
+    known = {a["entity_id"] for a in ai_agents(hass)}
+    return [
+        e.entity_id
+        for e in er.async_entries_for_config_entry(registry, entry.config_entry_id)
+        if e.entity_id != agent and e.entity_id in known
+    ]
+
+
+def _error_text(err: Exception) -> str:
+    """A readable error, also when the library gives no message."""
+    text = str(err).strip()
+    name = type(err).__name__
+    return f"{name}: {text}" if text and name not in text else text or name
 
 
 def _short(details: dict[str, Any]) -> str:
