@@ -125,6 +125,11 @@ RULE_END_OF_LIFE = "end_of_life"
 RULE_CERTIFICATE = "certificate_expiring"
 #: Rules that are advice, not problems (not counted, not on the card).
 ADVICE_RULES = frozenset({RULE_CONNECT})
+#: Rules that are news, not problems: shown apart and not counted, but they
+#: still fire the event and go into the history.
+NOTICE_RULES = frozenset({RULE_NEW_DEVICE})
+#: Rules that do not count as open problems (sensor, card, map).
+NOT_COUNTED_RULES = ADVICE_RULES | NOTICE_RULES
 RULES = (
     RULE_OFFLINE,
     RULE_NEW_DEVICE,
@@ -1062,7 +1067,7 @@ class ProblemManager:
         return sum(
             1
             for p in self.problems.values()
-            if p.status == STATUS_OPEN and p.rule not in ADVICE_RULES
+            if p.status == STATUS_OPEN and p.rule not in NOT_COUNTED_RULES
         )
 
     def as_dict(self) -> dict[str, Any]:

@@ -212,8 +212,9 @@ async def test_problem_sensor_lists_problems(
         await hass.async_block_till_done()
         state = hass.states.get(sensor)
     attrs = state.attributes
-    assert attrs["by_rule"] == {"new_device": 1}
-    assert attrs["problems"][0]["names"] == ["x"]
+    # A new device is news, not a problem: counted apart.
+    assert attrs["by_rule"] == {}
+    assert attrs["new_devices"] == 1
 
 
 # --- 6. CVE ------------------------------------------------------------------

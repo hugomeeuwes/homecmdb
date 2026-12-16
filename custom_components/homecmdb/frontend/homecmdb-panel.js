@@ -10,6 +10,9 @@ const loadMap = async () =>
 
 // Rules that are advice, not problems (not counted, shown apart).
 const ADVICE_RULES = new Set(["connect_suggestion"]);
+// News, not problems: shown apart, can be confirmed all at once.
+const NOTICE_RULES = new Set(["new_device"]);
+const notCounted = (p) => ADVICE_RULES.has(p.rule) || NOTICE_RULES.has(p.rule);
 // Priority 1-99 from the backend (severity, kind of problem, impact).
 const PRIORITY_HIGH = 65;
 const PRIORITY_MEDIUM = 40;
@@ -406,6 +409,9 @@ const TEXT = {
     stale: "old",
     stale_title: "Gone longer than the clean-up setting; hidden unless 'Show old items' is on.",
     transient: "seen briefly",
+    new_devices: "New devices ({count})",
+    confirm_all_new: "Confirm all",
+    confirmed: "Confirmed",
     prio_high: "High",
     prio_medium: "Medium",
     prio_low: "Low",
@@ -833,6 +839,9 @@ const TEXT = {
     stale: "oud",
     stale_title: "Langer weg dan de opruiminstelling; verborgen tenzij 'Oude items tonen' aan staat.",
     transient: "kort gezien",
+    new_devices: "Nieuwe apparaten ({count})",
+    confirm_all_new: "Alles bevestigen",
+    confirmed: "Bevestigd",
     prio_high: "Hoog",
     prio_medium: "Middel",
     prio_low: "Laag",
@@ -977,7 +986,7 @@ const DEFAULT_FILTERS = {
   layers: ["network", "devices", "hosting", "depends"],
   focus: false,
   mapMore: false,
-  problemsOpen: null, // null: open when there are open problems
+  problemsOpen: null, // null: folded (the default at every load)
 };
 
 const esc = (value) =>
@@ -1023,6 +1032,7 @@ class HomeCMDBPanel extends HTMLElement {
     this._error = null;
     this._loaded = false;
     this._filters = { ...DEFAULT_FILTERS, ...this._loadFilters() };
+    this._filters.problemsOpen = null; // problems always load folded
   }
 
   set hass(hass) {
@@ -1197,7 +1207,7 @@ class HomeCMDBPanel extends HTMLElement {
 
   _openProblemCis() {
     return new Set(
-      this._problems.filter((p) => p.status === "open" && !ADVICE_RULES.has(p.rule)).flatMap((p) => p.ci_ids),
+      this._problems.filter((p) => p.status === "open" && !notCounted(p)).flatMap((p) => p.ci_ids),
     );
   }
 
@@ -1361,11 +1371,12 @@ class HomeCMDBPanel extends HTMLElement {
     if (!box) return;
     const sorted = sortProblems(this._problems);
     const advice = sorted.filter((p) => p.status === "open" && ADVICE_RULES.has(p.rule));
-    const open = sorted.filter((p) => p.status === "open" && !ADVICE_RULES.has(p.rule));
-    const ignored = sorted.filter((p) => p.status !== "open");
+    const open = sorted.filter((p) => p.status === "open" && !notCounted(p));
+    const news = sorted.filter((p) => p.status === "open" && NOTICE_RULES.has(p.rule));
+    const ignored = sorted.filter((p) => p.status !== "open" && !NOTICE_RULES.has(p.rule));
     box.hidden = false;
     const remembered = this._filters.problemsOpen;
-    const expanded = remembered ?? open.length > 0;
+    const expanded = remembered ?? false;
     const shown = this._showIgnored ? [...open, ...ignored] : open;
     this._keepForm(box, () => (box.innerHTML = `<details ${expanded ? "open" : ""}>
       <summary class="${open.some((p) => p.severity === "error") ? "error" : ""}">${esc(
@@ -1379,6 +1390,13 @@ class HomeCMDBPanel extends HTMLElement {
       }
       ${this._historyBlock("")} · ${this._changesBlock("")}
     </details>
+    ${
+      news.length
+        ? `<details class="advice"><summary>${esc(this._t("new_devices", { count: news.length }))}</summary>
+            <div class="buttons"><button class="link" data-action="confirm-new">${esc(this._t("confirm_all_new"))}</button></div>
+            <ul class="problems">${news.map((p) => this._problemItem(p, true)).join("")}</ul></details>`
+        : ""
+    }
     ${
       advice.length
         ? `<details class="advice"><summary>${esc(this._t("suggestions", { count: advice.length }))}</summary>
@@ -1487,6 +1505,17 @@ class HomeCMDBPanel extends HTMLElement {
     this._renderDetail();
   }
 
+  // Seen and fine: every open "new device" is ignored once (until it is
+  // no longer new), in one go.
+  async _confirmNew() {
+    const keys = this._problems
+      .filter((p) => p.status === "open" && NOTICE_RULES.has(p.rule))
+      .map((p) => p.key);
+    for (const key of keys) {
+      await this._action({ type: "homecmdb/problems/ignore", key, scope: "once", reason: this._t("confirmed") });
+    }
+  }
+
   _onProblemClick(ev) {
     const target = ev.target.closest("[data-action]");
     if (!target) return false;
@@ -1494,6 +1523,7 @@ class HomeCMDBPanel extends HTMLElement {
     if (action === "ignore-form") this._ignoreForm = value;
     else if (action === "ignore-cancel") this._ignoreForm = null;
     else if (action === "toggle-ignored") this._showIgnored = !this._showIgnored;
+    else if (action === "confirm-new") this._confirmNew();
     else if (action === "toggle-history") this._toggleHistory(value);
     else if (action === "toggle-changes") this._toggleChanges(value);
     else if (action === "unignore") this._action({ type: "homecmdb/problems/unignore", key: value });
@@ -2196,7 +2226,7 @@ class HomeCMDBPanel extends HTMLElement {
     const severityRank = { error: 3, warning: 2, info: 1 };
     const worst = new Map();
     for (const p of this._problems) {
-      if (p.status !== "open" || ADVICE_RULES.has(p.rule)) continue;
+      if (p.status !== "open" || notCounted(p)) continue;
       for (const id of p.ci_ids) {
         if ((severityRank[p.severity] || 0) > (severityRank[worst.get(id)] || 0)) worst.set(id, p.severity);
       }

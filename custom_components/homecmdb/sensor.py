@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import HomeCMDBConfigEntry
 from .const import DOMAIN
 from .inventory import SIGNAL_INVENTORY_UPDATED
-from .problems import ADVICE_RULES, SIGNAL_PROBLEMS_UPDATED
+from .problems import NOT_COUNTED_RULES, NOTICE_RULES, SIGNAL_PROBLEMS_UPDATED
 
 MAX_CARD_PROBLEMS = 25
 _SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
@@ -76,7 +76,9 @@ class OpenProblemCountSensor(_HomeCMDBSensor):
 
     _attr_translation_key = "open_problems"
     # The list is for the dashboard card; keep it out of the database.
-    _unrecorded_attributes = frozenset({"problems", "by_rule", "by_severity"})
+    _unrecorded_attributes = frozenset(
+        {"problems", "by_rule", "by_severity", "new_devices"}
+    )
 
     @property
     def native_value(self) -> int:
@@ -90,7 +92,7 @@ class OpenProblemCountSensor(_HomeCMDBSensor):
         open_problems = [
             p
             for p in self._manager.problems.problems.values()
-            if p.status == "open" and p.rule not in ADVICE_RULES
+            if p.status == "open" and p.rule not in NOT_COUNTED_RULES
         ]
         # Most important first: priority, then severity, then newest.
         open_problems.sort(key=lambda p: p.since, reverse=True)
@@ -102,7 +104,13 @@ class OpenProblemCountSensor(_HomeCMDBSensor):
         for problem in open_problems:
             by_rule[problem.rule] = by_rule.get(problem.rule, 0) + 1
             by_severity[problem.severity] = by_severity.get(problem.severity, 0) + 1
+        new_devices = sum(
+            1
+            for p in self._manager.problems.problems.values()
+            if p.status == "open" and p.rule in NOTICE_RULES
+        )
         return {
+            "new_devices": new_devices,
             "by_rule": by_rule,
             "by_severity": by_severity,
             "problems": [

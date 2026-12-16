@@ -138,6 +138,8 @@ async def test_new_device_only_after_baseline(
     (problem,) = problems.problems.values()
     assert problem.rule == "new_device"
     assert problem.severity == "info"
+    # News, not a problem: not counted.
+    assert problems.open_count == 0
 
     # "Known": ignore once. It stays ignored while the problem exists ...
     problems.async_ignore(problem.key, "once", "my new plug")
