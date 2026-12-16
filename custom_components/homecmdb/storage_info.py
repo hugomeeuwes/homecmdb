@@ -6,6 +6,7 @@ import os
 
 from homeassistant.core import HomeAssistant
 
+from .backup import backup_dir
 from .const import DOMAIN
 from .manuals import documents_size
 
@@ -16,6 +17,7 @@ STORE_KEYS: tuple[tuple[str, str], ...] = (
     (f"{DOMAIN}.history", "history"),
     (f"{DOMAIN}.changes", "changes"),
     (f"{DOMAIN}.cve", "cve"),
+    (f"{DOMAIN}.report", "report"),
 )
 
 
@@ -28,6 +30,11 @@ def _sizes(hass: HomeAssistant) -> dict[str, int]:
             continue
     if documents := documents_size(hass):
         sizes["manuals"] = documents
+    folder = backup_dir(hass)
+    if folder.is_dir() and (
+        backups := sum(p.stat().st_size for p in folder.iterdir() if p.is_file())
+    ):
+        sizes["backups"] = backups
     return sizes
 
 

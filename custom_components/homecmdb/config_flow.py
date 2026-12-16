@@ -23,9 +23,14 @@ from .adapters import ADAPTERS, CONNECTION_ADAPTERS, AdapterAuthError, AdapterEr
 from .connections import create_connection_adapter
 from .const import (
     ADAPTER_NONE,
+    BACKUP_DAY_CHOICES,
+    BACKUP_KEEP_CHOICES,
     BATTERY_THRESHOLD_CHOICES,
     CERT_DAY_CHOICES,
     CONF_ADAPTER,
+    CONF_BACKUP_DAYS,
+    CONF_BACKUP_DOCUMENTS,
+    CONF_BACKUP_KEEP,
     CONF_BATTERY_THRESHOLD,
     CONF_CERT_DAYS,
     CONF_CERTS_ENABLED,
@@ -45,6 +50,10 @@ from .const import (
     CONF_OFFLINE_GRACE,
     CONF_PROBLEM_EVENTS,
     CONF_PROBLEMS_ENABLED,
+    CONF_REPORT_DAY,
+    CONF_REPORT_ENABLED,
+    CONF_REPORT_HOUR,
+    CONF_REPORT_NOTIFY,
     CONF_ROUTER,
     CONF_RULES_DISABLED,
     CONF_STALE_ACTION,
@@ -52,12 +61,16 @@ from .const import (
     CONF_TRANSIENT_DAYS,
     CONF_WARRANTY_DAYS,
     CONF_WIFI_ENABLED,
+    DEFAULT_BACKUP_DAYS,
+    DEFAULT_BACKUP_KEEP,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_CERT_DAYS,
     DEFAULT_CHANGE_DAYS,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_OFFLINE_GRACE,
+    DEFAULT_REPORT_DAY,
+    DEFAULT_REPORT_HOUR,
     DEFAULT_WARRANTY_DAYS,
     DOMAIN,
     GRACE_CHOICES,
@@ -122,6 +135,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                 "cleanup",
                 "rules",
                 "modules",
+                "backup_report",
             ],
         )
 
@@ -380,6 +394,66 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     ): str,
                 }
             ),
+        )
+
+    async def async_step_backup_report(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Back-up schedule and the weekly report."""
+        ints = (
+            CONF_BACKUP_DAYS,
+            CONF_BACKUP_KEEP,
+            CONF_REPORT_DAY,
+            CONF_REPORT_HOUR,
+        )
+        bools = (CONF_BACKUP_DOCUMENTS, CONF_REPORT_ENABLED, CONF_REPORT_NOTIFY)
+        if user_input is not None:
+            return self._save(
+                **{key: int(user_input[key]) for key in ints},
+                **{key: bool(user_input.get(key)) for key in bools},
+            )
+        options = self.config_entry.options
+
+        def choice(values: Any, key: str, default: int) -> Any:
+            config = SelectSelectorConfig(
+                options=[str(v) for v in values], mode=SelectSelectorMode.DROPDOWN
+            )
+            if key != CONF_REPORT_HOUR:  # hours need no translation
+                config["translation_key"] = key
+            return vol.Required(key, default=str(options.get(key, default))), (
+                SelectSelector(config)
+            )
+
+        fields = dict(
+            [
+                choice(BACKUP_DAY_CHOICES, CONF_BACKUP_DAYS, DEFAULT_BACKUP_DAYS),
+                choice(BACKUP_KEEP_CHOICES, CONF_BACKUP_KEEP, DEFAULT_BACKUP_KEEP),
+            ]
+        )
+        fields[
+            vol.Required(
+                CONF_BACKUP_DOCUMENTS,
+                default=options.get(CONF_BACKUP_DOCUMENTS, True),
+            )
+        ] = bool
+        fields[
+            vol.Required(
+                CONF_REPORT_ENABLED, default=options.get(CONF_REPORT_ENABLED, True)
+            )
+        ] = bool
+        fields.update(
+            [
+                choice(range(7), CONF_REPORT_DAY, DEFAULT_REPORT_DAY),
+                choice(range(24), CONF_REPORT_HOUR, DEFAULT_REPORT_HOUR),
+            ]
+        )
+        fields[
+            vol.Required(
+                CONF_REPORT_NOTIFY, default=options.get(CONF_REPORT_NOTIFY, True)
+            )
+        ] = bool
+        return self.async_show_form(
+            step_id="backup_report", data_schema=vol.Schema(fields)
         )
 
     async def async_step_router(

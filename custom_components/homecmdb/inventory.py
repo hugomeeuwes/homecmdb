@@ -387,6 +387,8 @@ class InventoryManager(ConnectionMergeMixin):
         self.z2m_mesh: Zigbee2MqttMesh | None = None
         self.cve: Any = None  # CveChecker when the vulnerability module is on
         self.certs: Any = None  # CertChecker when the certificate module is on
+        self.backups: Any = None  # BackupManager
+        self.report: Any = None  # WeeklyReport when the report module is on
         self.changes = ChangeLog(
             hass, int(entry.options.get(CONF_CHANGE_DAYS, DEFAULT_CHANGE_DAYS))
         )
