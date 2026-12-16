@@ -464,6 +464,8 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         for problem in problems.problems.values():
             if problem.rule != "connect_suggestion" or problem.status != "open":
                 continue
+            if problem.details.get("target") == "ha_integration":
+                continue  # set up in Home Assistant, shown in the panel
             cis = [manager.cis[c] for c in problem.ci_ids if c in manager.cis]
             out.append(
                 {

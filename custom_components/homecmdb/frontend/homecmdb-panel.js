@@ -324,6 +324,8 @@ const TEXT = {
     connect_fritzbox: "FRITZ!Box: the Home Assistant integration shows connected devices and the internet connection.",
     connect_printer: "Printer: the Internet Printing Protocol (IPP) integration shows ink/toner levels and status.",
     connect_alarm_panel: "Alarm panel: check whether a Home Assistant integration or local API exists for it, keep its firmware up to date and do not expose it to the internet.",
+    connect_ha_discovered: "Home Assistant found this device and can add it with the {name} integration (Settings > Devices & services, Discovered).",
+    connect_ha_supported: "This device looks supported by the Home Assistant integration {name}, which is not set up yet.",
     connect_setup: "Set up",
     connect_ignore_hint: "Not useful? Ignore it.",
     suggestions: "Suggestions ({count})",
@@ -698,6 +700,8 @@ const TEXT = {
     connect_fritzbox: "FRITZ!Box: de Home Assistant-integratie toont verbonden apparaten en de internetverbinding.",
     connect_printer: "Printer: de integratie Internet Printing Protocol (IPP) toont inkt/toner en status.",
     connect_alarm_panel: "Alarmpaneel: kijk of er een Home Assistant-integratie of lokale API voor is, houd de firmware actueel en maak hem niet bereikbaar vanaf internet.",
+    connect_ha_discovered: "Home Assistant heeft dit apparaat gevonden en kan het toevoegen met de integratie {name} (Instellingen > Apparaten en diensten, Ontdekt).",
+    connect_ha_supported: "Dit apparaat lijkt ondersteund door de Home Assistant-integratie {name}, die nog niet is ingesteld.",
     connect_setup: "Instellen",
     connect_ignore_hint: "Niet nuttig? Negeer de suggestie.",
     suggestions: "Suggesties ({count})",
@@ -1129,6 +1133,10 @@ class HomeCMDBPanel extends HTMLElement {
       ? `${this._t(descKey, { date: this._day(d.date) })} · ${this._lifeState(d.date, p.rule === "end_of_life")}`
       : p.rule === "certificate_expiring"
       ? `${this._t(descKey, { host: `${d.host}:${d.port}`, date: this._day(d.date) })} · ${this._certState(d.days)}${d.self_signed ? ` · ${this._t("cert_self_signed")}` : ""}`
+      : p.rule === "connect_suggestion" && d.target === "ha_integration"
+      ? this._t(d.source === "discovered" ? "connect_ha_discovered" : "connect_ha_supported", {
+          name: d.integration_name || d.integration || "",
+        })
       : p.rule === "connect_suggestion"
       ? (TEXT.en[`connect_${p.details.target}`] ? this._t(`connect_${p.details.target}`) : p.details.target)
       : TEXT.en[descKey]
@@ -1166,6 +1174,8 @@ class HomeCMDBPanel extends HTMLElement {
     let setup = "";
     if (p.rule === "connect_suggestion" && p.details.how !== "integration") {
       setup = `<a href="/config/integrations/integration/homecmdb">${esc(this._t("connect_setup"))}</a>`;
+    } else if (p.rule === "connect_suggestion" && p.details.source === "discovered") {
+      setup = `<a href="/config/integrations/dashboard">${esc(this._t("connect_setup"))}</a>`;
     } else if (p.rule === "connect_suggestion" && /^[a-z0-9_]+$/.test(p.details.integration || "")) {
       setup = `<a href="/config/integrations/dashboard/add?domain=${esc(p.details.integration)}">${esc(this._t("connect_setup"))}</a>`;
     }
