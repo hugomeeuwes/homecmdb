@@ -10,6 +10,20 @@ const loadMap = async () =>
 
 // Rules that are advice, not problems (not counted, shown apart).
 const ADVICE_RULES = new Set(["connect_suggestion"]);
+// Priority 1-99 from the backend (severity, kind of problem, impact).
+const PRIORITY_HIGH = 65;
+const PRIORITY_MEDIUM = 40;
+const SEVERITY_ORDER = { error: 0, warning: 1, info: 2 };
+const priorityLevel = (p) =>
+  (p.priority || 0) >= PRIORITY_HIGH ? "high" : (p.priority || 0) >= PRIORITY_MEDIUM ? "medium" : "low";
+// Most important first: priority, then severity, then newest.
+const sortProblems = (list) =>
+  [...list].sort(
+    (a, b) =>
+      (b.priority || 0) - (a.priority || 0) ||
+      (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9) ||
+      (a.since < b.since ? 1 : a.since > b.since ? -1 : 0),
+  );
 const LIFE_RULES = new Set(["warranty_expiring", "end_of_life"]);
 // Life cycle fields in the edit form: [field, label, input type].
 const LIFE_FIELDS = [
@@ -391,6 +405,10 @@ const TEXT = {
     stale: "old",
     stale_title: "Gone longer than the clean-up setting; hidden unless 'Show old items' is on.",
     transient: "seen briefly",
+    prio_high: "High",
+    prio_medium: "Medium",
+    prio_low: "Low",
+    priority_title: "Priority {priority} of 99: from the severity, the kind of problem and how many devices depend on this one. Most important on top.",
     transient_title: "Seen for less than a day (a visitor, or a private MAC that changed); hidden sooner, see the clean-up setting.",
     rotating_mac: "changing MAC",
     previous_macs_note: "Uses a private MAC that changes; {count} earlier MAC address(es) were folded into this item.",
@@ -812,6 +830,10 @@ const TEXT = {
     stale: "oud",
     stale_title: "Langer weg dan de opruiminstelling; verborgen tenzij 'Oude items tonen' aan staat.",
     transient: "kort gezien",
+    prio_high: "Hoog",
+    prio_medium: "Middel",
+    prio_low: "Laag",
+    priority_title: "Prioriteit {priority} van 99: uit de ernst, het soort probleem en hoeveel apparaten van dit apparaat afhangen. Belangrijkste bovenaan.",
     transient_title: "Minder dan een dag gezien (een bezoeker, of een privé-MAC die wisselde); wordt eerder verborgen, zie de opruiminstelling.",
     rotating_mac: "wisselend MAC",
     previous_macs_note: "Gebruikt een wisselend privé-MAC-adres; {count} eerdere MAC-adres(sen) zijn in dit item samengevoegd.",
@@ -1212,7 +1234,7 @@ class HomeCMDBPanel extends HTMLElement {
   }
 
   _problemsOf(ciId) {
-    return this._problems.filter((p) => p.ci_ids.includes(ciId));
+    return sortProblems(this._problems.filter((p) => p.ci_ids.includes(ciId)));
   }
 
   _problemItem(p, withNames) {
@@ -1313,7 +1335,8 @@ class HomeCMDBPanel extends HTMLElement {
           </form>`
         : "";
     return `<li class="${p.status === "open" ? "" : "muted"}">
-      <div><span class="sev ${esc(p.severity)}">${esc(this._t(`sev_${p.severity}`))}</span>
+      <div><span class="prio ${priorityLevel(p)}" title="${esc(this._t("priority_title", { priority: p.priority || 0 }))}">${esc(this._t(`prio_${priorityLevel(p)}`))}</span>
+        <span class="sev ${esc(p.severity)}">${esc(this._t(`sev_${p.severity}`))}</span>
         <strong>${esc(rule)}</strong>${names ? ` · ${names}` : ""}${status}${reason}</div>
       ${desc || release || setup ? `<div class="sub">${esc(desc)} ${release}${setup}</div>` : ""}
       ${sameDevice ? `<div class="sub">${esc(sameDevice)}</div>` : ""}
@@ -1332,10 +1355,7 @@ class HomeCMDBPanel extends HTMLElement {
   _renderProblems() {
     const box = this.shadowRoot.getElementById("problems");
     if (!box) return;
-    const order = { error: 0, warning: 1, info: 2 };
-    const sorted = [...this._problems].sort(
-      (a, b) => order[a.severity] - order[b.severity] || (a.since < b.since ? 1 : -1),
-    );
+    const sorted = sortProblems(this._problems);
     const advice = sorted.filter((p) => p.status === "open" && ADVICE_RULES.has(p.rule));
     const open = sorted.filter((p) => p.status === "open" && !ADVICE_RULES.has(p.rule));
     const ignored = sorted.filter((p) => p.status !== "open");
@@ -3261,6 +3281,16 @@ const STYLE = `
   }
   .sev.warning { background: var(--warning-color, #ffa600); }
   .sev.error { background: var(--error-color, #db4437); }
+  .prio {
+    display: inline-block;
+    font-size: 11px;
+    padding: 0 6px;
+    margin-right: 4px;
+    border-radius: 8px;
+    border: 1px solid var(--hc-border);
+  }
+  .prio.high { font-weight: 600; border-color: var(--error-color, #db4437); }
+  .prio.low { opacity: 0.7; }
   .warn { color: var(--warning-color, #ffa600); }
   .edit-form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
   .edit-form label { display: grid; grid-template-columns: 140px 1fr auto; gap: 8px; align-items: center; }

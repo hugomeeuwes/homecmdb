@@ -92,8 +92,10 @@ class OpenProblemCountSensor(_HomeCMDBSensor):
             for p in self._manager.problems.problems.values()
             if p.status == "open" and p.rule not in ADVICE_RULES
         ]
+        # Most important first: priority, then severity, then newest.
+        open_problems.sort(key=lambda p: p.since, reverse=True)
         open_problems.sort(
-            key=lambda p: (_SEVERITY_ORDER.get(p.severity, 9), p.since), reverse=False
+            key=lambda p: (-p.priority, _SEVERITY_ORDER.get(p.severity, 9))
         )
         by_rule: dict[str, int] = {}
         by_severity: dict[str, int] = {}
@@ -107,6 +109,7 @@ class OpenProblemCountSensor(_HomeCMDBSensor):
                 {
                     "rule": p.rule,
                     "severity": p.severity,
+                    "priority": p.priority,
                     "since": p.since,
                     "ci_ids": p.ci_ids,
                     "names": [cis[c].name for c in p.ci_ids if c in cis],

@@ -69,6 +69,9 @@ from homeassistant.util import ulid as ulid_util
 from .adapters import NetworkClient
 from .const import (
     CLASS_CLIENT,
+    CLASS_HARDWARE,
+    CLASS_HYPERVISOR,
+    CLASS_NETWORK_DEVICE,
     CLASS_UNKNOWN,
     CONF_BATTERY_THRESHOLD,
     CONF_CERT_DAYS,
@@ -169,6 +172,8 @@ class Problem:
     status: str = STATUS_OPEN
     reason: str | None = None  # why it is ignored
     exception_id: str | None = None
+    # 1-99, higher first; see prioritise(). Shown as high / medium / low.
+    priority: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable representation."""
@@ -296,6 +301,10 @@ class ProblemManager:
             if old is not None:
                 problem.since = min(old.since, problem.since)
             found[problem.key] = problem
+
+        dependents = count_dependents(self.inventory.relationships)
+        for problem in found.values():
+            problem.priority = prioritise(problem, cis, dependents)
 
         self._drop_expired_exceptions(now)
         for problem in found.values():
@@ -1007,6 +1016,84 @@ class ProblemManager:
             "acks": self._acks,
             "exceptions": self.exceptions,
         }
+
+
+# --- Priority ----------------------------------------------------------------
+
+SEVERITY_BASE = {SEVERITY_ERROR: 70, SEVERITY_WARNING: 45, SEVERITY_INFO: 20}
+#: How much a rule matters compared to others of the same severity.
+RULE_WEIGHT = {
+    RULE_IP_CONFLICT: 10,
+    RULE_VULNERABILITY: 5,
+    RULE_OFFLINE: 5,
+    RULE_CONNECTION_FAILED: 5,
+    RULE_CERTIFICATE: 0,
+    RULE_UPDATE: 0,
+    RULE_BATTERY: 0,
+    RULE_NEW_DEVICE: -5,
+    RULE_ROUTER_PRIVILEGES: -5,
+    RULE_CONNECTION_PRIVILEGES: -5,
+    RULE_END_OF_LIFE: -5,
+    RULE_WARRANTY: -10,
+    RULE_CONNECT: -5,
+}
+#: Devices others depend on: trouble there affects more.
+INFRA_CLASSES = frozenset({CLASS_NETWORK_DEVICE, CLASS_HYPERVISOR, CLASS_HARDWARE})
+PRIORITY_HIGH = 65
+PRIORITY_MEDIUM = 40
+
+
+def count_dependents(relationships: list[Any]) -> dict[str, int]:
+    """CI id -> number of CIs that hang off it (connected to, run on, ...)."""
+    counts: dict[str, int] = {}
+    for rel in relationships:
+        counts[rel.to_ci] = counts.get(rel.to_ci, 0) + 1
+    return counts
+
+
+def prioritise(
+    problem: Problem, cis: dict[str, ConfigurationItem], dependents: dict[str, int]
+) -> int:
+    """Priority 1-99: severity, then the kind of problem and its impact.
+
+    Generic: severity sets the base; the rule weighs it (a known exploited
+    vulnerability or an IP conflict outranks an expiring warranty); a device
+    that others depend on (router, switch, access point, hypervisor, mesh
+    router) or a Zigbee coordinator counts more, the more items hang off it.
+    """
+    score = SEVERITY_BASE.get(problem.severity, 20)
+    score += RULE_WEIGHT.get(problem.rule, 0)
+    details = problem.details
+    if problem.rule == RULE_VULNERABILITY and any(
+        c.get("kev") for c in details.get("cves", [])
+    ):
+        score += 15  # known to be exploited
+    if problem.rule == RULE_IP_CONFLICT and details.get("same_device"):
+        score -= 10  # probably one device seen twice
+    if problem.rule == RULE_CONNECT and details.get("source") == "discovered":
+        score += 5  # Home Assistant found it itself: one click away
+    impact = 0
+    for ci_id in problem.ci_ids:
+        ci = cis.get(ci_id)
+        if ci is None:
+            continue
+        extra = 10 if ci.ci_class in INFRA_CLASSES else 0
+        if ci.mesh_role == "coordinator":
+            extra = 10
+        extra += min(15, 3 * dependents.get(ci_id, 0))
+        impact = max(impact, extra)
+    if problem.rule not in ADVICE_RULES:
+        score += impact
+    return max(1, min(99, score))
+
+
+def priority_level(priority: int) -> str:
+    """high / medium / low."""
+    if priority >= PRIORITY_HIGH:
+        return "high"
+    if priority >= PRIORITY_MEDIUM:
+        return "medium"
+    return "low"
 
 
 def _is_battery_type(entry: er.RegistryEntry, attrs: dict[str, Any]) -> bool:
