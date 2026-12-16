@@ -1,0 +1,66 @@
+# Sources and permissions
+
+HomeCMDB always reads Home Assistant's own registries (devices, entities, areas, floors, labels). Everything below is optional and adds what Home Assistant does not know. All sources are read only: HomeCMDB never changes anything on a router, switch or hypervisor.
+
+The lists below show what is supported at the time of writing; the integration's settings always list the adapters of the installed version.
+
+## Router adapters
+
+HomeCMDB works without a router adapter. Configure one under the integration's options, *Router*.
+
+| Router | Notes |
+| --- | --- |
+| OPNsense | REST API with key and secret. Make a separate user (System → Access → Users, scrambled password, no login shell) with only these privileges: *Lobby: Dashboard*, *Diagnostics: ARP Table* and the leases page of your DHCP server (*Status: DHCP leases*, from 26.1 *Services: ISC DHCPv4: Leases*; *Services: DHCP: Kea(v4)*; or *Services: Dnsmasq DNS/DHCP: Settings*). Then create an API key for that user. A root key works, but HomeCMDB will advise against it. |
+
+## Connections
+
+| Device | Notes |
+| --- | --- |
+| Proxmox VE | API token (`user@pve!token`). Make a user `homecmdb@pve`, an API token for it (privilege separation on), and give both the user and the token the role *PVEAuditor* on `/` (with privilege separation a token only gets what both may do). Only `.Audit` rights: it can read, never change. |
+| TP-Link Easy Smart switch | Web interface login (admin; these switches have no read-only user). HomeCMDB logs out after each read. Plain HTTP: use on a trusted network only. |
+| Pi-hole 6 | App password (Settings → Web interface / API → app password), or none if Pi-hole has no password. Reads the network table (MAC, IPv4/IPv6, host names) and logs out after each read. Pi-hole has no read-only login. |
+
+HomeCMDB also suggests Home Assistant integrations for network devices: devices Home Assistant discovered (DHCP, zeroconf, SSDP) but that were not added, and devices whose MAC prefix or host name matches the DHCP matcher of an integration that is not set up yet. These suggestions are shown in the panel and can be ignored like any other.
+
+## Wifi sources
+
+HomeCMDB also reads mesh wifi and access point systems through the Home Assistant integration you already use for them. Nothing to configure: when the integration is set up, each client gets its access point, band (2.4/5/6 GHz), wired or wireless, and network (main, guest, ...), plus a *connected to* relation to its access point. Satellites are linked to the main node. Exclude the integration under *Sources* to turn this off.
+
+| System | Integration | Notes |
+| --- | --- | --- |
+| TP-Link Deco | [ha-tplink-deco](https://github.com/amosyuen/ha-tplink-deco) (`tplink_deco`, custom) | Uses the device trackers it creates for Decos and clients. |
+| Ubiquiti UniFi | UniFi Network (`unifi`) | Access point (`ap_mac`), band, SSID, guest; wired clients. |
+| AVM FRITZ!Box | FRITZ!Box Tools (`fritz`) | Box or repeater a client is on (mesh), LAN/WLAN, SSID. |
+| MikroTik | MikroTik (`mikrotik`) | Wireless clients and SSID. |
+| TP-Link Omada, ASUSWRT, Netgear, Keenetic, Huawei LTE, Ruckus Unleashed, Vodafone Station, Nmap Tracker | their core integrations | MAC, IP, host name and online, also without a router adapter. |
+
+Any integration whose trackers name the access point can be added: subclass `TrackerSource` (or `WifiSource` for something else) in `custom_components/homecmdb/wifi.py` and register it in `WIFI_SOURCES`. A device that one of these integrations only created to hang a client's tracker on is classified as the client it is, not as a router.
+
+## Least privilege at a glance
+
+| Source | What HomeCMDB needs | Checked by HomeCMDB |
+| --- | --- | --- |
+| OPNsense | API key of a separate user with only the dashboard, ARP table and DHCP leases pages | Yes: a privilege test when saving, and a daily check that reports a key with more rights than needed |
+| Proxmox VE | User and token with role *PVEAuditor* on `/` (`.Audit` rights only) | Yes: reports a token that can do more than read, and explains empty results caused by privilege separation |
+| TP-Link Easy Smart | Admin login (no read-only user exists) | Logs out after each read; backs off after a refused login |
+| Pi-hole 6 | App password | Logs out after each read |
+| Wifi systems and routers through Home Assistant | Nothing extra: uses the entities of the integration you already have | – |
+| Certificates | Nothing: reads the TLS certificate of devices with an `https://` web address | – |
+
+Passwords, tokens and API keys are stored in the HomeCMDB config entry (like any Home Assistant integration) and are part of HomeCMDB back-ups; keep downloaded back-ups safe.
+
+## Suggestions
+
+HomeCMDB suggests where a source would help: devices that look like a Proxmox host, an Easy Smart switch, OPNsense or Pi-hole, devices a Home Assistant integration supports but that are not set up (Home Assistant's own discovery and DHCP matchers), and systems such as Synology, UniFi, FRITZ!Box or printers that Home Assistant does not know yet. Suggestions are not counted as problems and can be ignored.
+
+## Adding an adapter
+
+Adapters are small classes; nothing in HomeCMDB is specific to one brand outside them.
+
+| Kind | Base class | Register in | Implement |
+| --- | --- | --- | --- |
+| Router (ARP/DHCP) | `RouterAdapter` (`adapters/base.py`) | `ADAPTERS` (`adapters/__init__.py`) | `options_schema`, `async_get_router_info`, `async_get_clients`; optionally `async_excess_privileges` |
+| Device you log in on | `DeviceAdapter` (`adapters/devices.py`) | `CONNECTION_ADAPTERS` | return `DeviceData` with ports, nodes, guests or clients |
+| Wifi / tracker integration in HA | `TrackerSource` or `WifiSource` (`wifi.py`) | `WIFI_SOURCES` | map the integration's entities to access point, band and network |
+
+Add the texts for the settings to `strings.json` and `translations/*.json`, and a test with recorded API answers under `tests/`.

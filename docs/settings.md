@@ -1,0 +1,148 @@
+# Settings and modules
+
+Open **Settings → Devices & services → HomeCMDB → Configure**. The texts below are the ones shown in Home Assistant (English); defaults are listed at the end.
+
+## Inventory sources
+
+| Setting | Meaning |
+| --- | --- |
+| Integrations to leave out | Devices that only come from these integrations are not added to the inventory. |
+
+## Router
+
+Optional: read the ARP table and DHCP leases from your router to find devices Home Assistant does not know, with their IP address and online status. HomeCMDB also works without a router.
+
+| Setting | Meaning |
+| --- | --- |
+| Router type |  |
+
+## Connections (log in on devices)
+
+Some devices tell more when HomeCMDB may log in (read only): a hypervisor its virtual machines, network cards and passed-through hardware; a switch its ports.
+
+The settings page lists the configured connections and the suggested ones (also shown in the panel).
+
+## Scan schedule
+
+How often HomeCMDB looks by itself. Choose 'Manually' to only scan with the 'Scan now' button in the panel. Less often means less load on the Raspberry Pi; changes in Home Assistant itself (new or renamed devices) are always picked up right away.
+
+| Setting | Meaning |
+| --- | --- |
+| Discovery (router and wifi) | Reads the router's ARP table and DHCP leases and the wifi access points. |
+| Problem checks | Offline devices, new devices, IP address conflicts. Devices count as offline after 15 minutes. |
+
+## Clean up old items
+
+Phones, tablets and watches often use a random (private) MAC address per network. That leaves old items that never come back. Choose what happens to items that have been gone for a while: seen only by the router and no longer online, or removed from Home Assistant.
+
+| Setting | Meaning |
+| --- | --- |
+| Gone after | After how many days of absence an item counts as old. |
+| What to do | Hiding is safe: the item is kept, comes back by itself when it shows up again and can be shown in the panel with 'Show old items'. Forgetting only deletes items you did nothing with (no own values, merges or relations); the rest is hidden. |
+| Seen only briefly: gone after | Items the router saw for less than a day (a visitor, or a phone with a new private MAC that could not be tied to a known device) are hidden or forgotten sooner. Never = same as other items. |
+| Follow devices that change their private MAC | A phone or laptop that picks a new random (private) MAC keeps the same host name. With this on, items with a private MAC and the same specific host name become one item, which keeps the old MACs. Generic names such as iPhone or android never count. Items you merged, split or related yourself are left alone. |
+
+## Modules and disk use
+
+Switch parts of HomeCMDB on or off. Disk use now: …. HomeCMDB writes to disk only when something changes (at most every 30 seconds) and nothing goes to the HA database except two sensors (number of items and open problems, small numbers in the long-term statistics).
+
+• Wifi / access points: reads the device trackers of your mesh or access point integration (e.g. TP-Link Deco, UniFi, FRITZ!Box, MikroTik, Omada) to show which access point and band a device uses. No extra disk use; turn off if the trackers are wrong or you do not need it.
+• Zigbee mesh: shows through which router or coordinator each Zigbee device talks, with link quality. Reads ZHA's own topology scan; with Zigbee2MQTT it asks for a network map every 6 hours over MQTT. No extra disk use. Hue and other bridges do not share their mesh.
+• Problem detection: offline, new devices, IP conflicts, updates, connections. Small file (problems); keeps your ignores and exceptions.
+• Event on new problem: fires homecmdb_problem_opened for automations. Every event is stored in the HA database (recorder) and shows in the logbook; turn off if you do not use it, or exclude the event in the recorder settings.
+• Vulnerabilities (CVE): uses the internet, off by default. Searches once a day for known vulnerabilities via the NVD (NIST), with CISA KEV and FIRST EPSS. Only product names (manufacturer/model, CPE) and CVE numbers leave your network. Cache file (cve) grows with the number of different products, usually under 1 MB.
+• Change history: records per device when the IP (IPv4), MAC, hostname, firmware, class, room, access point, switch port, relations or your own values change. Online state, signal, battery and Zigbee routes are not logged; a new value only counts once it has held for 10 minutes. Own file (changes), at most 3000 lines (a few hundred kB), written only when something changes.
+• IP overview: addresses per subnet (DHCP lease, reservation, fixed, router), free blocks and conflicts, in the panel. Calculated on request from what is already known; nothing stored, nothing scanned. Subnets are /24 unless you list others below.
+• Certificate watch: once a day (and with Check now) reads the TLS certificate of each device whose web address starts with https:// and warns before it expires. Only connects to your own devices; nothing stored.
+
+Advice for an SD card or small SSD: leave detection on, turn off the event if you do not use it, and set the scan frequency to 5 minutes or more.
+
+| Setting | Meaning |
+| --- | --- |
+| Wifi / access points |  |
+| Zigbee mesh |  |
+| Problem detection |  |
+| Event on new problem (for automations) |  |
+| Check vulnerabilities (CVE) |  |
+| NVD API key (optional) | Without a key the NVD allows 5 requests per 30 seconds, so the first check takes longer. Request a free key at nvd.nist.gov/developers/request-an-api-key. |
+| Keep change history |  |
+| IP overview (per subnet) |  |
+| Certificate watch (https devices) |  |
+| Subnets for the IP overview (optional) | Comma-separated, e.g. 192.168.0.0/23, 10.0.0.0/16. Leave empty: every address falls in its own /24. |
+
+## Problem rules and history
+
+Choose which rules run, how long something must last before it is a problem and how long the problem history is kept. The history is a small file of its own (at most 2000 lines, written at most once a minute).
+
+| Setting | Meaning |
+| --- | --- |
+| Rules on |  |
+| Offline after | How long a device must be gone before it counts as offline. |
+| IP conflict after | Routers keep ARP entries up to 20 minutes; shorter can give false conflicts. |
+| Keep history |  |
+| Battery low at | A battery at or below this percentage is a warning, at or below a quarter of it an error. Devices with only a 'battery low' flag count when it is on. |
+| Warranty / end of life warning | How many days before the warranty date (entered per device in the panel) it becomes a warning, and how long after it the expired warranty stays as info. The same number of days is used before an expected end of life. |
+| Certificate warning | How many days before a TLS certificate expires it becomes a warning. An expired certificate is an error (a warning when self-signed). |
+| Sleepy devices offline after | Devices with a battery and Zigbee end devices often check in only every few hours, and some integrations then mark them unavailable. They count as offline only after this. HomeCMDB also learns per device: one that came back by itself after being away gets 1.5 times that time (at most a day is learned). |
+
+## Back-up and weekly report
+
+Back-up: one zip file in /config/homecmdb/backups with everything HomeCMDB keeps (your edits, merges, manual devices and relations, ignores and exceptions, history, changes), the settings of HomeCMDB and, if you want, the uploaded manuals and invoices. The settings include passwords and API keys of your connections: keep a downloaded back-up safe. Automatic back-ups are made at night; make one by hand, download or restore in the panel (Report & back-up). The /config folder is also in Home Assistant's own backups.
+
+Weekly report: on the chosen day and hour a summary of the past week (new and gone devices, changes, problems, warranty, batteries, certificates, vulnerabilities, last back-up). Always visible in the panel and fired as event homecmdb_weekly_report with the counts (for your own automations, e.g. a phone notification); optionally also as a Home Assistant notification.
+
+| Setting | Meaning |
+| --- | --- |
+| Automatic back-up |  |
+| Keep back-ups |  |
+| Include manuals and invoices |  |
+| Weekly report |  |
+| Day of the report |  |
+| Hour of the report |  |
+| Show the report as a notification |  |
+
+### Connection: Proxmox VE
+
+Use an API token with read-only rights:
+1. Datacenter > Permissions > Users > Add: user 'homecmdb', realm 'Proxmox VE authentication server' (pve). No password needed.
+2. Datacenter > Permissions > API Tokens > Add: user homecmdb@pve, token id e.g. 'homecmdb'. Leave 'Privilege Separation' on. Copy the secret (shown once).
+3. Datacenter > Permissions > Add > User Permission: path '/', user homecmdb@pve, role 'PVEAuditor', Propagate on.
+4. Datacenter > Permissions > Add > API Token Permission: path '/', token homecmdb@pve!homecmdb, role 'PVEAuditor', Propagate on. (With privilege separation the token gets only what both the user and the token may do, so both lines are needed.)
+
+PVEAuditor can only read (.Audit rights). If the token can do more, HomeCMDB reports it.
+
+### Connection: TP-Link Easy Smart switch
+
+For TL-SG105E, TL-SG108E, TL-SG116E, TL-SG1016DE and similar. These switches have no read-only user, so HomeCMDB logs in with the admin account, reads the system page and the port status, and logs out right away (the switch allows one session at a time).
+
+These switches do not show which device is on which port; HomeCMDB shows per port whether a cable is connected and at what speed. Link devices to the switch by hand in the panel.
+
+The web interface uses plain HTTP: the password crosses your network unencrypted.
+
+### Connection: Pi-hole
+
+For Pi-hole 6 or newer. HomeCMDB reads the network table (devices that ask Pi-hole for DNS, with MAC, IPv4 and IPv6 addresses and host names) and logs out again. Use an app password (Settings, Web interface / API, Configure app password); leave empty if your Pi-hole has no password. Pi-hole has no read-only login.
+
+With a router connection the router decides whether a device is online; Pi-hole only adds addresses (such as IPv6) and devices the router does not show.
+
+## Defaults
+
+Units: `interval` in seconds, `*_grace` in minutes, `*_days` in days, `battery_threshold` in %, `report_day` 0 = Monday.
+
+| Option | Default |
+| --- | --- |
+| `interval` | 300 |
+| `stale_days` | 30 |
+| `transient_days` | 1 |
+| `cert_days` | 30 |
+| `offline_grace` | 15 |
+| `sleepy_grace` | 720 |
+| `conflict_grace` | 20 |
+| `history_days` | 90 |
+| `battery_threshold` | 20 |
+| `warranty_days` | 30 |
+| `change_days` | 180 |
+| `backup_days` | 7 |
+| `backup_keep` | 8 |
+| `report_day` | 0 |
+| `report_hour` | 8 |

@@ -1,0 +1,26 @@
+# Privacy and security
+
+HomeCMDB is built to stay local and to read only.
+
+## What stays local
+
+- The inventory, problems, history, changes, own values, manuals, invoices, reports and back-ups are stored in your Home Assistant configuration (`.storage/homecmdb.*` and `/config/homecmdb/`).
+- Nothing is written to the Home Assistant database except the two sensors (their detailed attributes are excluded from the recorder) and, if switched on, the events.
+- The network map library is shipped with the integration; the panel loads nothing from the internet.
+
+## What HomeCMDB connects to
+
+| Connection | When | What |
+| --- | --- | --- |
+| Your router, switches, hypervisor, Pi-hole | Only for the sources you set up | Read-only API calls on your own network |
+| Your devices' web servers | Certificate watch (on by default, can be switched off) | Opens a TLS connection to read the certificate of devices with an `https://` web address |
+| NVD (NIST), CISA KEV, FIRST EPSS | Only with the vulnerability module (off by default) | Product names (manufacturer, model, CPE) and CVE ids. No names, addresses or other details of your devices |
+| The AI you chose in Home Assistant | Only when you click *Ask AI* on a problem | A short brief of that one problem: the device's name, class, model, firmware, IP address, host name, what it hangs off, recent changes and earlier problems. The AI can only answer; it gets no tools and cannot change anything. Whether it leaves your network depends on the AI (a local model stays local) |
+
+## Credentials
+
+Passwords, tokens and API keys for sources are stored in the HomeCMDB config entry, as with any Home Assistant integration, and are included in HomeCMDB back-ups. Keep downloaded back-ups safe. Prefer read-only accounts; HomeCMDB tests the rights of OPNsense and Proxmox VE keys and reports keys that can do more than read (see [sources.md](sources.md#least-privilege-at-a-glance)).
+
+## Who can see what
+
+The HomeCMDB panel and all websocket commands are for administrators only. The dashboard card shows problem titles and device names to every user who can see that dashboard.
