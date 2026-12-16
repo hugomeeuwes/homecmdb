@@ -81,6 +81,11 @@ class ConfigurationItem:
     online: bool | None = None
     last_seen: str | None = None
     present_in_network: bool = False
+    # Subnet of the first private IPv4 address (configured IPAM subnets,
+    # else its /24) and the router interface the device was seen on (with
+    # VLANs this is one interface per VLAN). Used to group the map.
+    subnet: str | None = None
+    network_segment: str | None = None
     # Wifi data from an access point system (TP-Link Deco, ...).
     connection_type: str | None = None  # wired / wireless
     access_point: str | None = None  # CI id of the access point / mesh node

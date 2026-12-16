@@ -62,6 +62,17 @@ def _ipv4(ip: str) -> ipaddress.IPv4Address | None:
     return addr
 
 
+def subnet_of(ip: str, subnets: list[ipaddress.IPv4Network]) -> str | None:
+    """Subnet of a private IPv4 address: a configured one, else its /24."""
+    addr = _ipv4(ip)
+    if addr is None:
+        return None
+    net = next((n for n in subnets if addr in n), None) or ipaddress.ip_network(
+        f"{addr}/{DEFAULT_PREFIX}", strict=False
+    )
+    return str(net)
+
+
 def _kind(client: NetworkClient) -> str:
     if client.own:
         return KIND_ROUTER
