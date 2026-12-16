@@ -20,6 +20,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .adapters import normalize_mac
+from .registry import all_devices
 
 CONNECTION_WIRED = "wired"
 CONNECTION_WIRELESS = "wireless"
@@ -257,7 +258,7 @@ class TrackerSource(WifiSource):
         # Access points known only by name (FRITZ!Box mesh): look them up
         # among this integration's trackers and devices.
         if wanted_names:
-            for device in dev_reg.devices.values():
+            for device in all_devices(dev_reg):
                 if self.domain not in _device_domains(hass, device):
                     continue
                 dev_mac = _device_mac(dev_reg, device.id)

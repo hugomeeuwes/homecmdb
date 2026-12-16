@@ -37,6 +37,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
+from homeassistant.loader import IntegrationNotFound, async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -294,7 +295,7 @@ class BackupManager:
         name = new_name(dt_util.now(), reason)
         meta = {
             "created": dt_util.now().isoformat(),
-            "version": _version(self.hass),
+            "version": await _async_version(self.hass),
             "reason": reason,
         }
         await self.hass.async_add_executor_job(
@@ -332,12 +333,13 @@ async def _async_flush(manager: InventoryManager) -> None:
             await obj.async_flush()
 
 
-def _version(hass: HomeAssistant) -> str:
-    manifest = Path(__file__).with_name("manifest.json")
+async def _async_version(hass: HomeAssistant) -> str:
+    """HomeCMDB's version, from HA's cached manifest (no file I/O in the loop)."""
     try:
-        return json.loads(manifest.read_text())["version"]
-    except (OSError, ValueError, KeyError):
+        integration = await async_get_integration(hass, DOMAIN)
+    except IntegrationNotFound:
         return "?"
+    return str(integration.version or "?")
 
 
 def _path(hass: HomeAssistant, name: str) -> Path:

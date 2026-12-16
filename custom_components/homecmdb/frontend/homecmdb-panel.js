@@ -3069,22 +3069,23 @@ class HomeCMDBPanel extends HTMLElement {
       !q || [a.ip, a.name, a.mac, a.hostname].some((v) => v && v.toLowerCase().includes(q));
     let shown = 0;
     let html = ipam.router ? "" : `<tr><td class="sub" colspan="5">${esc(this._t("ipam_no_router"))}</td></tr>`;
-    for (const net of ipam.subnets) {
-      const addrs = net.addresses.filter(match);
+    for (const net of ipam.subnets || []) {
+      const addrs = (net.addresses || []).filter(match);
       if (q && !addrs.length) continue;
       shown += addrs.length;
-      const prefix = net.subnet.endsWith("/24") ? net.subnet.split(".").slice(0, 3).join(".") + "." : null;
+      const prefix = (net.subnet || "").endsWith("/24") ? net.subnet.split(".").slice(0, 3).join(".") + "." : null;
       const short = (ip) => (prefix && ip.startsWith(prefix) ? ip.slice(prefix.length) : ip);
-      const ranges = net.free_ranges
+      const freeRanges = net.free_ranges || [];
+      const ranges = freeRanges
         .map(([a, b]) => (a === b ? short(a) : `${short(a)}–${short(b)}`))
         .join(", ");
-      const kinds = Object.entries(net.by_kind)
+      const kinds = Object.entries(net.by_kind || {})
         .map(([k, n]) => `${this._t(`kind_${k}`)} ${n}`)
         .join(" · ");
       html += `<tr class="group"><td colspan="5"><b>${esc(this._t("ipam_subnet", { subnet: net.subnet, used: net.used, free: net.free, online: net.online }))}</b>${
         net.conflicts ? ` <span class="bat-text error">⚠ ${esc(this._t("ipam_conflicts", { count: net.conflicts }))}</span>` : ""
       }<div class="sub">${esc(kinds)}</div>${
-        ranges ? `<div class="sub">${esc(this._t("ipam_free"))}: <span class="mono">${esc(ranges)}</span>${net.free_ranges.length >= 40 ? ` ${esc(this._t("ipam_more"))}` : ""}</div>` : ""
+        ranges ? `<div class="sub">${esc(this._t("ipam_free"))}: <span class="mono">${esc(ranges)}</span>${freeRanges.length >= 40 ? ` ${esc(this._t("ipam_more"))}` : ""}</div>` : ""
       }</td></tr>`;
       html += addrs
         .map((a) => {
@@ -3105,7 +3106,7 @@ class HomeCMDBPanel extends HTMLElement {
         .join("");
     }
     root.getElementById("count").textContent = this._t("count", { shown, total: this._cis.length });
-    body.innerHTML = ipam.subnets.length ? html : note("ipam_empty");
+    body.innerHTML = ipam.subnets?.length ? html : note("ipam_empty");
   }
 
   _certState(days) {
