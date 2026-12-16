@@ -41,6 +41,7 @@ offered version changes. All carry a reason. Problems themselves are recalculate
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -61,6 +62,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
+from homeassistant.loader import async_get_dhcp, async_get_integrations
 from homeassistant.util import dt as dt_util
 from homeassistant.util import ulid as ulid_util
 
@@ -92,10 +94,12 @@ from .const import (
 from .history import ProblemHistory
 from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
 from .models import ConfigurationItem
-from .suggestions import find_suggestions
+from .suggestions import TARGET_HA, discovered_devices, find_suggestions
 
 SIGNAL_PROBLEMS_UPDATED = f"{DOMAIN}_problems_updated"
 EVENT_PROBLEM_OPENED = f"{DOMAIN}_problem_opened"
+
+_LOGGER = logging.getLogger(__name__)
 
 STORAGE_KEY = f"{DOMAIN}.problems"
 STORAGE_VERSION = 1
@@ -203,6 +207,10 @@ class ProblemManager:
         )
         self.warranty_days = int(options.get(CONF_WARRANTY_DAYS, DEFAULT_WARRANTY_DAYS))
         self.cert_days = int(options.get(CONF_CERT_DAYS, DEFAULT_CERT_DAYS))
+        # DHCP matchers of all integrations (MAC prefix / host name).
+        self.dhcp_matchers: list[dict[str, Any]] = []
+        self._names: dict[str, str] = {}  # integration domain -> name
+        self._names_loading: set[str] = set()
         # All battery entities of CIs, for the overview (see _collect_batteries).
         self.batteries: list[dict[str, Any]] = []
         self.conflict_grace = timedelta(
@@ -212,6 +220,10 @@ class ProblemManager:
     async def async_setup(self) -> None:
         """Load decisions, evaluate and start listening."""
         await self.history.async_setup()
+        try:
+            self.dhcp_matchers = list(await async_get_dhcp(self.hass))
+        except Exception:
+            _LOGGER.debug("No DHCP matchers", exc_info=True)
         stored = await self._store.async_load() or {}
         self._acks = stored.get("acks", {})
         self.exceptions = stored.get("exceptions", [])
@@ -788,7 +800,23 @@ class ProblemManager:
             cis,
             router_adapter=router.adapter.adapter_type if router else None,
             connections=list(self.inventory.entry.options.get(CONF_CONNECTIONS) or []),
+            discovered=discovered_devices(self.hass),
+            dhcp_matchers=self.dhcp_matchers,
         )
+        unknown = {
+            item["integration"]
+            for item in found
+            if item["integration"] and item["integration"] not in self._names
+        } - self._names_loading
+        if unknown:
+            self._names_loading |= unknown
+            self.hass.async_create_background_task(
+                self._async_load_names(unknown), f"{DOMAIN} integration names"
+            )
+        for item in found:
+            if item["target"] == TARGET_HA:
+                domain = item["integration"]
+                item["integration_name"] = self._names.get(domain) or domain
         return [
             Problem(
                 key=f"{RULE_CONNECT}:{item['key']}",
@@ -797,11 +825,32 @@ class ProblemManager:
                 ci_ids=item["ci_ids"],
                 since=self._baseline,
                 details={
-                    k: item[k] for k in ("target", "how", "adapter", "integration")
+                    k: item[k]
+                    for k in (
+                        "target",
+                        "how",
+                        "adapter",
+                        "integration",
+                        "integration_name",
+                        "source",
+                    )
+                    if k in item
                 },
             )
             for item in found
         ]
+
+    async def _async_load_names(self, domains: set[str]) -> None:
+        """Integration names for the suggestion texts, then evaluate again."""
+        loaded = await async_get_integrations(self.hass, domains)
+        for domain in domains:
+            integration = loaded.get(domain)
+            self._names[domain] = (
+                integration.name
+                if not isinstance(integration, BaseException)
+                else domain
+            )
+        self.async_evaluate()
 
     def _check_vulnerabilities(
         self, cis: dict[str, ConfigurationItem]

@@ -69,6 +69,8 @@ HomeCMDB works without a router adapter. Configure one under the integration's o
 
 To add another device, subclass `DeviceAdapter` in `adapters/devices.py` (return `DeviceData` with ports, nodes or guests) and register it in `CONNECTION_ADAPTERS`.
 
+HomeCMDB also suggests Home Assistant integrations for network devices: devices Home Assistant discovered (DHCP, zeroconf, SSDP) but that were not added, and devices whose MAC prefix or host name matches the DHCP matcher of an integration that is not set up yet. These suggestions are shown in the panel and can be ignored like any other.
+
 To add another router, subclass `RouterAdapter` in `custom_components/homecmdb/adapters/` (implement `options_schema`, `async_get_router_info` and `async_get_clients`; optionally `async_excess_privileges`) and register it in `ADAPTERS`.
 
 ## Wifi sources
