@@ -396,6 +396,48 @@ def is_random_mac(mac: str | None) -> bool:
         return False
 
 
+# Host names that many devices share (defaults); never proof of one device.
+GENERIC_HOSTNAMES = frozenset(
+    {
+        "android",
+        "client",
+        "device",
+        "dhcp",
+        "esp",
+        "esp32",
+        "esp8266",
+        "espressif",
+        "galaxy",
+        "host",
+        "ipad",
+        "iphone",
+        "laptop",
+        "linux",
+        "localhost",
+        "phone",
+        "unknown",
+        "watch",
+        "wlan0",
+    }
+)
+
+
+def host_key(hostname: str | None) -> str | None:
+    """A host name that names one device (lower case, no domain), or None.
+
+    Too short, generic ("iPhone", "android", "localhost") or just a MAC or IP
+    in disguise is no proof that two addresses belong to one device.
+    """
+    if not hostname:
+        return None
+    key = hostname.strip().lower().rstrip(".").split(".", 1)[0]
+    if key in ("", "*") or len(key) < 4 or key in GENERIC_HOSTNAMES:
+        return None
+    if re.fullmatch(r"[0-9a-f]{12}|[0-9a-f]{2}([-:_][0-9a-f]{2}){5}|[0-9-]+", key):
+        return None
+    return key
+
+
 def guess_class(
     *,
     hostname: str | None = None,

@@ -42,6 +42,7 @@ from .const import (
     CONF_CHANGE_DAYS,
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
+    CONF_FOLLOW_RANDOM_MAC,
     CONF_MESH_ENABLED,
     CONF_STALE_ACTION,
     CONF_WIFI_ENABLED,
@@ -64,11 +65,13 @@ from .const import (
     STALE_REMOVE,
     STORAGE_KEY,
     STORAGE_VERSION,
+    TRANSIENT_SPAN_HOURS,
     scan_interval,
     stale_days,
+    transient_days,
 )
 from .cve import is_generic_model
-from .guess import guess_class
+from .guess import guess_class, host_key, is_random_mac
 from .manuals import DOC_KINDS, async_remove_document, doc_field
 from .mesh import (
     NeighborEntry,
@@ -96,6 +99,8 @@ from .reconcile import NEAR_MAC_DISTANCE, Fragment, pair, reconcile
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
 _LOGGER = logging.getLogger(__name__)
+#: How many earlier private MACs of a device are kept (see old_macs).
+MAX_OLD_MACS = 20
 
 
 def _ip_sort_key(ip: str) -> tuple[int, int]:
@@ -731,14 +736,21 @@ class InventoryManager(ConnectionMergeMixin):
         that was noticed). Items that are only hidden come back by
         themselves when they show up again. "Forget" only deletes items
         without anything entered by hand (overrides, merges, relations);
-        those are hidden instead, so no work is lost.
+        those are hidden instead, so no work is lost. A network-only item
+        seen for less than TRANSIENT_SPAN_HOURS (one visit, a private MAC
+        that changed) is "transient" and goes after ``transient_days``.
         """
         days = stale_days(self.entry.options)
-        if not days:
-            for ci in self.cis.values():
-                ci.stale = False
+        short_days = transient_days(self.entry.options)
+        now_dt = dt_util.parse_datetime(now)
+        for ci in self.cis.values():
+            ci.stale = False
+            ci.transient = False
+        if not days and not short_days:
             return
-        limit = dt_util.parse_datetime(now) - timedelta(days=days)
+        limit = now_dt - timedelta(days=days) if days else None
+        short_limit = now_dt - timedelta(days=short_days) if short_days else None
+        span = timedelta(hours=TRANSIENT_SPAN_HOURS)
         forget = self.entry.options.get(CONF_STALE_ACTION) == STALE_REMOVE
         in_manual_relation = {c for rel in self._manual_relations for c in rel[::2]}
         removed: set[str] = set()
@@ -762,19 +774,36 @@ class InventoryManager(ConnectionMergeMixin):
                 if ci.online:
                     continue
                 since = ci.last_seen or record.get("last_seen") or ci.first_seen
+                # Seen only briefly: one visit, or one of many private MACs
+                # that could not be tied to a device. Hidden sooner.
+                first = dt_util.parse_datetime(ci.first_seen)
+                last = dt_util.parse_datetime(since)
+                if (
+                    short_limit is not None
+                    and first is not None
+                    and last is not None
+                    and last - first < span
+                    and not record.get("overrides")
+                    and not ci.previous_macs
+                ):
+                    ci.transient = True
+                    # Whichever setting hides it first.
+                    limit_for_ci = max(filter(None, (limit, short_limit)))
+                else:
+                    limit_for_ci = limit
+                if last is None or limit_for_ci is None or last > limit_for_ci:
+                    continue
+                ci.stale = True
+                if forget and self._may_forget(ci_id, record, in_manual_relation):
+                    removed.add(ci_id)
+                continue
             else:
                 continue
             seen = dt_util.parse_datetime(since)
-            if seen is None or seen > limit:
+            if seen is None or limit is None or seen > limit:
                 continue
             ci.stale = True
-            if (
-                forget
-                and not record.get("overrides")
-                and ci_id not in self._group_members
-                and ci_id not in in_manual_relation
-                and not any(ci_id in link for link in self._links | self._splits)
-            ):
+            if forget and self._may_forget(ci_id, record, in_manual_relation):
                 removed.add(ci_id)
         if not removed:
             return
@@ -792,7 +821,18 @@ class InventoryManager(ConnectionMergeMixin):
             if s.ci_a not in removed and s.ci_b not in removed
         ]
         self._dirty = True
-        _LOGGER.info("Forgot %d items that were gone for %d days", len(removed), days)
+        _LOGGER.info("Forgot %d items that were gone", len(removed))
+
+    def _may_forget(
+        self, ci_id: str, record: dict[str, Any], in_manual_relation: set[str]
+    ) -> bool:
+        """Nothing entered by hand would be lost by forgetting this item."""
+        return (
+            not record.get("overrides")
+            and ci_id not in self._group_members
+            and ci_id not in in_manual_relation
+            and not any(ci_id in link for link in self._links | self._splits)
+        )
 
     def _clean_names(self) -> None:
         """Drop control characters and extra spaces that some devices send
@@ -1398,6 +1438,8 @@ class InventoryManager(ConnectionMergeMixin):
         for mac in clients.keys() - ci_by_mac.keys():
             if mac not in ci_by_record_mac:
                 ci_by_record_mac[mac] = self._new_record(now, mac=mac)
+        if self.entry.options.get(CONF_FOLLOW_RANDOM_MAC, True):
+            self._follow_rotating_macs(clients, ci_by_record_mac)
 
         for mac, ci_id in ci_by_record_mac.items():
             if self._member_of.get(ci_id, ci_id) != ci_id:
@@ -1428,6 +1470,7 @@ class InventoryManager(ConnectionMergeMixin):
                 first_seen=record["first_seen"],
                 present_in_ha=False,
                 interfaces=[Interface("mac", mac)],
+                previous_macs=list(record.get("old_macs", [])),
                 hostname=record.get("hostname"),
                 last_seen=record.get("last_seen"),
                 online=False if active else None,
@@ -1486,6 +1529,84 @@ class InventoryManager(ConnectionMergeMixin):
             if ci.online is None and any(i.kind == "mac" for i in ci.interfaces):
                 ci.online = False
                 ci.last_seen = self._records.get(ci.ci_id, {}).get("last_seen")
+
+    def _follow_rotating_macs(
+        self, clients: dict[str, NetworkClient], ci_by_record_mac: dict[str, str]
+    ) -> None:
+        """One item for a device that keeps changing its private MAC.
+
+        Phones, tablets and some laptops pick a new random (locally
+        administered) MAC now and then, and each one looked like a new
+        device. Network-only items with such a MAC and the same, specific
+        host name are folded into the oldest one (its id, own values and
+        history stay); it takes the newest MAC and keeps the old ones in
+        ``old_macs``. Items the user merged, split or related are left alone.
+        """
+        protected = {c for link in self._links | self._splits for c in link}
+        protected |= {c for rel in self._manual_relations for c in rel[::2]}
+        groups: dict[str, list[str]] = {}
+        for mac, rid in ci_by_record_mac.items():
+            record = self._records.get(rid)
+            if (
+                record is None
+                or not is_random_mac(mac)
+                or rid in protected
+                or rid in self._member_of
+                or rid in self._group_members
+                or record.get("manual")
+                or record.get("router")
+            ):
+                continue
+            client = clients.get(mac)
+            key = host_key(
+                (client.hostname if client else None) or record.get("hostname")
+            )
+            if key:
+                groups.setdefault(key, []).append(rid)
+        for rids in groups.values():
+            if len(rids) < 2:
+                continue
+
+            def rank(rid: str) -> tuple[bool, str, str]:
+                rec = self._records[rid]
+                client = clients.get(rec["mac"])
+                return (
+                    bool(client and client.online),
+                    rec.get("last_seen") or "",
+                    rec["first_seen"],
+                )
+
+            current = self._records[max(rids, key=rank)]["mac"]
+            rids.sort(key=lambda r: self._records[r]["first_seen"])
+            keep = rids[0]
+            target = self._records[keep]
+            old: list[str] = list(target.get("old_macs", []))
+            last_seen = [target.get("last_seen") or ""]
+            for rid in rids[1:]:
+                record = self._records.pop(rid)
+                self.cis.pop(rid, None)
+                old += [*record.get("old_macs", []), record["mac"]]
+                last_seen.append(record.get("last_seen") or "")
+                self._absorb_record(target, record)
+                for key in ("hostname", "vendor"):
+                    if record.get(key) and not target.get(key):
+                        target[key] = record[key]
+            old.append(target["mac"])
+            for rid in rids:
+                for mac, owner in list(ci_by_record_mac.items()):
+                    if owner == rid:
+                        del ci_by_record_mac[mac]
+            target["mac"] = current
+            target["old_macs"] = list(dict.fromkeys(m for m in old if m != current))[
+                -MAX_OLD_MACS:
+            ]
+            if max(last_seen):
+                target["last_seen"] = max(last_seen)
+            ci_by_record_mac[current] = keep
+            self._dirty = True
+            _LOGGER.debug(
+                "Folded %d items with a rotating MAC into %s", len(rids) - 1, keep
+            )
 
     def _fold_router_interfaces(
         self,

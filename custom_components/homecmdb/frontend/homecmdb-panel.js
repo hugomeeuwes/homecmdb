@@ -390,6 +390,11 @@ const TEXT = {
     show_stale: "Show old items",
     stale: "old",
     stale_title: "Gone longer than the clean-up setting; hidden unless 'Show old items' is on.",
+    transient: "seen briefly",
+    transient_title: "Seen for less than a day (a visitor, or a private MAC that changed); hidden sooner, see the clean-up setting.",
+    rotating_mac: "changing MAC",
+    previous_macs_note: "Uses a private MAC that changes; {count} earlier MAC address(es) were folded into this item.",
+    f_previous_macs: "Earlier MAC addresses",
     class_reason: "guessed from {reason}",
     reason_hostname: "host name",
     reason_name: "device name",
@@ -806,6 +811,11 @@ const TEXT = {
     show_stale: "Oude items tonen",
     stale: "oud",
     stale_title: "Langer weg dan de opruiminstelling; verborgen tenzij 'Oude items tonen' aan staat.",
+    transient: "kort gezien",
+    transient_title: "Minder dan een dag gezien (een bezoeker, of een privé-MAC die wisselde); wordt eerder verborgen, zie de opruiminstelling.",
+    rotating_mac: "wisselend MAC",
+    previous_macs_note: "Gebruikt een wisselend privé-MAC-adres; {count} eerdere MAC-adres(sen) zijn in dit item samengevoegd.",
+    f_previous_macs: "Eerdere MAC-adressen",
     class_reason: "geraden op {reason}",
     reason_hostname: "hostnaam",
     reason_name: "apparaatnaam",
@@ -1571,6 +1581,7 @@ class HomeCMDBPanel extends HTMLElement {
           ...ci.labels,
           ...ci.integrations,
           ...ci.interfaces.map((i) => i.address),
+          ...(ci.previous_macs || []),
         ]
           .filter(Boolean)
           .join(" ")
@@ -2961,7 +2972,7 @@ class HomeCMDBPanel extends HTMLElement {
       <div class="detail-head">
         <div>
           <h2>${esc(ci.name)}</h2>
-          <div class="sub">${esc(this._className(ci.ci_class))}${ci.class_reason ? ` <span class="badge" title="${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))}">?</span>` : ""}${ci.stale ? ` <span class="badge" title="${esc(this._t("stale_title"))}">${esc(this._t("stale"))}</span>` : ""} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
+          <div class="sub">${esc(this._className(ci.ci_class))}${ci.class_reason ? ` <span class="badge" title="${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))}">?</span>` : ""}${ci.stale ? ` <span class="badge" title="${esc(this._t("stale_title"))}">${esc(this._t("stale"))}</span>` : ""}${ci.transient ? ` <span class="badge" title="${esc(this._t("transient_title"))}">${esc(this._t("transient"))}</span>` : ""}${ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("previous_macs_note", { count: ci.previous_macs.length }))}">${esc(this._t("rotating_mac"))}</span>` : ""} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
         </div>
         <button class="icon" data-action="close" title="${esc(this._t("close"))}">✕</button>
       </div>
@@ -3002,6 +3013,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_wifi_network", ci.wifi_network ? (TEXT.en[`net_${ci.wifi_network}`] ? this._t(`net_${ci.wifi_network}`) : ci.wifi_network) : null)}
         ${ap ? `<dt>${esc(this._t("f_access_point"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(ap.ci_id)}">${esc(ap.name)}</button></dd>` : ""}
         ${field("f_interfaces", ci.interfaces.map((i) => `${i.kind}: ${i.address}`))}
+        ${field("f_previous_macs", (ci.previous_macs || []).slice().reverse())}
         ${field("f_switch_port", ci.switch_port)}
         ${this._meshFields(ci)}
         ${field(
