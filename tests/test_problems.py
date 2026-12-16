@@ -638,3 +638,73 @@ async def test_investigate_with_and_without_ai(
         {"type": "homecmdb/problems/investigate", "key": key, "agent": "light.x"}
     )
     assert not (await client.receive_json())["success"]
+
+
+async def test_investigate_falls_back_and_explains(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, hass_ws_client
+) -> None:
+    """A failing AI Task falls back to the same integration's conversation
+    agent; when all fail, the error says why (not "unknown error")."""
+    from homeassistant.core import ServiceCall, SupportsResponse
+    from homeassistant.helpers import entity_registry as er
+
+    manager = await _setup(hass)
+    _esp_device(hass, MAC_A, "Kelder ESP")
+    manager.async_rebuild()
+    manager.async_set_network(
+        _snapshot(NetworkClient(MAC_A, ["192.168.1.2"], online=True))
+    )
+    manager.async_set_network(_snapshot(NetworkClient(MAC_A, ["192.168.1.2"])))
+    client = await hass_ws_client(hass)
+    freezer.tick(timedelta(minutes=16))
+    manager.problems.async_evaluate()
+    (key,) = manager.problems.problems
+
+    class SdkError(Exception):
+        pass
+
+    async def generate(call: ServiceCall):
+        raise SdkError("quota exceeded")
+
+    answers = {"conversation": "Kijk naar de stroom."}
+
+    async def process(call: ServiceCall):
+        if answers["conversation"] is None:
+            raise SdkError()
+        return {
+            "response": {
+                "response_type": "action_done",
+                "speech": {"plain": {"speech": answers["conversation"]}},
+            }
+        }
+
+    hass.services.async_register(
+        "ai_task", "generate_data", generate, supports_response=SupportsResponse.ONLY
+    )
+    hass.services.async_register(
+        "conversation", "process", process, supports_response=SupportsResponse.ONLY
+    )
+    entry = MockConfigEntry(domain="google_generative_ai_conversation")
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    for domain in ("ai_task", "conversation"):
+        registry.async_get_or_create(
+            domain, "google", "g", config_entry=entry, suggested_object_id="google"
+        )
+        hass.states.async_set(f"{domain}.google", "unknown")
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/investigate", "key": key, "agent": "ai_task.google"}
+    )
+    result = (await client.receive_json())["result"]
+    assert result["answer"] == "Kijk naar de stroom."
+    assert result["agent"] == "conversation.google"
+
+    answers["conversation"] = None
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/investigate", "key": key, "agent": "ai_task.google"}
+    )
+    reply = await client.receive_json()
+    assert not reply["success"]
+    assert "quota exceeded" in reply["error"]["message"]
+    assert "SdkError" in reply["error"]["message"]
