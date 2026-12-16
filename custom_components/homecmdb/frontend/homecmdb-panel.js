@@ -33,7 +33,6 @@ const LIFE_FIELDS = [
   ["warranty_until", "f_warranty_until", "date"],
   ["end_of_life", "f_end_of_life", "date"],
   ["manual_url", "f_manual_url", "url"],
-  ["notes", "f_notes", "textarea"],
 ];
 
 // Uploadable documents per CI: kind (URL /api/homecmdb/<kind>), label key.
@@ -179,7 +178,8 @@ const TEXT = {
     f_manual_url: "Manual (link)",
     f_invoice: "Invoice",
     f_documents: "Documents",
-    f_notes: "Notes",
+    f_notes: "Remarks",
+    notes_add: "Add",
     life_hint: "Entered by hand; nothing overwrites these. A warning appears {days} days before the warranty ends (Settings → HomeCMDB → Configure → Problem rules).",
     life_none: "No purchase or warranty data yet.",
     life_empty: "No devices with purchase or warranty data in this selection. Open a device and choose Edit under “Purchase, warranty and documents”.",
@@ -604,7 +604,8 @@ const TEXT = {
     f_manual_url: "Handleiding (link)",
     f_invoice: "Factuur",
     f_documents: "Documenten",
-    f_notes: "Notities",
+    f_notes: "Opmerkingen",
+    notes_add: "Toevoegen",
     life_hint: "Vul je zelf in; niets overschrijft dit. {days} dagen voor het einde van de garantie komt er een waarschuwing (Instellingen → HomeCMDB → Configureren → Probleemregels).",
     life_none: "Nog geen aankoop- of garantiegegevens.",
     life_empty: "Geen apparaten met aankoop- of garantiegegevens in deze selectie. Open een apparaat en kies Bewerken bij “Aankoop, garantie en documenten”.",
@@ -1884,6 +1885,9 @@ class HomeCMDBPanel extends HTMLElement {
       else if (action === "edit") {
         this._editing = this._selected;
         this._renderDetail();
+      } else if (action === "edit-notes") {
+        this._editing = `notes:${this._selected}`;
+        this._renderDetail();
       } else if (action === "edit-life") {
         this._editing = `life:${this._selected}`;
         this._renderDetail();
@@ -2361,6 +2365,22 @@ class HomeCMDBPanel extends HTMLElement {
     return days <= 0 ? "error" : days <= (this._warrantyDays ?? 30) ? "warn" : "ok";
   }
 
+  // Free-text remarks on any item (stored as the "notes" override).
+  _notesSection(ci) {
+    const editing = this._editing === `notes:${ci.ci_id}`;
+    const head = `<h3>${esc(this._t("f_notes"))}${editing ? "" : ` <button class="link" data-action="edit-notes">${esc(this._t(ci.notes ? "edit" : "notes_add"))}</button>`}</h3>`;
+    if (editing) {
+      return `${head}<form class="edit-form" data-key="${esc(ci.ci_id)}">
+        <textarea data-field="notes" rows="4">${esc(ci.notes ?? "")}</textarea>
+        <div class="buttons">
+          <button type="submit" class="action">${esc(this._t("save"))}</button>
+          <button type="button" class="action secondary" data-action="edit-cancel">${esc(this._t("cancel"))}</button>
+        </div>
+      </form>`;
+    }
+    return ci.notes ? `${head}<p class="pre">${esc(ci.notes)}</p>` : head;
+  }
+
   _lifeSection(ci) {
     if (SOFTWARE_CLASSES.has(ci.ci_class) && !LIFE_FIELDS.some(([k]) => ci[k])) return "";
     const editing = this._editing === `life:${ci.ci_id}`;
@@ -2407,7 +2427,6 @@ class HomeCMDBPanel extends HTMLElement {
         ${dd("f_end_of_life", dated(ci.end_of_life, true))}
         ${dd("f_manual", manual)}
         ${dd("f_invoice", this._docLinks(ci, "invoice"))}
-        ${dd("f_notes", ci.notes ? `<span class="pre">${esc(ci.notes)}</span>` : "")}
       </dl>
       <div class="merge">
         ${DOC_KINDS.map(
@@ -2997,6 +3016,7 @@ class HomeCMDBPanel extends HTMLElement {
         <button class="icon" data-action="close" title="${esc(this._t("close"))}">✕</button>
       </div>
       ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
+      ${this._notesSection(ci)}
       ${
         ciProblems.length
           ? `<h3>${esc(this._t("section_problems"))}</h3><ul class="problems">${ciProblems
@@ -3201,6 +3221,7 @@ const STYLE = `
   .pre { white-space: pre-wrap; }
   .file-pick { cursor: pointer; display: inline-flex; align-items: center; }
   .edit-form textarea { flex: 1; font: inherit; }
+  .edit-form > textarea { width: 100%; box-sizing: border-box; }
   .dot.unknown { background: var(--disabled-text-color, #9e9e9e); }
   .badge {
     display: inline-block;
