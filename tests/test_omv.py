@@ -34,10 +34,31 @@ ANSWERS = {
             "size": "4000787030016",
             "isroot": False,
         },
+        {
+            "devicename": "sdb",
+            "devicefile": "/dev/sdb",
+            "model": "QEMU HARDDISK",
+            "vendor": "QEMU",
+            "serialnumber": "drive-scsi0",
+            "size": "34359738368",
+            "isroot": True,
+        },
     ],
     ("Smart", "getList"): {
         "total": 1,
-        "data": [{"canonicaldevicefile": "/dev/sda", "overallstatus": "BAD_SECTOR"}],
+        "data": [
+            {
+                "canonicaldevicefile": "/dev/sda",
+                "overallstatus": "BAD_SECTOR",
+                "temperature": 38,
+            },
+            # SMART unreadable (virtual disk): BAD_STATUS without temperature.
+            {
+                "devicefile": "/dev/sdb",
+                "overallstatus": "BAD_STATUS",
+                "temperature": "",
+            },
+        ],
     },
     ("FileSystemMgmt", "enumerateFilesystems"): [
         {
@@ -133,6 +154,8 @@ async def test_omv_storage(
     assert disk.storage["smart"] == "BAD_SECTOR"
     rels = {(r.from_ci, r.type, r.to_ci) for r in inv.relationships}
     assert (disk.ci_id, "part_of", nas.ci_id) in rels
+    vdisk = next(c for c in inv.cis.values() if c.serial_number == "drive-scsi0")
+    assert "smart" not in vdisk.storage
     assert calls[-1] == ("Session", "logout")
     share = next(c for c in inv.cis.values() if c.name == "photos (omv)")
     assert share.ci_class == "service"
@@ -152,6 +175,7 @@ async def test_omv_storage(
     found = {(p.rule, p.ci_ids[0]): p for p in inv.problems.problems.values()}
     assert found[("storage_problem", nas.ci_id)].severity == "error"
     assert found[("storage_problem", disk.ci_id)].details["name"] == "SMART: BAD_SECTOR"
+    assert ("storage_problem", vdisk.ci_id) not in found
     update = found[("update_available", nas.ci_id)]
     assert update.details["count"] == 2
     assert update.details["packages"] == ["openmediavault", "docker-ce"]

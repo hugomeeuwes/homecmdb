@@ -41,22 +41,41 @@ def _rows(result: Any) -> list[dict[str, Any]]:
     return [r for r in result or [] if isinstance(r, dict)]
 
 
+#: Disks of a virtual machine (no SMART of their own).
+_VIRTUAL_DISK = ("qemu", "virtio", "vmware", "vbox", "virtual disk", "xen")
+
+
+def _is_virtual(disk: dict[str, Any]) -> bool:
+    text = " ".join(
+        str(disk.get(k) or "") for k in ("vendor", "model", "devicefile")
+    ).lower()
+    return any(word in text for word in _VIRTUAL_DISK)
+
+
 def parse_disks(
     disks: list[dict[str, Any]], smart: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Disks with their SMART assessment (None = no SMART, e.g. virtual)."""
-    health = {
-        str(r.get("devicefile") or r.get("canonicaldevicefile")): r.get("overallstatus")
-        for r in smart
-    }
-    health.update(
-        {str(r.get("canonicaldevicefile")): r.get("overallstatus") for r in smart}
-    )
+    health: dict[str, str | None] = {}
+    for row in smart:
+        status = row.get("overallstatus")
+        # When openmediavault cannot read SMART at all it still reports
+        # BAD_STATUS, without a temperature: that is "unknown", not bad.
+        if status == "BAD_STATUS" and row.get("temperature") in ("", None):
+            status = "UNKNOWN"
+        for key in ("devicefile", "canonicaldevicefile"):
+            if row.get(key):
+                health[str(row[key])] = status
     result = []
     for disk in disks:
         device = str(disk.get("devicefile") or disk.get("canonicaldevicefile") or "")
         if not device:
             continue
+        smart_status = health.get(device) or health.get(
+            str(disk.get("canonicaldevicefile"))
+        )
+        if _is_virtual(disk):
+            smart_status = None  # virtual disks have no real SMART data
         result.append(
             {
                 "device": disk.get("devicename") or device.rsplit("/", 1)[-1],
@@ -64,8 +83,7 @@ def parse_disks(
                 "vendor": str(disk.get("vendor") or "").strip() or None,
                 "serial": str(disk.get("serialnumber") or "").strip() or None,
                 "size": _int(disk.get("size")),
-                "smart": health.get(device)
-                or health.get(str(disk.get("canonicaldevicefile"))),
+                "smart": smart_status,
                 "system_disk": bool(disk.get("isroot")),
             }
         )
