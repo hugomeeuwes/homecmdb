@@ -60,6 +60,8 @@ def snapshot(ci: ConfigurationItem, relations: list[str]) -> dict[str, Any]:
     values["ip"] = sorted(ip for ip in ci.ip_addresses if "." in ip and ":" not in ip)
     values["mac"] = sorted({i.address for i in ci.interfaces if i.kind == "mac"})
     values["relations"] = relations
+    if ci.wan.get("ipv4"):
+        values["wan_ip"] = ci.wan["ipv4"]
     values["present"] = ci.present_in_ha
     values[EXISTS] = True
     return {k: v for k, v in values.items() if v not in (None, "", [])}

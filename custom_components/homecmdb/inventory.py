@@ -150,6 +150,7 @@ CONNECTION_RECORD_KEYS = (
     "pve_guest",
     "pci",
     "pve_nic",
+    "pve_disk",
     "omv_disk",
     "omv_share",
     "docker_machine",
@@ -1492,6 +1493,7 @@ class InventoryManager(ConnectionMergeMixin):
         self.router_ci_id = router_ci_id
         if snapshot is not None and router_ci_id in self.cis:
             router_ci = self.cis[router_ci_id]
+            router_ci.wan = dict(snapshot.router.wan or {})
             router_ci.pending_updates = [
                 u for u in router_ci.pending_updates if u.get("source") != "router"
             ]

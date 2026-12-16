@@ -80,6 +80,14 @@ DNSMASQ_HOST_PATHS = (
     "/api/dnsmasq/settings/searchHost",
 )
 
+# Internet connection (optional): interfaces overview (WAN address, link)
+# and gateway monitoring (online, delay, loss).
+INTERFACE_INFO_PATHS = (
+    "/api/interfaces/overview/interfaces_info",
+    "/api/interfaces/overview/interfacesInfo",
+)
+GATEWAY_STATUS_PATHS = ("/api/routes/gateway/status",)
+
 DHCP_LEASE_NAMES = (
     "Status: DHCP leases (ISC)",
     "Services: DHCP: Kea(v4)",
@@ -163,6 +171,11 @@ class OPNsenseAdapter(RouterAdapter):
             ("Diagnostics: ARP Table", ARP_PATHS),
             ("Diagnostics: NDP Table (IPv6, optional)", NDP_PATHS),
             (
+                "Status: Interfaces (internet connection, optional)",
+                INTERFACE_INFO_PATHS,
+            ),
+            ("System: Gateways (internet connection, optional)", GATEWAY_STATUS_PATHS),
+            (
                 "Services: Unbound DNS: Edit Host and Domain Override (optional)",
                 UNBOUND_OVERRIDE_PATHS,
             ),
@@ -204,9 +217,14 @@ class OPNsenseAdapter(RouterAdapter):
             if "check for updates" in updates
             else None
         )
+        interfaces, gateways = await asyncio.gather(
+            self._safe_rows(INTERFACE_INFO_PATHS),
+            self._safe_gateways(),
+        )
         return RouterInfo(
             name=data.get("name") or "OPNsense",
             update_available=update_available,
+            wan=parse_wan(interfaces, gateways),
             manufacturer="Deciso",
             model="OPNsense",
             firmware=firmware,
@@ -296,6 +314,15 @@ class OPNsenseAdapter(RouterAdapter):
         apply_dns_names(clients, dns_names(unbound_rows, dnsmasq_rows))
         return clients
 
+    async def _safe_gateways(self) -> list[dict[str, Any]]:
+        """Gateway monitoring items, or [] when not available."""
+        try:
+            data = await self._get_first(GATEWAY_STATUS_PATHS)
+        except (_NotAvailable, AdapterError):
+            return []
+        items = data.get("items") if isinstance(data, dict) else None
+        return [i for i in items or [] if isinstance(i, dict)]
+
     async def _safe_rows(self, paths: tuple[str, ...]) -> list[dict[str, Any]]:
         """Rows of a search endpoint, or [] when it is not available."""
         try:
@@ -306,6 +333,51 @@ class OPNsenseAdapter(RouterAdapter):
         if isinstance(data, dict):
             data = data.get("rows", [])
         return [row for row in data if isinstance(row, dict)]
+
+
+def _number(text: Any) -> float | None:
+    match = re.match(r"\s*([0-9.]+)", str(text or ""))
+    return float(match.group(1)) if match else None
+
+
+def parse_wan(
+    interfaces: list[dict[str, Any]], gateways: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """The internet connection: the interface called WAN (else the first
+    with a gateway) and the state of its gateway monitor."""
+    if not interfaces and not gateways:
+        return None
+    wan = next(
+        (i for i in interfaces if str(i.get("identifier") or "").lower() == "wan"),
+        None,
+    ) or next((i for i in interfaces if i.get("gateways")), None)
+    result: dict[str, Any] = {}
+    gateway_ips: list[str] = []
+    if wan is not None:
+        gateway_ips = [str(g) for g in wan.get("gateways") or []]
+        result.update(
+            {
+                "interface": wan.get("description") or wan.get("identifier"),
+                "status": wan.get("status"),
+                "ipv4": str(wan.get("addr4") or "").split("/")[0] or None,
+                "ipv6": str(wan.get("addr6") or "").split("/")[0] or None,
+                "gateway": gateway_ips[0] if gateway_ips else None,
+            }
+        )
+    gateway = next(
+        (g for g in gateways if str(g.get("address")) in gateway_ips), None
+    ) or next((g for g in gateways if g.get("status") != "force_down"), None)
+    if gateway is not None:
+        status = str(gateway.get("status") or "")
+        result["gateway_status"] = {
+            "none": "online",
+            "down": "offline",
+            "force_down": "offline",
+        }.get(status, status or None)
+        result["delay_ms"] = _number(gateway.get("delay"))
+        result["loss_pct"] = _number(gateway.get("loss"))
+        result.setdefault("gateway", gateway.get("address"))
+    return {k: v for k, v in result.items() if v not in (None, "")} or None
 
 
 def dns_names(

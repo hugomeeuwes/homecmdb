@@ -388,7 +388,8 @@
         "connection_failed": "Connection fails",
         "certificate_expiring": "Certificate expires",
         "supply_low": "Printer supply low",
-        "storage_problem": "Storage nearly full or disk unhealthy"
+        "storage_problem": "Storage nearly full or disk unhealthy",
+        "internet_down": "Internet connection down"
       }
     },
     "grace": {
