@@ -150,6 +150,7 @@ CONNECTION_RECORD_KEYS = (
     "pve_guest",
     "pci",
     "pve_nic",
+    "omv_disk",
     "docker_machine",
     "docker_engine",
     "docker_container",

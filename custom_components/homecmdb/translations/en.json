@@ -285,6 +285,19 @@
           "auth_key": "At least 8 characters.",
           "priv_key": "At least 8 characters; AES-128."
         }
+      },
+      "connection_omv": {
+        "title": "openmediavault",
+        "description": "HomeCMDB reads the openmediavault system (version, pending package updates), the disks with their SMART health and the file systems with how full they are, and logs out again. openmediavault has no read-only administrator: use the admin account (or another member of the admin group). HomeCMDB only calls read methods. A file system at 90% or more and a disk with bad SMART health are reported.",
+        "data": {
+          "url": "Address",
+          "username": "User name",
+          "password": "Password",
+          "verify_ssl": "Verify certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.10"
+        }
       }
     },
     "error": {
@@ -355,7 +368,8 @@
         "snmp_switch": "Managed switch via SNMP (v2c/v3)",
         "docker": "Docker host (Engine API via read-only proxy)",
         "portainer": "Portainer (all Docker environments)",
-        "snmp_printer": "Network printer via SNMP (toner, ink, pages)"
+        "snmp_printer": "Network printer via SNMP (toner, ink, pages)",
+        "omv": "openmediavault (disks, storage, updates)"
       }
     },
     "rules": {
@@ -373,7 +387,8 @@
         "connection_privileges": "Login of a connection can do more than read",
         "connection_failed": "Connection fails",
         "certificate_expiring": "Certificate expires",
-        "supply_low": "Printer supply low"
+        "supply_low": "Printer supply low",
+        "storage_problem": "Storage nearly full or disk unhealthy"
       }
     },
     "grace": {

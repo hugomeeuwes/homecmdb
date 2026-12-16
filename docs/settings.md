@@ -129,6 +129,10 @@ For Pi-hole 6 or newer. HomeCMDB reads the network table (devices that ask Pi-ho
 
 With a router connection the router decides whether a device is online; Pi-hole only adds addresses (such as IPv6) and devices the router does not show.
 
+### Connection: openmediavault
+
+Address, user and password of an openmediavault administrator. The NAS's CI (found by MAC, IP or host name, else made) gets the version, its file systems (size and how full) and pending package updates. Each disk becomes a hardware CI (vendor, model, serial number, size, SMART health) that is part of the NAS. A file system at 90% or more is a warning (95%: an error), and a disk whose SMART health is not good is an error (*Storage problem*).
+
 ### Connection: Docker host
 
 The Docker Engine API of one host, through a read-only proxy (for example `tecnativa/docker-socket-proxy` with `CONTAINERS=1` and `INFO=1`). Address: `host:2375` (http when no scheme is given). Each container becomes a CI that runs on *Docker (<host>)*, which runs on the machine with that address (the CI with that IP, host name or web address, else one is made). Containers of one Compose project are part of an application CI with the project's name. A CI whose web address is that machine with a port a container publishes (for example an app's Home Assistant integration) runs on that container. Containers on a macvlan network with their own MAC are linked to what the network sees under that MAC.

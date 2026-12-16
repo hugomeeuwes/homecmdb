@@ -115,6 +115,9 @@ class ConfigurationItem:
     # Updates a source knows of besides HA update entities (router firmware,
     # host packages): [{"source", "title", "installed", "latest", "count"}].
     pending_updates: list[dict[str, Any]] = field(default_factory=list)
+    # Storage: disks {"device", "size", "smart", "system_disk"} on a disk CI,
+    # {"filesystems": [...]} on a NAS (see adapters/omv.py).
+    storage: dict[str, Any] = field(default_factory=dict)
     # Printers: supplies [{"name", "kind", "level", "some_left"}], counter.
     supplies: list[dict[str, Any]] = field(default_factory=list)
     page_count: int | None = None

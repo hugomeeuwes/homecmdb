@@ -125,6 +125,9 @@ RULE_WARRANTY = "warranty_expiring"
 RULE_END_OF_LIFE = "end_of_life"
 RULE_CERTIFICATE = "certificate_expiring"
 RULE_SUPPLY = "supply_low"
+RULE_STORAGE = "storage_problem"
+#: File systems this full (percent) are a warning, from the second an error.
+STORAGE_WARN, STORAGE_ERROR = 90, 95
 #: Printer supplies at or below this share (percent) are reported.
 SUPPLY_THRESHOLD = 10
 #: Rules that are advice, not problems (not counted, not on the card).
@@ -141,6 +144,7 @@ RULES = (
     RULE_UPDATE,
     RULE_BATTERY,
     RULE_SUPPLY,
+    RULE_STORAGE,
     RULE_WARRANTY,
     RULE_END_OF_LIFE,
     RULE_CERTIFICATE,
@@ -320,6 +324,7 @@ class ProblemManager:
                 *self._check_updates(cis),
                 *self._check_batteries(),
                 *self._check_supplies(cis),
+                *self._check_storage(cis),
                 *self._check_lifecycle(cis),
                 *self._check_certificates(cis),
                 *self._check_router_privileges(),
@@ -759,6 +764,46 @@ class ProblemManager:
                     },
                 )
             )
+        return problems
+
+    def _check_storage(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+        """Nearly full file systems and disks whose SMART health is not good."""
+        problems: list[Problem] = []
+        now = dt_util.utcnow().isoformat()
+        for ci in cis.values():
+            if ci.stale or not ci.storage:
+                continue
+            for fs in ci.storage.get("filesystems") or []:
+                used = fs.get("used_percent")
+                if used is None or used < STORAGE_WARN:
+                    continue
+                name = fs.get("label") or fs.get("mountpoint") or "?"
+                problems.append(
+                    Problem(
+                        key=f"{RULE_STORAGE}:{ci.ci_id}:{fs.get('mountpoint') or name}",
+                        rule=RULE_STORAGE,
+                        severity=SEVERITY_ERROR
+                        if used >= STORAGE_ERROR
+                        else SEVERITY_WARNING,
+                        ci_ids=[ci.ci_id],
+                        since=now,
+                        details={"name": f"{name}: {used}%", "level": used},
+                    )
+                )
+            smart = ci.storage.get("smart")
+            if smart and smart != "GOOD":
+                problems.append(
+                    Problem(
+                        key=f"{RULE_STORAGE}:{ci.ci_id}:smart",
+                        rule=RULE_STORAGE,
+                        severity=SEVERITY_WARNING
+                        if smart == "BAD_ATTRIBUTE_IN_THE_PAST"
+                        else SEVERITY_ERROR,
+                        ci_ids=[ci.ci_id],
+                        since=now,
+                        details={"name": f"SMART: {smart}"},
+                    )
+                )
         return problems
 
     def _check_supplies(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
@@ -1326,6 +1371,7 @@ RULE_WEIGHT = {
     RULE_UPDATE: 0,
     RULE_BATTERY: 0,
     RULE_SUPPLY: 0,
+    RULE_STORAGE: 5,
     RULE_NEW_DEVICE: -5,
     RULE_ROUTER_PRIVILEGES: -5,
     RULE_CONNECTION_PRIVILEGES: -5,

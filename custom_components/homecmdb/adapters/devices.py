@@ -29,6 +29,8 @@ KIND_NEIGHBORS = "neighbors"
 KIND_CONTAINERS = "containers"
 #: A network printer (supplies, page counter).
 KIND_PRINTER = "printer"
+#: A storage system (NAS): disks, file systems, package updates.
+KIND_STORAGE = "storage"
 
 
 @dataclass(slots=True)
@@ -149,6 +151,12 @@ class DeviceData:
     supplies: list[dict[str, Any]] = field(default_factory=list)
     page_count: int | None = None
     printer_status: str | None = None
+    # Storage (KIND_STORAGE): disks {"device", "model", "vendor", "serial",
+    # "size", "smart", "system_disk"}, file systems {"label", "type",
+    # "mountpoint", "size", "available", "used_percent"}, package updates.
+    disks: list[dict[str, Any]] = field(default_factory=list)
+    filesystems: list[dict[str, Any]] = field(default_factory=list)
+    updates: list[dict[str, str]] = field(default_factory=list)
     # Container engines and their containers (KIND_CONTAINERS).
     docker_hosts: list[DockerHost] = field(default_factory=list)
     containers: list[Container] = field(default_factory=list)

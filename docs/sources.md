@@ -73,6 +73,7 @@ In HomeCMDB pick router *OpenWrt* with user `homecmdb` and that password. The pr
 | --- | --- |
 | Proxmox VE | API token (`user@pve!token`). Make a user `homecmdb@pve`, an API token for it (privilege separation on), and give both the user and the token the role *PVEAuditor* on `/` (with privilege separation a token only gets what both may do). Only `.Audit` rights: it can read, never change. |
 | TP-Link Easy Smart switch | Web interface login (admin; these switches have no read-only user). HomeCMDB logs out after each read. Plain HTTP: use on a trusted network only. |
+| openmediavault | Admin login of the web interface (openmediavault has no read-only administrator; HomeCMDB only calls read methods and logs out after each read). Reads version, pending package updates, disks with SMART health and file systems with how full they are. |
 | Docker host | The Docker Engine API through a read-only proxy, never the socket itself (that is root on the host). For example `tecnativa/docker-socket-proxy` with `CONTAINERS=1`, `INFO=1` and `POST=0` (default) on port 2375. Reads containers (image, version, state, published ports, Compose project) and the engine version. HomeCMDB checks whether writes get through (by starting a container that does not exist) and reports it. |
 | NAS with Docker (Synology Container Manager, TrueNAS SCALE apps, Unraid, OMV compose) | These all run Docker: use a *Docker host* connection to a read-only socket proxy running on the NAS, or Portainer. Hardware, disks and volumes come from the NAS's own Home Assistant integration. |
 | Portainer | Access token (My account → Access tokens) of a user with as few rights as possible. Reads every Docker environment (socket, agent, Edge agent). An administrator token is reported. |
@@ -105,6 +106,7 @@ Any integration whose trackers name the access point can be added: subclass `Tra
 | Proxmox VE | User and token with role *PVEAuditor* on `/` (`.Audit` rights only) | Yes: reports a token that can do more than read, and explains empty results caused by privilege separation |
 | TP-Link Easy Smart | Admin login (no read-only user exists) | Logs out after each read; backs off after a refused login |
 | Pi-hole 6 | App password | Logs out after each read |
+| openmediavault | Admin login (no read-only admin exists) | Logs out after each read |
 | Docker host | A read-only API proxy (containers and info only) | Yes: reports an API that allows writes |
 | Portainer | Access token of a non-administrator user | Yes: reports an administrator token |
 | Network printer (SNMP) | Read-only community (v2c) or a v3 user | No (as for switches) |
