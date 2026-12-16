@@ -1488,6 +1488,20 @@ class InventoryManager(ConnectionMergeMixin):
                 )
 
         self.router_ci_id = router_ci_id
+        if snapshot is not None and router_ci_id in self.cis:
+            router_ci = self.cis[router_ci_id]
+            router_ci.pending_updates = [
+                u for u in router_ci.pending_updates if u.get("source") != "router"
+            ]
+            if snapshot.router.update_available:
+                router_ci.pending_updates.append(
+                    {
+                        "source": "router",
+                        "title": f"{snapshot.router.model or snapshot.router.name} firmware",
+                        "installed": snapshot.router.firmware,
+                        "latest": None,
+                    }
+                )
         if snapshot is not None and router_ci_id is not None:
             self._fold_router_interfaces(snapshot, clients, ci_by_mac, router_ci_id)
         # Network-only devices, from the snapshot and from earlier runs.

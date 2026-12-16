@@ -93,6 +93,8 @@ class Node:
     name: str
     online: bool | None = None
     nics: list[HostNic] = field(default_factory=list)
+    # Package updates waiting on the node: [{"package", "installed", "latest"}].
+    updates: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(slots=True)

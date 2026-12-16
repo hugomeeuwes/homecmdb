@@ -210,6 +210,16 @@ class ProxmoxApiAdapter(DeviceAdapter):
                     for nic in nics
                     if isinstance(nic, dict) and nic.get("iface")
                 ]
+                # Package updates from the node's last "apt update" (Sys.Audit).
+                node.updates = [
+                    {
+                        "package": str(pkg["Package"]),
+                        "installed": str(pkg.get("OldVersion") or ""),
+                        "latest": str(pkg.get("Version") or ""),
+                    }
+                    for pkg in await self._get_or(f"/nodes/{node.name}/apt/update", [])
+                    if isinstance(pkg, dict) and pkg.get("Package")
+                ]
             nodes.append(node)
 
         guests: list[Guest] = []

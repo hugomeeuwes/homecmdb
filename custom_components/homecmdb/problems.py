@@ -609,11 +609,9 @@ class ProblemManager:
             for device_id in ci.ha_device_ids or [ci.ha_device_id]:
                 if device_id:
                     ci_by_device[device_id] = ci.ci_id
-        if not ci_by_device:
-            return []
         ent_reg = er.async_get(self.hass)
         problems: list[Problem] = []
-        for state in self.hass.states.async_all("update"):
+        for state in self.hass.states.async_all("update") if ci_by_device else ():
             if state.state != STATE_ON:
                 continue
             entry = ent_reg.async_get(state.entity_id)
@@ -636,6 +634,29 @@ class ProblemManager:
                     },
                 )
             )
+        # Updates a source knows of (router firmware, host packages), for
+        # CIs that have no HA update entity saying so already.
+        covered = {cid for p in problems for cid in p.ci_ids}
+        for ci in cis.values():
+            if ci.disabled or ci.ci_id in covered:
+                continue
+            for update in ci.pending_updates:
+                problems.append(
+                    Problem(
+                        key=f"{RULE_UPDATE}:{ci.ci_id}:{update.get('source')}",
+                        rule=RULE_UPDATE,
+                        severity=SEVERITY_WARNING,
+                        ci_ids=[ci.ci_id],
+                        since=dt_util.utcnow().isoformat(),
+                        details={
+                            "title": update.get("title"),
+                            "installed_version": update.get("installed"),
+                            "latest_version": update.get("latest"),
+                            "count": update.get("count"),
+                            "packages": update.get("packages", []),
+                        },
+                    )
+                )
         return problems
 
     def _collect_batteries(

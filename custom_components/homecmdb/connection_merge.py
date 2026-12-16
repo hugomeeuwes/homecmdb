@@ -564,6 +564,26 @@ class ConnectionMergeMixin:
                 ci.firmware = data.firmware
                 ci.sources["firmware"] = SOURCE_CONNECTION
             ci.connection = self.connections[conn_id].adapter.adapter_type
+            ci.pending_updates = [
+                u for u in ci.pending_updates if u.get("source") != "packages"
+            ]
+            if node.updates:
+                main = next(
+                    (u for u in node.updates if u["package"] == "pve-manager"), None
+                )
+                ci.pending_updates.append(
+                    {
+                        "source": "packages",
+                        "title": f"{node.name}: {len(node.updates)} package updates",
+                        "installed": main["installed"] if main else ci.firmware,
+                        # Changes whenever the set of updates changes.
+                        "latest": main["latest"]
+                        if main
+                        else f"{len(node.updates)} packages",
+                        "count": len(node.updates),
+                        "packages": [u["package"] for u in node.updates[:30]],
+                    }
+                )
             if node.online is not None and not ci.present_in_ha:
                 ci.online = node.online
             node_ci[node.name] = ci

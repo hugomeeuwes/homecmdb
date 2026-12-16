@@ -194,8 +194,19 @@ class OPNsenseAdapter(RouterAdapter):
             if match := _VERSION_RE.match(str(line).strip()):
                 firmware = match.group(1)
                 break
+        # "updates" is a dashboard text: the English one says whether the
+        # last firmware check found updates (other languages: unknown).
+        updates = str(data.get("updates") or "").lower()
+        update_available = (
+            True
+            if "pending updates" in updates
+            else False
+            if "check for updates" in updates
+            else None
+        )
         return RouterInfo(
             name=data.get("name") or "OPNsense",
+            update_available=update_available,
             manufacturer="Deciso",
             model="OPNsense",
             firmware=firmware,

@@ -96,7 +96,7 @@ ARP = {
 }
 
 
-def _mock_router(aioclient_mock: AiohttpClientMocker) -> None:
+def _mock_router(aioclient_mock: AiohttpClientMocker, updates: bool = False) -> None:
     for path in (
         "/api/firewall/filter/search_rule",
         "/api/firewall/filter/searchRule",
@@ -112,7 +112,13 @@ def _mock_router(aioclient_mock: AiohttpClientMocker) -> None:
         aioclient_mock.get(f"{ROUTER_URL}{path}", status=404)
     aioclient_mock.get(
         f"{ROUTER_URL}/api/diagnostics/system/system_information",
-        json={"name": "fw-a.home.arpa", "versions": ["OPNsense 25.7.9-amd64"]},
+        json={
+            "name": "fw-a.home.arpa",
+            "versions": ["OPNsense 25.7.9-amd64"],
+            "updates": "Click to view pending updates."
+            if updates
+            else "Click to check for updates.",
+        },
     )
     aioclient_mock.get(f"{ROUTER_URL}/api/diagnostics/interface/search_arp", json=ARP)
     aioclient_mock.get(f"{ROUTER_URL}/api/diagnostics/interface/search_ndp", status=404)
@@ -186,6 +192,13 @@ def _mock_proxmox(aioclient_mock: AiohttpClientMocker) -> None:
         "/access/permissions",
         {"/": {"Sys.Audit": 1, "VM.Audit": 1, "VM.PowerMgmt": 1}},
     )
+    get(
+        "/nodes/pve/apt/update",
+        [
+            {"Package": "pve-manager", "OldVersion": "8.4.1", "Version": "8.4.5"},
+            {"Package": "openssl", "OldVersion": "3.0.15-1", "Version": "3.0.16-1"},
+        ],
+    )
 
 
 LOGIN_PAGE = """<html><head><script>
@@ -232,7 +245,7 @@ async def test_connections_merge(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Router ports, VM stack, passthrough NICs and the switch come together."""
-    _mock_router(aioclient_mock)
+    _mock_router(aioclient_mock, updates=True)
     _mock_proxmox(aioclient_mock)
     _mock_switch(aioclient_mock)
     entry = MockConfigEntry(
@@ -294,6 +307,17 @@ async def test_connections_merge(
     assert (eno1.ci_id, "part_of", host.ci_id) in rels
     assert (store_vm.ci_id, "connected_to", eno1.ci_id) in rels
     assert not any(c.name.startswith("vmbr0") for c in cis.values())
+
+    # Updates the router and the Proxmox node know of become problems.
+    manager.problems.async_evaluate()
+    updates = {
+        p.ci_ids[0]: p.details
+        for p in manager.problems.problems.values()
+        if p.rule == "update_available"
+    }
+    assert updates[node.ci_id]["latest_version"] == "8.4.5"
+    assert updates[node.ci_id]["count"] == 2
+    assert updates[router.ci_id]["installed_version"] == "25.7.9"
 
     # The switch item is enriched, not duplicated.
     switch = by_mac["50:91:e3:00:00:01"]

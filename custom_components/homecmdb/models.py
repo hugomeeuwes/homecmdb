@@ -112,6 +112,9 @@ class ConfigurationItem:
     # Made by HomeCMDB from another CI's data (a smart meter from its P1
     # reader): the CI id it was derived from.
     derived_from: str | None = None
+    # Updates a source knows of besides HA update entities (router firmware,
+    # host packages): [{"source", "title", "installed", "latest", "count"}].
+    pending_updates: list[dict[str, Any]] = field(default_factory=list)
     # Printers: supplies [{"name", "kind", "level", "some_left"}], counter.
     supplies: list[dict[str, Any]] = field(default_factory=list)
     page_count: int | None = None
