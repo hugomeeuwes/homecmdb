@@ -121,6 +121,8 @@ CLASS_CONTAINER: Final = "container"
 CLASS_OPERATING_SYSTEM: Final = "operating_system"
 CLASS_APPLICATION: Final = "application"
 CLASS_SERVICE: Final = "service"
+# Something the household uses (Photos, Internet, Heating), added by hand.
+CLASS_BUSINESS_SERVICE: Final = "business_service"
 CLASS_UNKNOWN: Final = "unknown"  # seen on the network, not yet classified
 CI_CLASSES: Final = (
     CLASS_HARDWARE,
@@ -135,6 +137,7 @@ CI_CLASSES: Final = (
     CLASS_OPERATING_SYSTEM,
     CLASS_APPLICATION,
     CLASS_SERVICE,
+    CLASS_BUSINESS_SERVICE,
     CLASS_UNKNOWN,
 )
 

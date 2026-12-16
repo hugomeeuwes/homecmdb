@@ -31,7 +31,9 @@ def _response_v2c(request_id: int, binds: list[tuple[str, bytes]]) -> bytes:
     encoded = b"".join(snmp.ber_seq(snmp.ber_oid(o), v) for o, v in binds)
     pdu = snmp.tlv(
         snmp.RESPONSE,
-        snmp.ber_int(request_id) + snmp.ber_int(0) + snmp.ber_int(0)
+        snmp.ber_int(request_id)
+        + snmp.ber_int(0)
+        + snmp.ber_int(0)
         + snmp.tlv(0x30, encoded),
     )
     return snmp.ber_seq(snmp.ber_int(1), snmp.ber_octets(b"public"), pdu)
@@ -48,7 +50,10 @@ def test_v2c_roundtrip() -> None:
             [
                 ("1.3.6.1.2.1.1.5.0", snmp.ber_octets(b"core-sw")),
                 ("1.3.6.1.2.1.2.2.1.8.1", snmp.ber_int(1)),
-                ("1.3.6.1.2.1.31.1.1.1.15.1", snmp.tlv(0x42, (1000).to_bytes(2, "big"))),
+                (
+                    "1.3.6.1.2.1.31.1.1.1.15.1",
+                    snmp.tlv(0x42, (1000).to_bytes(2, "big")),
+                ),
                 ("1.3.6.1.2.1.1.2.0", snmp.ber_oid("1.3.6.1.4.1.9.1.1")),
                 ("1.3.6.1.2.1.1.9", snmp.tlv(0x82, b"")),
             ],
@@ -98,7 +103,9 @@ class FakeClient:
 
     async def walk(self, base):
         prefix = base + "."
-        return {k[len(prefix):]: v for k, v in self.values.items() if k.startswith(prefix)}
+        return {
+            k[len(prefix) :]: v for k, v in self.values.items() if k.startswith(prefix)
+        }
 
 
 def _mac_index(mac: str) -> str:
@@ -190,9 +197,10 @@ def test_adapter_options() -> None:
     adapter = SnmpSwitchAdapter(None, {"url": "x", "snmp_version": "3"})
     with pytest.raises(AdapterError):
         adapter.codec()
-    adapter.config.update({"v3_user": "ro", "auth_protocol": "sha", "auth_key": "short"})
+    adapter.config.update(
+        {"v3_user": "ro", "auth_protocol": "sha", "auth_key": "short"}
+    )
     with pytest.raises(AdapterError):
         adapter.codec()
     adapter.config.update({"auth_key": "longenough", "priv_protocol": "none"})
     assert isinstance(adapter.codec(), snmp.V3Codec)
-

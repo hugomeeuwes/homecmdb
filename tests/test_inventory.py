@@ -318,6 +318,10 @@ async def test_edit_fields_from_panel(hass: HomeAssistant, hass_ws_client) -> No
     assert ci.sources["ci_class"] == SOURCE_MANUAL
 
     await client.send_json_auto_id(
-        {"type": "homecmdb/set_overrides", "ci_id": ci_id, "values": {"ci_class": "nope"}}
+        {
+            "type": "homecmdb/set_overrides",
+            "ci_id": ci_id,
+            "values": {"ci_class": "nope"},
+        }
     )
     assert not (await client.receive_json())["success"]

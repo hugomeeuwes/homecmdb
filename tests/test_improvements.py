@@ -594,7 +594,10 @@ async def test_brief_visitors_are_hidden_sooner(
 
 
 async def test_cve_manual_search(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, monkeypatch, hass_ws_client
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    monkeypatch,
+    hass_ws_client,
 ) -> None:
     """Search by words or CPE pattern; best fitting product first."""
     monkeypatch.setattr(cve_mod, "DELAY_NO_KEY", 0)
@@ -616,7 +619,9 @@ async def test_cve_manual_search(
                 {
                     "cpe": {
                         "cpeName": "cpe:2.3:o:tp-link:deco_m5_firmware:1.0:*:*:*:*:*:*:*",
-                        "titles": [{"lang": "en", "title": "TP-Link Deco M5 Firmware 1.0"}],
+                        "titles": [
+                            {"lang": "en", "title": "TP-Link Deco M5 Firmware 1.0"}
+                        ],
                     }
                 },
                 {

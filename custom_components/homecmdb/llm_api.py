@@ -94,7 +94,10 @@ class _Tool(llm.Tool):
         annotations = _ANNOTATIONS["annotations"]
 
     async def async_call(
-        self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+        self,
+        hass: HomeAssistant,
+        tool_input: llm.ToolInput,
+        llm_context: llm.LLMContext,
     ) -> JsonObjectType:
         """Run the tool."""
         manager = _manager(hass)

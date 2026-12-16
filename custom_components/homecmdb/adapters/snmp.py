@@ -363,9 +363,15 @@ class V3Codec:
         msg_id = _int(header[0][1])
         flags = header[2][1][0] if header[2][1] else 0
         security = [v for _, v in items(read_tlv(parts[2][1], 0)[1])]
-        engine_id, boots, engine_time = security[0], _int(security[1]), _int(security[2])
+        engine_id, boots, engine_time = (
+            security[0],
+            _int(security[1]),
+            _int(security[2]),
+        )
         mac, salt = security[4], security[5]
-        auth_key, priv_key = self._keys() if engine_id == self.engine_id else (None, None)
+        auth_key, priv_key = (
+            self._keys() if engine_id == self.engine_id else (None, None)
+        )
         if flags & _FLAG_AUTH and auth_key and self.auth_protocol:
             algorithm = AUTH_PROTOCOLS[self.auth_protocol][0]
             blank = data.replace(mac, bytes(len(mac)), 1)
@@ -377,7 +383,9 @@ class V3Codec:
             if not priv_key or tag != _OCTETS:
                 raise ValueError("encrypted reply without privacy key")
             iv = boots.to_bytes(4, "big") + engine_time.to_bytes(4, "big") + salt
-            scoped_raw = read_tlv(_aes_cfb(priv_key, iv, scoped_raw, encrypt=False), 0)[1]
+            scoped_raw = read_tlv(_aes_cfb(priv_key, iv, scoped_raw, encrypt=False), 0)[
+                1
+            ]
         scoped = list(items(scoped_raw))
         pdu = tlv(scoped[2][0], scoped[2][1])
         tag, _, error, binds = decode_pdu(pdu)
@@ -479,9 +487,7 @@ class SnmpClient:
             self.answered = True
             return reply
         if not self.answered:
-            hint = (
-                "community" if isinstance(self.codec, V2cCodec) else "user and keys"
-            )
+            hint = "community" if isinstance(self.codec, V2cCodec) else "user and keys"
             raise AdapterAuthError(
                 f"No SNMP answer from {self.host}: check the address, the {hint} "
                 f"and that SNMP v{self.codec.version} is on"

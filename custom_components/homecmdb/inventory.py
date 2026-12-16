@@ -123,6 +123,7 @@ from .proxmox import (
 )
 from .reconcile import NEAR_MAC_DISTANCE, Fragment, pair, reconcile
 from .registry import all_devices
+from .services import map_services
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
 _LOGGER = logging.getLogger(__name__)
@@ -409,6 +410,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._records: dict[str, dict[str, Any]] = {}
         self.cis: dict[str, ConfigurationItem] = {}
         self.relationships: list[Relationship] = []
+        self.services: dict[str, list[str]] = {}
         self.suggestions: list[Suggestion] = []
         # Manual identification decisions, as pairs of record ids.
         self._links: set[tuple[str, str]] = set()
@@ -765,6 +767,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._clean_names()
         self._assign_subnets()
         self._mark_stale(now)
+        self.services = map_services(self.cis, self.relationships)
         self.changes.async_update(self.cis, self.relationships, dt_util.utcnow())
         if self._dirty:
             # Only structural changes are saved right away; last_seen and

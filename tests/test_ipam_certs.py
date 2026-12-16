@@ -245,7 +245,9 @@ def test_certificate_targets_include_logins() -> None:
                 base_url="https://192.168.100.2:8006",
             ),
             "b": coordinator(
-                "tplink_easy_smart", "192.168.1.30", "192.168.1.30",
+                "tplink_easy_smart",
+                "192.168.1.30",
+                "192.168.1.30",
                 base_url="http://192.168.1.30",
             ),
         },

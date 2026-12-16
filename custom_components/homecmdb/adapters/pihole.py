@@ -128,7 +128,9 @@ class PiHoleAdapter(DeviceAdapter):
         result = await self._request("POST", "/api/auth", json={"password": password})
         session = (result or {}).get("session") or {}
         if not session.get("valid"):
-            raise AdapterAuthError(session.get("message") or "Pi-hole rejected the password")
+            raise AdapterAuthError(
+                session.get("message") or "Pi-hole rejected the password"
+            )
         return session.get("sid")
 
     async def async_get_data(self) -> DeviceData:
