@@ -513,6 +513,71 @@ class CveChecker:
     # --- Manual product names --------------------------------------------------
 
     @callback
+    async def async_search(
+        self, query: str, ci_id: str | None = None
+    ) -> dict[str, Any]:
+        """Search NVD products by hand: words, or a CPE pattern.
+
+        Words: every word must be in the product's name (NVD
+        ``keywordSearch``). A pattern starting with ``cpe:2.3:`` may use
+        ``*`` for any value, e.g. ``cpe:2.3:h:tp-link:deco_*`` (NVD
+        ``cpeMatchString``). Results are products without version, best
+        fitting first when a CI is given. Only the query is sent."""
+        query = " ".join(query.split())
+        if not query:
+            raise ValueError("Empty search")
+        if query.lower().startswith("cpe:2.3:"):
+            parts = query.split(":")
+            if len(parts) < 4 or parts[2] not in ("a", "h", "o", "*"):
+                raise ValueError(
+                    "A CPE pattern looks like cpe:2.3:<a|h|o>:<vendor>:<product>"
+                )
+            # The NVD wants all 13 fields; missing ones mean "any".
+            parts += ["*"] * (13 - len(parts))
+            params: dict[str, Any] = {"cpeMatchString": ":".join(parts[:13])}
+            how = "cpe"
+        else:
+            params = {"keywordSearch": query}
+            how = "words"
+        params["resultsPerPage"] = 500
+        session = async_get_clientsession(self.hass)
+        try:
+            data = await self._get(session, NVD_CPES, params)
+        except NvdError as err:
+            raise ValueError(str(err)) from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise ValueError(f"NVD not reachable: {err}") from err
+        bases: dict[str, str] = {}
+        for product in (data or {}).get("products", []):
+            cpe = product.get("cpe", {})
+            if cpe.get("deprecated"):
+                continue
+            base = cpe_base(cpe.get("cpeName", ""))
+            if base and base not in bases:
+                title = next(
+                    (t["title"] for t in cpe.get("titles", []) if t.get("lang") == "en"),
+                    base,
+                )
+                bases[base] = re.sub(r"\s+v?\d+(\.\d+)+.*$", "", title)
+        ci = self.inventory.cis.get(ci_id) if ci_id else None
+        results = [
+            {
+                "cpe": base,
+                "title": title,
+                "score": round(score_cpe(base, ci.manufacturer, ci.model), 2)
+                if ci is not None
+                else None,
+            }
+            for base, title in bases.items()
+        ]
+        results.sort(key=lambda r: (-(r["score"] or 0), r["cpe"]))
+        return {
+            "query": query,
+            "how": how,
+            "total": (data or {}).get("totalResults", len(results)),
+            "results": results[:50],
+        }
+
     def async_set_cpe(self, ci_id: str, cpe: str | None) -> None:
         """Set (or clear) the CPE product of a CI by hand."""
         if cpe:
