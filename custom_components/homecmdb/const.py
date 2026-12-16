@@ -75,6 +75,21 @@ HISTORY_DAY_CHOICES: Final = (0, 7, 30, 90, 180, 365)
 # Change history per CI (IP, MAC, firmware, room, relations...).
 CONF_CHANGE_DAYS: Final = "change_days"  # 0 = keep no change history
 DEFAULT_CHANGE_DAYS: Final = 180
+# Back-up of all HomeCMDB data (options step "backup_report").
+CONF_BACKUP_DAYS: Final = "backup_days"  # 0 = only by hand
+CONF_BACKUP_KEEP: Final = "backup_keep"  # newest N back-ups are kept
+CONF_BACKUP_DOCUMENTS: Final = "backup_documents"  # include manuals/invoices
+DEFAULT_BACKUP_DAYS: Final = 7
+DEFAULT_BACKUP_KEEP: Final = 8
+BACKUP_DAY_CHOICES: Final = (0, 1, 7, 14, 30)
+BACKUP_KEEP_CHOICES: Final = (2, 4, 8, 12, 26)
+# Weekly report (panel, event, optional notification).
+CONF_REPORT_ENABLED: Final = "report_enabled"
+CONF_REPORT_DAY: Final = "report_day"  # 0 = Monday
+CONF_REPORT_HOUR: Final = "report_hour"
+CONF_REPORT_NOTIFY: Final = "report_notify"
+DEFAULT_REPORT_DAY: Final = 0
+DEFAULT_REPORT_HOUR: Final = 8
 
 # CI classes (layered model: hardware, platforms, software, services).
 CLASS_HARDWARE: Final = "hardware"

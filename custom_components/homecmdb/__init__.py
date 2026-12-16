@@ -7,6 +7,8 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .backup import BackupManager
+from .backup import async_register_views as async_register_backup_views
 from .certs import SIGNAL_CERTS_UPDATED, CertChecker
 from .connections import (
     ConnectionCoordinator,
@@ -18,6 +20,7 @@ from .const import (
     CONF_CVE_ENABLED,
     CONF_MESH_ENABLED,
     CONF_NVD_API_KEY,
+    CONF_REPORT_ENABLED,
 )
 from .cve import SIGNAL_CVE_UPDATED, CveChecker
 from .inventory import InventoryManager
@@ -25,6 +28,7 @@ from .manuals import async_register_views
 from .mesh import Zigbee2MqttMesh
 from .panel import async_register_panel, async_unregister_panel
 from .problems import ProblemManager
+from .report import WeeklyReport
 from .router import RouterCoordinator, create_adapter, router_config
 from .websocket_api import async_register_websocket_commands
 
@@ -89,8 +93,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
                 hass, SIGNAL_CERTS_UPDATED, problems.async_evaluate
             )
         )
+    backups = BackupManager(hass, manager)
+    backups.async_setup()
+    manager.backups = backups
+    manager.report = None
+    if entry.options.get(CONF_REPORT_ENABLED, True):
+        report = WeeklyReport(hass, manager)
+        await report.async_setup()
+        manager.report = report
     async_register_websocket_commands(hass)
     async_register_views(hass)
+    async_register_backup_views(hass)
     await async_register_panel(hass)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -110,6 +123,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) ->
     if unloaded:
         async_unregister_panel(hass)
         manager = entry.runtime_data
+        manager.backups.async_shutdown()
+        if manager.report is not None:
+            manager.report.async_shutdown()
         manager.problems.async_shutdown()
         await manager.problems.async_flush()
         if manager.certs is not None:

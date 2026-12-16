@@ -14,6 +14,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.util import dt as dt_util
 
+from .backup import BackupError, async_restore
 from .const import (
     CI_CLASSES,
     CONF_IPAM_ENABLED,
@@ -65,6 +66,12 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_ipam)
     websocket_api.async_register_command(hass, ws_certs)
     websocket_api.async_register_command(hass, ws_certs_check)
+    websocket_api.async_register_command(hass, ws_backups)
+    websocket_api.async_register_command(hass, ws_backup_create)
+    websocket_api.async_register_command(hass, ws_backup_delete)
+    websocket_api.async_register_command(hass, ws_backup_restore)
+    websocket_api.async_register_command(hass, ws_report)
+    websocket_api.async_register_command(hass, ws_report_create)
 
 
 def _manager(hass: HomeAssistant):
@@ -627,3 +634,116 @@ def ws_certs_check(
         return
     checker.async_start()
     connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/backups"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_backups(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Back-ups on disk and the schedule."""
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    connection.send_result(msg["id"], await manager.backups.async_as_dict())
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/backup/create"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_backup_create(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Make a back-up now."""
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    try:
+        name = await manager.backups.async_create()
+    except OSError as err:
+        connection.send_error(msg["id"], "backup_failed", str(err))
+        return
+    connection.send_result(msg["id"], {"name": name})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/backup/delete", vol.Required("name"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_backup_delete(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Delete one back-up."""
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    try:
+        await manager.backups.async_delete(msg["name"])
+    except (BackupError, OSError) as err:
+        connection.send_error(msg["id"], "not_found", str(err))
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/backup/restore", vol.Required("name"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_backup_restore(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Restore a back-up (HomeCMDB is reloaded)."""
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    if not entries:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    try:
+        await async_restore(hass, entries[0], msg["name"])
+    except (BackupError, OSError) as err:
+        connection.send_error(msg["id"], "restore_failed", str(err))
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/report"})
+@websocket_api.require_admin
+@callback
+def ws_report(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The last weekly report."""
+    manager = _manager(hass)
+    report = getattr(manager, "report", None) if manager is not None else None
+    if report is None:
+        connection.send_result(msg["id"], {"enabled": False})
+        return
+    connection.send_result(
+        msg["id"],
+        {"enabled": True, "day": report.day, "hour": report.hour, "last": report.last},
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/report/create",
+        vol.Optional("notify", default=False): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_report_create(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Make the weekly report now."""
+    manager = _manager(hass)
+    report = getattr(manager, "report", None) if manager is not None else None
+    if report is None:
+        connection.send_error(msg["id"], "not_enabled", "The weekly report is off")
+        return
+    connection.send_result(msg["id"], await report.async_generate(notify=msg["notify"]))
