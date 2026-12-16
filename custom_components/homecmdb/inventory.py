@@ -89,8 +89,11 @@ from .energy import (
     DeviceHints,
     decode_equipment_id,
     detect_role,
+    entity_key,
+    format_protocol,
     meter_facts,
 )
+from .energy_meters import lookup_meter, meter_code
 from .guess import guess_class, host_key, is_random_mac
 from .ipam import parse_subnets, subnet_of
 from .manuals import DOC_KINDS, async_remove_document, doc_field
@@ -379,6 +382,13 @@ def radio_transport(
     return None, None
 
 
+def _entity_key(entry: er.RegistryEntry) -> str | None:
+    """Translation key, or the meter key an ESPHome-style name implies."""
+    return entity_key(
+        entry.translation_key, entry.original_name or entry.name, entry.unique_id
+    )
+
+
 class InventoryManager(ConnectionMergeMixin):
     """Keeps the CI inventory in sync with the HA registries."""
 
@@ -417,6 +427,7 @@ class InventoryManager(ConnectionMergeMixin):
         )
         # CI id -> entity with the name of the Thread network it is in.
         self._thread_entities: dict[str, str] = {}
+        self._ha_machine: str | None = None  # CI of the HA machine (host)
         self._unsubs: list[Callable[[], None]] = []
         self._debouncer = Debouncer(
             hass,
@@ -1930,9 +1941,7 @@ class InventoryManager(ConnectionMergeMixin):
                 model=ci.model,
                 service=ci.ci_class == CLASS_SERVICE,
                 has_mac=any(i.kind == "mac" for i in ci.interfaces),
-                translation_keys={
-                    e.translation_key for e in entities if e.translation_key
-                },
+                translation_keys={k for e in entities if (k := _entity_key(e))},
                 sensor_classes={
                     (
                         e.device_class or e.original_device_class,
@@ -1945,9 +1954,9 @@ class InventoryManager(ConnectionMergeMixin):
             )
             role = detect_role(hints)
             states = {
-                e.translation_key: state.state
+                _entity_key(e): state.state
                 for e in entities
-                if e.translation_key in METER_INFO_KEYS
+                if _entity_key(e) in METER_INFO_KEYS
                 and (state := self.hass.states.get(e.entity_id)) is not None
                 and state.state not in ("unknown", "unavailable", "")
             }
@@ -2062,6 +2071,28 @@ class InventoryManager(ConnectionMergeMixin):
                 Relationship(reader_id, meter_id, REL_READS, SOURCE_ENERGY)
             )
 
+        # A meter read by the DSMR integration hangs on a cable: USB in the
+        # Home Assistant machine, or a ser2net / P1-to-network bridge.
+        for ci_id, role in list(roles.items()):
+            if role != ROLE_ELECTRICITY_METER or ci_id in meter_of_reader.values():
+                continue
+            reader = self._serial_reader(entries_of.get(ci_id, set()))
+            if reader is None:
+                continue
+            reader_ci, how = reader
+            self.cis[ci_id].energy.setdefault("p1_connection", how)
+            if self.cis[ci_id].transport is None:
+                self.cis[ci_id].transport = "p1"
+            if reader_ci and reader_ci != ci_id:
+                self.relationships.append(
+                    Relationship(reader_ci, ci_id, REL_READS, SOURCE_ENERGY)
+                )
+
+        # Known meter types by meter code; DSMR version of the integration.
+        for ci_id, role in roles.items():
+            if role in MBUS_METER_ROLES or role == ROLE_ELECTRICITY_METER:
+                self._enrich_meter(self.cis[ci_id], role, entries_of.get(ci_id, set()))
+
         # Gas, water and heat meters talk to the electricity meter (M-Bus).
         for ci_id, role in roles.items():
             if role not in MBUS_METER_ROLES:
@@ -2124,6 +2155,60 @@ class InventoryManager(ConnectionMergeMixin):
         if decoded and decoded != ci.serial_number:
             ci.serial_number = decoded
             ci.sources["serial_number"] = SOURCE_ENERGY
+
+    def _serial_reader(self, entry_ids: set[str]) -> tuple[str | None, str] | None:
+        """Who reads a meter over a P1 cable: (CI id or None, description)."""
+        for entry_id in entry_ids:
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            if entry is None or entry.domain != "dsmr":
+                continue
+            port = str(entry.data.get("port") or "")
+            host = entry.data.get("host")
+            if host:
+                ci = next(
+                    (
+                        c
+                        for c in self.cis.values()
+                        if host in c.ip_addresses
+                        or (c.hostname or "").lower() == str(host).lower()
+                    ),
+                    None,
+                )
+                return (ci.ci_id if ci else None), f"network {host}:{port}"
+            if port:
+                return self._ha_machine, f"USB {port}"
+        return None
+
+    def _enrich_meter(
+        self, ci: ConfigurationItem, role: str, entry_ids: set[str]
+    ) -> None:
+        """Make/model from the meter code table, DSMR version from settings."""
+        if role == ROLE_ELECTRICITY_METER and (known := lookup_meter(ci.serial_number)):
+            brand, model, phases, version = known
+            for key, val in (("manufacturer", brand), ("model", model)):
+                if (
+                    val
+                    and not getattr(ci, key)
+                    and ci.sources.get(key) != SOURCE_MANUAL
+                ):
+                    setattr(ci, key, val)
+                    ci.sources[key] = SOURCE_ENERGY
+            ci.energy.setdefault("meter_code", meter_code(ci.serial_number) or "")
+            if phases:
+                ci.energy.setdefault("phases", str(phases))
+            if version:
+                ci.energy.setdefault("protocol", f"DSMR {version}")
+        if "protocol" not in ci.energy:
+            for entry_id in entry_ids:
+                entry = self.hass.config_entries.async_get_entry(entry_id)
+                version = entry.data.get("dsmr_version") if entry else None
+                if (
+                    entry
+                    and entry.domain == "dsmr"
+                    and (protocol := format_protocol(str(version) if version else None))
+                ):
+                    ci.energy["protocol"] = protocol
+                    break
 
     @staticmethod
     def _apply_meter_facts(ci: ConfigurationItem, facts: Any) -> None:
@@ -2195,6 +2280,7 @@ class InventoryManager(ConnectionMergeMixin):
                 has_parent.add(child)
 
         host = hassio.get("host") or machine
+        self._ha_machine = host
         link(hassio.get("host"), machine, REL_PART_OF)
         os_ci = hassio.get("OS") or host
         link(hassio.get("OS"), host, REL_RUNS_ON)
