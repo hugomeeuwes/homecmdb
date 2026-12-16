@@ -100,6 +100,39 @@ METER_MODEL_KEYS = frozenset({"meter_model"})
 METER_ID_KEYS = frozenset({"unique_meter_id", "equipment_identifier"})
 METER_VERSION_KEYS = frozenset({"dsmr_version", "smr_version"})
 METER_INFO_KEYS = METER_MODEL_KEYS | METER_ID_KEYS | METER_VERSION_KEYS
+#: Entities without a translation key (ESPHome DSMR / SlimmeLezer): the end
+#: of their name or unique id says what they are.
+METER_KEY_ALIASES = {
+    "identification": "meter_model",  # telegram header "/ISK5\\2M550T-1012"
+    "p1_version": "dsmr_version",
+    "p1_version_be": "dsmr_version",
+    "equipment_id": "unique_meter_id",
+    "electricity_equipment_id": "unique_meter_id",
+}
+_NON_WORD = re.compile(r"[^a-z0-9]+")
+
+
+def entity_key(
+    translation_key: str | None, name: str | None, unique_id: str | None
+) -> str | None:
+    """The translation key, or the meter key an entity name/unique id implies."""
+    if translation_key:
+        return translation_key
+    for text in (name, unique_id):
+        norm = _NON_WORD.sub("_", (text or "").lower()).strip("_")
+        if not norm:
+            continue
+        # Longest alias first: "p1_version_be" before "p1_version".
+        for alias in sorted(METER_KEY_ALIASES, key=len, reverse=True):
+            if norm == alias or norm.endswith(f"_{alias}"):
+                if alias == "equipment_id" and norm.endswith(
+                    ("gas_equipment_id", "water_equipment_id", "sub_equipment_id")
+                ):
+                    break
+                return METER_KEY_ALIASES[alias]
+    return None
+
+
 #: Entities only an electricity meter (as a device of its own) has.
 _ELECTRICITY_KEY = re.compile(
     r"^(electricity_(used|delivered)_tariff_\d|electricity_(imported|exported)_total"

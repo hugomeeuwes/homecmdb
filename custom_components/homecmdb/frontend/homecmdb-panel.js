@@ -311,6 +311,7 @@ const TEXT = {
     f_meter_model: "Meter reports",
     f_meter_code: "Meter code",
     f_phases: "Phases",
+    f_p1_connection: "P1 cable",
     f_derived_from: "Read via",
     role_electricity_meter: "Electricity meter (smart meter)",
     role_gas_meter: "Gas meter",
@@ -827,6 +828,7 @@ const TEXT = {
     f_meter_model: "Meter meldt",
     f_meter_code: "Metercode",
     f_phases: "Fasen",
+    f_p1_connection: "P1-kabel",
     f_derived_from: "Uitgelezen via",
     role_electricity_meter: "Elektriciteitsmeter (slimme meter)",
     role_gas_meter: "Gasmeter",
@@ -2885,6 +2887,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_equipment_id", info.equipment_id)}
         ${field("f_meter_code", info.meter_code)}
         ${field("f_phases", info.phases)}
+        ${field("f_p1_connection", info.p1_connection)}
         ${field("f_meter_model", info.meter_model)}
         ${from ? `<dt>${esc(this._t("f_derived_from"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(from.ci_id)}">${esc(from.name)}</button></dd>` : ""}
       </dl>`;
