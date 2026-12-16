@@ -223,12 +223,13 @@ async def async_investigate(
     if problem is None:
         raise ValueError(f"Unknown problem {key}")
     language = hass.config.language or "en"
-    result: dict[str, Any] = {"runbook": runbook(problem.rule, language)}
+    brief = build_brief(manager, key, language)
+    # The brief is also offered to copy into an AI app of your choice.
+    result: dict[str, Any] = {"runbook": runbook(problem.rule, language), "brief": brief}
     if not agent:
         return result
     if agent not in {a["entity_id"] for a in ai_agents(hass)}:
         raise ValueError(f"Unknown AI {agent}")
-    brief = build_brief(manager, key, language)
     tried: list[str] = []
     answer: Any = None
     for candidate in [agent, *_siblings(hass, agent)]:
