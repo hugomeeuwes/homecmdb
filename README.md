@@ -89,8 +89,12 @@ HomeCMDB also reads mesh wifi and access point systems through the Home Assistan
 | System | Integration | Notes |
 | --- | --- | --- |
 | TP-Link Deco | [ha-tplink-deco](https://github.com/amosyuen/ha-tplink-deco) (`tplink_deco`, custom) | Uses the device trackers it creates for Decos and clients. |
+| Ubiquiti UniFi | UniFi Network (`unifi`) | Access point (`ap_mac`), band, SSID, guest; wired clients. |
+| AVM FRITZ!Box | FRITZ!Box Tools (`fritz`) | Box or repeater a client is on (mesh), LAN/WLAN, SSID. |
+| MikroTik | MikroTik (`mikrotik`) | Wireless clients and SSID. |
+| TP-Link Omada, ASUSWRT, Netgear, Keenetic, Huawei LTE, Ruckus Unleashed, Vodafone Station, Nmap Tracker | their core integrations | MAC, IP, host name and online, also without a router adapter. |
 
-To add another system, subclass `WifiSource` in `custom_components/homecmdb/wifi.py` and register it in `WIFI_SOURCES`.
+Any integration whose trackers name the access point can be added: subclass `TrackerSource` (or `WifiSource` for something else) in `custom_components/homecmdb/wifi.py` and register it in `WIFI_SOURCES`. A device that one of these integrations only created to hang a client's tracker on is classified as the client it is, not as a router.
 
 ## Development
 
