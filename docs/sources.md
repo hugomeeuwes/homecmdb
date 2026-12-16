@@ -11,6 +11,61 @@ HomeCMDB works without a router adapter. Configure one under the integration's o
 | Router | Notes |
 | --- | --- |
 | OPNsense | REST API with key and secret. Make a separate user (System → Access → Users, scrambled password, no login shell) with only these privileges: *Lobby: Dashboard*, *Diagnostics: ARP Table* and the leases page of your DHCP server (*Status: DHCP leases*, from 26.1 *Services: ISC DHCPv4: Leases*; *Services: DHCP: Kea(v4)*; or *Services: Dnsmasq DNS/DHCP: Settings*). Then create an API key for that user. A root key works, but HomeCMDB will advise against it. |
+| OpenWrt | ubus over HTTP, the API LuCI uses (needs `rpcd-mod-luci` and `rpcd-mod-file`, included with LuCI). Reads hosts, DHCPv4/v6 leases, static leases, the ARP table and the wifi clients of the router's own radios. Root works, but a read-only user is better (see below); rights to change settings are reported. |
+
+### OpenWrt read-only user
+
+On the router, create `/usr/share/rpcd/acl.d/homecmdb.json`:
+
+```json
+{
+  "homecmdb": {
+    "description": "HomeCMDB read-only access",
+    "read": {
+      "ubus": {
+        "system": [
+          "board"
+        ],
+        "luci-rpc": [
+          "getDHCPLeases",
+          "getHostHints"
+        ],
+        "iwinfo": [
+          "devices",
+          "assoclist"
+        ],
+        "file": [
+          "read"
+        ],
+        "uci": [
+          "get"
+        ]
+      },
+      "file": {
+        "/proc/net/arp": [
+          "read"
+        ]
+      },
+      "uci": [
+        "dhcp"
+      ]
+    }
+  }
+}
+```
+
+Then add a login that only gets this ACL, and restart rpcd:
+
+```sh
+uci add rpcd login
+uci set rpcd.@login[-1].username='homecmdb'
+uci set rpcd.@login[-1].password="$(uhttpd -m 'your password')"
+uci add_list rpcd.@login[-1].read='homecmdb'
+uci commit rpcd
+service rpcd restart
+```
+
+In HomeCMDB pick router *OpenWrt* with user `homecmdb` and that password. The privilege test shows which calls work.
 
 ## Connections
 
@@ -41,6 +96,7 @@ Any integration whose trackers name the access point can be added: subclass `Tra
 | Source | What HomeCMDB needs | Checked by HomeCMDB |
 | --- | --- | --- |
 | OPNsense | API key of a separate user with only the dashboard, ARP table and DHCP leases pages | Yes: a privilege test when saving, and a daily check that reports a key with more rights than needed |
+| OpenWrt | rpcd login with a read-only ACL (system board, luci-rpc leases and host hints, /proc/net/arp, iwinfo, uci get dhcp) | Yes: a privilege test per call when saving, and a daily check that reports rights to change settings, run commands or reboot |
 | Proxmox VE | User and token with role *PVEAuditor* on `/` (`.Audit` rights only) | Yes: reports a token that can do more than read, and explains empty results caused by privilege separation |
 | TP-Link Easy Smart | Admin login (no read-only user exists) | Logs out after each read; backs off after a refused login |
 | Pi-hole 6 | App password | Logs out after each read |
@@ -51,7 +107,7 @@ Passwords, tokens and API keys are stored in the HomeCMDB config entry (like any
 
 ## Suggestions
 
-HomeCMDB suggests where a source would help: devices that look like a Proxmox host, an Easy Smart switch, OPNsense or Pi-hole, devices a Home Assistant integration supports but that are not set up (Home Assistant's own discovery and DHCP matchers), and systems such as Synology, UniFi, FRITZ!Box or printers that Home Assistant does not know yet. Suggestions are not counted as problems and can be ignored.
+HomeCMDB suggests where a source would help: devices that look like a Proxmox host, an Easy Smart switch, OPNsense, OpenWrt or Pi-hole, devices a Home Assistant integration supports but that are not set up (Home Assistant's own discovery and DHCP matchers), and systems such as Synology, UniFi, FRITZ!Box or printers that Home Assistant does not know yet. Suggestions are not counted as problems and can be ignored.
 
 ## Adding an adapter
 

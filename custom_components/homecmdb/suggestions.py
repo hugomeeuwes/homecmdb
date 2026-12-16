@@ -77,6 +77,13 @@ SIGNATURES: tuple[Signature, ...] = (
         per_system=True,
     ),
     Signature(
+        "openwrt",
+        HOW_ROUTER,
+        _p(r"openwrt|lede"),
+        adapter="openwrt",
+        per_system=True,
+    ),
+    Signature(
         "pi_hole",
         HOW_CONNECTION,
         _p(r"pi-?hole"),
