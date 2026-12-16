@@ -166,6 +166,28 @@
           "url": "For example 192.168.1.30"
         }
       },
+      "connection_snmp_switch": {
+        "title": "Managed switch (SNMP)",
+        "description": "For managed switches that speak SNMP (Cisco, HPE/Aruba, Netgear, TP-Link JetStream/Omada, Zyxel, D-Link, MikroTik, UniFi and many more). HomeCMDB only reads: per port the state and speed, which MAC addresses the switch learned there (so devices are placed on their port), and LLDP neighbours when the switch has LLDP on.\n\nUse a read-only community (SNMP v2c) or, better, an SNMP v3 user with a read-only view. v2c sends the community unencrypted; v3 with authentication and privacy (AES) does not.",
+        "data": {
+          "url": "Address",
+          "snmp_version": "SNMP version",
+          "community": "Community (v2c)",
+          "v3_user": "User name (v3)",
+          "auth_protocol": "Authentication (v3)",
+          "auth_key": "Authentication key (v3)",
+          "priv_protocol": "Privacy / encryption (v3)",
+          "priv_key": "Privacy key (v3)",
+          "port": "UDP port"
+        },
+        "data_description": {
+          "url": "IP address or host name of the switch, for example 192.168.1.2",
+          "community": "A read-only community, often \"public\". Ignored for v3.",
+          "v3_user": "Leave empty for v2c.",
+          "auth_key": "At least 8 characters.",
+          "priv_key": "At least 8 characters; AES-128."
+        }
+      },
       "connection_remove": {
         "title": "Remove connections",
         "data": {
@@ -284,7 +306,8 @@
       "options": {
         "proxmox": "Proxmox VE (API token, read only)",
         "tplink_easy_smart": "TP-Link Easy Smart switch (TL-SG108E, ...)",
-        "pihole": "Pi-hole 6 (network table, also IPv6)"
+        "pihole": "Pi-hole 6 (network table, also IPv6)",
+        "snmp_switch": "Managed switch via SNMP (v2c/v3)"
       }
     },
     "rules": {
@@ -397,6 +420,29 @@
         "2": "2 days",
         "3": "3 days",
         "7": "7 days"
+      }
+    },
+    "snmp_version": {
+      "options": {
+        "2c": "v2c (community)",
+        "3": "v3 (user, recommended)"
+      }
+    },
+    "snmp_auth_protocol": {
+      "options": {
+        "none": "None",
+        "md5": "MD5",
+        "sha": "SHA-1",
+        "sha224": "SHA-224",
+        "sha256": "SHA-256",
+        "sha384": "SHA-384",
+        "sha512": "SHA-512"
+      }
+    },
+    "snmp_priv_protocol": {
+      "options": {
+        "none": "None",
+        "aes": "AES-128"
       }
     }
   }

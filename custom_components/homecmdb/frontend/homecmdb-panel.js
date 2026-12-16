@@ -3606,7 +3606,10 @@ class HomeCMDBPanel extends HTMLElement {
         ${field(
           "f_ports",
           (ci.ports || []).map(
-            (pt) => `${pt.port}: ${!pt.enabled ? this._t("port_disabled") : pt.link_up ? pt.speed || "up" : this._t("port_down")}`,
+            (pt) =>
+              `${pt.port}: ${!pt.enabled ? this._t("port_disabled") : pt.link_up ? pt.speed || "up" : this._t("port_down")}${
+                pt.neighbors?.length ? ` · ${pt.neighbors.join(", ")}` : ""
+              }`,
           ),
         )}
         ${field("f_connection_source", ci.connection)}

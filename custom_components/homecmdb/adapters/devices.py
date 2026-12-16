@@ -37,6 +37,8 @@ class PortInfo:
     speed: str | None = None  # "1000M Full", ...
     # MACs learned on the port (switches with a MAC table; else empty).
     macs: list[str] = field(default_factory=list)
+    # LLDP neighbours seen on the port ("name (port)").
+    neighbors: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
