@@ -10,6 +10,7 @@ another brand means writing one ``WifiSource`` subclass and registering it.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -182,8 +183,210 @@ def _device_mac(dev_reg: dr.DeviceRegistry, device_id: str | None) -> str | None
     return None
 
 
+class TrackerSource(WifiSource):
+    """Any router or access point integration that creates device trackers.
+
+    Most router integrations in Home Assistant (UniFi, FRITZ!Box, Omada,
+    MikroTik, ASUSWRT, Netgear, ...) create a ``device_tracker`` per client
+    with at least its MAC and often its IP and host name. That alone puts
+    the client on the network map, also without a router adapter. Brands
+    whose trackers also tell the access point, band or SSID override
+    ``details``.
+    """
+
+    def __init__(self, domain: str) -> None:
+        """Read trackers of integration ``domain``."""
+        self.domain = domain
+
+    def details(self, attrs: Mapping[str, Any], online: bool) -> dict[str, Any]:
+        """Access point (``ap_mac`` or ``ap_name``), connection, band, network."""
+        return {}
+
+    def read(self, hass: HomeAssistant) -> WifiSnapshot | None:
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        clients: dict[str, WifiClient] = {}
+        ap_refs: dict[str, str | None] = {}  # AP mac -> name, if known
+        ap_names: dict[str, str] = {}  # client index by lower-case name
+        wanted_names: set[str] = set()
+        named_clients: list[tuple[str, str]] = []  # (client mac, AP name)
+        for entry in list(ent_reg.entities.values()):
+            if entry.platform != self.domain or entry.domain != "device_tracker":
+                continue
+            state = hass.states.get(entry.entity_id)
+            if state is None:
+                continue
+            attrs = state.attributes
+            mac = normalize_mac(attrs.get("mac")) or _device_mac(
+                dev_reg, entry.device_id
+            )
+            if mac is None:
+                continue
+            online = state.state == STATE_HOME
+            info = self.details(attrs, online)
+            name = (
+                attrs.get("host_name")
+                or attrs.get("hostname")
+                or attrs.get("name")
+                or _name(state)
+            )
+            ap_mac = normalize_mac(info.get("ap_mac"))
+            if ap_mac == mac:
+                ap_mac = None
+            clients[mac] = WifiClient(
+                mac=mac,
+                access_point_mac=ap_mac,
+                connection_type=info.get("connection"),
+                band=info.get("band"),
+                network=info.get("network"),
+                name=name,
+                ip=attrs.get("ip") or attrs.get("ip_address") or None,
+                online=online,
+                ha_device_id=entry.device_id
+                if _device_mac(dev_reg, entry.device_id) == mac
+                else None,
+            )
+            for key in (name, _name(state)):
+                if key:
+                    ap_names.setdefault(str(key).strip().lower(), mac)
+            if ap_mac:
+                ap_refs.setdefault(ap_mac, None)
+            elif ap_name := info.get("ap_name"):
+                wanted_names.add(str(ap_name).strip().lower())
+                named_clients.append((mac, str(ap_name)))
+        # Access points known only by name (FRITZ!Box mesh): look them up
+        # among this integration's trackers and devices.
+        if wanted_names:
+            for device in dev_reg.devices.values():
+                if self.domain not in _device_domains(hass, device):
+                    continue
+                dev_mac = _device_mac(dev_reg, device.id)
+                for key in (device.name_by_user, device.name):
+                    if dev_mac and key:
+                        ap_names.setdefault(key.strip().lower(), dev_mac)
+            for client_mac, ap_name in named_clients:
+                ap_mac = ap_names.get(ap_name.strip().lower())
+                if ap_mac and ap_mac != client_mac:
+                    clients[client_mac].access_point_mac = ap_mac
+                    ap_refs.setdefault(ap_mac, ap_name)
+        if not clients:
+            return None
+        aps: dict[str, AccessPoint] = {}
+        for ap_mac, ap_name in ap_refs.items():
+            own = clients.get(ap_mac)
+            device = dev_reg.async_get_device(
+                connections={(dr.CONNECTION_NETWORK_MAC, ap_mac)}
+            )
+            aps[ap_mac] = AccessPoint(
+                mac=ap_mac,
+                name=(device and (device.name_by_user or device.name))
+                or ap_name
+                or (own.name if own else None)
+                or ap_mac,
+                ha_device_id=device.id if device else None,
+                # No mesh hierarchy known: every access point stands alone.
+                main=True,
+                online=own.online if own else True,
+            )
+        # An access point is not a wifi client of itself or another AP.
+        for ap_mac in aps:
+            if (own := clients.get(ap_mac)) is not None:
+                own.access_point_mac = None
+                own.connection_type = own.band = own.network = None
+        return WifiSnapshot(aps, clients, self.domain)
+
+
+_UNIFI_RADIOS = {"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}
+
+
+class UnifiSource(TrackerSource):
+    """UniFi Network: client trackers carry ``ap_mac``, ``essid``, ``radio``."""
+
+    def __init__(self) -> None:
+        """Read the ``unifi`` integration."""
+        super().__init__("unifi")
+
+    def details(self, attrs: Mapping[str, Any], online: bool) -> dict[str, Any]:
+        wireless = any(attrs.get(k) for k in ("ap_mac", "essid", "radio"))
+        if wireless:
+            connection = CONNECTION_WIRELESS
+        elif online and "is_guest" in attrs:
+            # Connected-only attributes are there, but no radio: a cable.
+            connection = CONNECTION_WIRED
+        else:
+            connection = None
+        radio = str(attrs.get("radio") or "").lower()
+        network = attrs.get("essid") or None
+        if attrs.get("is_guest") and not network:
+            network = "guest"
+        return {
+            "ap_mac": attrs.get("ap_mac"),
+            "connection": connection,
+            "band": _UNIFI_RADIOS.get(radio, radio or None) if wireless else None,
+            "network": network,
+        }
+
+
+class FritzSource(TrackerSource):
+    """FRITZ!Box: ``connected_to`` names the box or repeater, ``connection_type``
+    is LAN or WLAN, plus the ``ssid``."""
+
+    def __init__(self) -> None:
+        """Read the ``fritz`` integration."""
+        super().__init__("fritz")
+
+    def details(self, attrs: Mapping[str, Any], online: bool) -> dict[str, Any]:
+        raw = str(attrs.get("connection_type") or "").lower()
+        connection = {"lan": CONNECTION_WIRED, "wlan": CONNECTION_WIRELESS}.get(raw)
+        return {
+            "ap_name": attrs.get("connected_to") or None,
+            "connection": connection,
+            "network": attrs.get("ssid") or None,
+        }
+
+
+class MikrotikSource(TrackerSource):
+    """MikroTik: wireless clients carry ``ssid`` (and ``interface``)."""
+
+    def __init__(self) -> None:
+        """Read the ``mikrotik`` integration."""
+        super().__init__("mikrotik")
+
+    def details(self, attrs: Mapping[str, Any], online: bool) -> dict[str, Any]:
+        if not attrs.get("ssid"):
+            return {}
+        return {"connection": CONNECTION_WIRELESS, "network": attrs["ssid"]}
+
+
+def _device_domains(hass: HomeAssistant, device: dr.DeviceEntry) -> set[str]:
+    domains = {d for d, _ in device.identifiers}
+    if hasattr(type(device), "config_entry_id"):  # newer HA: one entry
+        entry_ids = [device.config_entry_id] if device.config_entry_id else []
+    else:
+        entry_ids = list(device.config_entries)
+    for entry_id in entry_ids:
+        if (entry := hass.config_entries.async_get_entry(entry_id)) is not None:
+            domains.add(entry.domain)
+    return domains
+
+
 WIFI_SOURCES: dict[str, WifiSource] = {
-    source.domain: source for source in (TplinkDecoSource(),)
+    source.domain: source
+    for source in (
+        # Sources that know the access point come first: they win per client.
+        TplinkDecoSource(),
+        UnifiSource(),
+        FritzSource(),
+        MikrotikSource(),
+        TrackerSource("tplink_omada"),
+        TrackerSource("asuswrt"),
+        TrackerSource("netgear"),
+        TrackerSource("keenetic_ndms2"),
+        TrackerSource("huawei_lte"),
+        TrackerSource("ruckus_unleashed"),
+        TrackerSource("vodafone_station"),
+        TrackerSource("nmap_tracker"),
+    )
 }
 
 

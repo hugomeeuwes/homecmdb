@@ -147,6 +147,32 @@ MANUAL_REL_TYPES: Final = (
     REL_DEPENDS_ON,
 )
 
+# Integrations that only see a device on the network (presence, leases),
+# not the device itself: being known through them does not mean "set up",
+# and a device only they create is a client of the router, not a router.
+TRACKER_INTEGRATIONS: Final = frozenset(
+    {
+        "tplink_deco",
+        "opnsense",
+        "unifi",
+        "fritz",
+        "nmap_tracker",
+        "ping",
+        "mikrotik",
+        "asuswrt",
+        "netgear",
+        "keenetic_ndms2",
+        "huawei_lte",
+        "ruckus_unleashed",
+        "vodafone_station",
+        "ubus",
+        "luci",
+        "tplink_omada",
+        "pi_hole",
+        "mobile_app",
+    }
+)
+
 # Integration domain -> CI class. Only a starting point; users can override
 # per CI, and unknown integrations fall back to entity-based heuristics.
 INTEGRATION_CLASS_MAP: Final[dict[str, str]] = {
