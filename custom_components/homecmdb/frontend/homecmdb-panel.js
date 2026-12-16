@@ -157,7 +157,7 @@ const TEXT = {
     ipam_shared_title: "More than one device has (recently) used this address",
     ipam_conflict_title: "IP conflict: open problem",
     certs_off: "The certificate watch is switched off (Settings → HomeCMDB → Configure → Modules).",
-    certs_empty: "No devices with an https:// web address. Open a device and fill in its configuration URL (Edit) to watch its certificate.",
+    certs_empty: "No devices with an https:// web address. The router and connections that use https are watched automatically; for other devices open the device and fill in its configuration URL (Edit).",
     certs_last: "Last checked {when}. Warning {days} days before expiry.",
     certs_never: "Not checked yet (runs 2 minutes after start, then daily).",
     certs_running: "Checking certificates…",
@@ -614,7 +614,7 @@ const TEXT = {
     ipam_shared_title: "Meer dan één apparaat gebruikt(e) dit adres",
     ipam_conflict_title: "IP-conflict: open probleem",
     certs_off: "Certificaatbewaking staat uit (Instellingen → HomeCMDB → Configureren → Modules).",
-    certs_empty: "Geen apparaten met een https://-webadres. Open een apparaat en vul de configuratie-URL in (Bewerken) om het certificaat te bewaken.",
+    certs_empty: "Geen apparaten met een https://-webadres. Router en koppelingen via https worden vanzelf bewaakt; vul voor andere apparaten de configuratie-URL in (Bewerken).",
     certs_last: "Laatst gecontroleerd {when}. Waarschuwing {days} dagen voor het verloopt.",
     certs_never: "Nog niet gecontroleerd (gebeurt 2 minuten na het starten, daarna dagelijks).",
     certs_running: "Certificaten worden gecontroleerd…",
@@ -1179,7 +1179,7 @@ class HomeCMDBPanel extends HTMLElement {
         this._hass.callWS({ type: "homecmdb/cve/status" }).catch(() => null),
         this._hass.callWS({ type: "homecmdb/certs" }).catch(() => null),
         this._hass.callWS({ type: "homecmdb/ipam" }).catch(() => null),
-      ]).then(([inv, probs, cve, certs, ipam]) => {
+      ]).then(([inv, probs, , cve, certs, ipam]) => {
         this._cve = cve;
         this._certs = certs;
         this._ipam = ipam;

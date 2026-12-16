@@ -1,7 +1,8 @@
 """Certificate watch: TLS certificates of devices with a web interface.
 
 Looks at every CI whose web address (configuration URL, also settable by
-hand in the panel) starts with https://, connects once a day (and on
+hand in the panel) starts with https://, plus the router and connections
+HomeCMDB logs in on over https, connects once a day (and on
 request), reads the certificate without trusting it and remembers when it
 expires. Home devices mostly use self-signed certificates, so the chain is
 not judged; only the expiry date and whether it is self-signed.
@@ -147,14 +148,55 @@ class CertChecker:
             self._task.cancel()
 
     def targets(self) -> dict[str, tuple[str, int]]:
-        """CI id -> (host, port) for every CI with an https web address."""
+        """CI id -> (host, port) for every CI with an https web address.
+
+        Besides the configuration URL of a CI, the https addresses HomeCMDB
+        itself logs in on count too: the router and every connection
+        (hypervisor, switch, DNS server, ...), on the CI they belong to.
+        """
+        cis = self.inventory.cis
         found: dict[str, tuple[str, int]] = {}
-        for ci in self.inventory.cis.values():
+        for ci in cis.values():
             if ci.stale or ci.disabled:
                 continue
             if (target := https_target(ci.configuration_url)) is not None:
                 found[ci.ci_id] = target
+        for ci_id, url in self._login_urls():
+            ci = cis.get(ci_id) if ci_id else None
+            if ci is None or ci.stale or ci.disabled or ci_id in found:
+                continue
+            if (target := https_target(url)) is not None:
+                found[ci_id] = target
         return found
+
+    def _login_urls(self) -> list[tuple[str | None, str]]:
+        """(CI id, URL) of the router and the connections."""
+        result: list[tuple[str | None, str]] = []
+        inventory = self.inventory
+        router = getattr(inventory, "router", None)
+        if router is not None and (url := _adapter_url(router)):
+            result.append((getattr(inventory, "router_ci_id", None), url))
+        for coordinator in (getattr(inventory, "connections", None) or {}).values():
+            adapter = getattr(coordinator, "adapter", None)
+            url = _adapter_url(coordinator)
+            if adapter is None or not url:
+                continue
+            host = adapter.host
+            own = next(
+                (
+                    ci.ci_id
+                    for ci in inventory.cis.values()
+                    if ci.connection == adapter.adapter_type
+                    and host
+                    and (host in ci.ip_addresses or ci.hostname == host)
+                ),
+                None,
+            )
+            if own is None and hasattr(inventory, "_find_device_ci"):
+                match = inventory._find_device_ci(host, None)
+                own = match.ci_id if match else None
+            result.append((own, url))
+        return result
 
     async def async_check(self) -> None:
         """Check all targets now."""
@@ -218,3 +260,15 @@ class CertChecker:
                 for ci_id, r in self.results.items()
             },
         }
+
+
+def _adapter_url(coordinator: Any) -> str | None:
+    """The URL an adapter logs in on (with its default port), if any."""
+    adapter = getattr(coordinator, "adapter", None)
+    if adapter is None:
+        return None
+    try:
+        url = getattr(adapter, "base_url", None) or adapter.config.get("url")
+    except (KeyError, AttributeError, TypeError):
+        return None
+    return str(url) if url else None
