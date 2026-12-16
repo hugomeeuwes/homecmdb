@@ -386,7 +386,7 @@ const TEXT = {
     connect_ha_supported: "This device looks supported by the Home Assistant integration {name}, which is not set up yet.",
     connect_setup: "Set up",
     connect_ignore_hint: "Not useful? Ignore it.",
-    suggestions: "Suggestions ({count})",
+    advice_title: "Suggestions ({count})",
     f_connection_source: "Read via login",
     f_switch_port: "Switch port",
     f_ports: "Ports",
@@ -410,6 +410,12 @@ const TEXT = {
     stale_title: "Gone longer than the clean-up setting; hidden unless 'Show old items' is on.",
     transient: "seen briefly",
     delete: "Delete",
+    investigate: "Investigate",
+    runbook: "Things to check",
+    ai_ask: "Ask AI",
+    ai_busy: "AI is thinking…",
+    ai_privacy: "The AI gets the problem, this device (name, model, IP, firmware), what it hangs off, recent changes and earlier problems; it can only answer, not change anything.",
+    ai_none: "No AI set up in Home Assistant. Add an AI Task or conversation agent (e.g. OpenAI, Google, Anthropic or a local Ollama) to ask an AI here.",
     maintenance: "Maintenance",
     maintenance_active: "active now",
     maintenance_hint: "Problems that start during maintenance are held back; if they are still there afterwards, they open. Give a period, a weekly schedule, or both.",
@@ -836,7 +842,7 @@ const TEXT = {
     connect_ha_supported: "Dit apparaat lijkt ondersteund door de Home Assistant-integratie {name}, die nog niet is ingesteld.",
     connect_setup: "Instellen",
     connect_ignore_hint: "Niet nuttig? Negeer de suggestie.",
-    suggestions: "Suggesties ({count})",
+    advice_title: "Suggesties ({count})",
     f_connection_source: "Gelezen via login",
     f_switch_port: "Switchpoort",
     f_ports: "Poorten",
@@ -860,6 +866,12 @@ const TEXT = {
     stale_title: "Langer weg dan de opruiminstelling; verborgen tenzij 'Oude items tonen' aan staat.",
     transient: "kort gezien",
     delete: "Verwijderen",
+    investigate: "Onderzoeken",
+    runbook: "Om te controleren",
+    ai_ask: "Vraag AI",
+    ai_busy: "AI denkt na…",
+    ai_privacy: "De AI krijgt het probleem, dit apparaat (naam, model, IP, firmware), waar het aan hangt, recente wijzigingen en eerdere problemen; hij kan alleen antwoorden, niets veranderen.",
+    ai_none: "Geen AI ingesteld in Home Assistant. Voeg een AI-taak of gespreksagent toe (bijv. OpenAI, Google, Anthropic of een lokale Ollama) om hier een AI te vragen.",
     maintenance: "Onderhoud",
     maintenance_active: "nu actief",
     maintenance_hint: "Problemen die tijdens onderhoud beginnen, worden tegengehouden; zijn ze er daarna nog, dan openen ze. Geef een periode, een wekelijks schema of beide.",
@@ -1069,6 +1081,9 @@ class HomeCMDBPanel extends HTMLElement {
     this._maintenance = [];
     this._maintenanceActive = false;
     this._maintenanceForm = false;
+    this._aiAgents = [];
+    this._aiAgent = localStorage.getItem("homecmdb-ai-agent") || "";
+    this._investigation = null; // {key, runbook, answer, busy, error}
     this._ignoreForm = null; // problem key whose ignore form is open
     this._showIgnored = false;
     this._selected = null;
@@ -1158,6 +1173,7 @@ class HomeCMDBPanel extends HTMLElement {
       const [data, problems] = await Promise.all([
         this._hass.callWS({ type: "homecmdb/inventory" }),
         this._hass.callWS({ type: "homecmdb/problems" }).catch(() => null),
+        this._hass.callWS({ type: "homecmdb/ai/agents" }).then((r) => (this._aiAgents = r.agents || [])).catch(() => null),
         this._hass.callWS({ type: "homecmdb/cve/status" }).catch(() => null),
         this._hass.callWS({ type: "homecmdb/certs" }).catch(() => null),
         this._hass.callWS({ type: "homecmdb/ipam" }).catch(() => null),
@@ -1368,6 +1384,9 @@ class HomeCMDBPanel extends HTMLElement {
         buttons = `<button class="link" data-action="merge-cis" data-value="${esc(p.ci_ids.join(","))}">${esc(this._t("conflict_merge"))}</button> `;
       }
       buttons += `<button class="link" data-action="ignore-form" data-value="${esc(p.key)}">${esc(this._t("ignore"))}</button>`;
+      if (!ADVICE_RULES.has(p.rule)) {
+        buttons += ` <button class="link" data-action="investigate" data-value="${esc(p.key)}">${esc(this._t("investigate"))}</button>`;
+      }
     } else if (p.status === "ignored") {
       buttons = `<button class="link" data-action="unignore" data-value="${esc(p.key)}">${esc(this._t("unignore"))}</button>`;
     } else if (p.status === "exception") {
@@ -1420,6 +1439,7 @@ class HomeCMDBPanel extends HTMLElement {
         )}</div>`)
         .join("")}
       ${buttons ? `<div class="buttons">${buttons}</div>` : ""}
+      ${this._investigation?.key === p.key ? this._investigationBlock(p) : ""}
       ${form}
     </li>`;
   }
@@ -1458,7 +1478,7 @@ class HomeCMDBPanel extends HTMLElement {
     }
     ${
       advice.length
-        ? `<details class="advice"><summary>${esc(this._t("suggestions", { count: advice.length }))}</summary>
+        ? `<details class="advice"><summary>${esc(this._t("advice_title", { count: advice.length }))}</summary>
             <ul class="problems">${advice.map((p) => this._problemItem(p, true)).join("")}</ul></details>`
         : ""
     }`));
@@ -1583,6 +1603,9 @@ class HomeCMDBPanel extends HTMLElement {
     else if (action === "ignore-cancel") this._ignoreForm = null;
     else if (action === "toggle-ignored") this._showIgnored = !this._showIgnored;
     else if (action === "confirm-new") this._confirmNew();
+    else if (action === "investigate") this._investigate(value, false);
+    else if (action === "investigate-ai") this._investigate(value, true);
+    else if (action === "investigate-close") this._investigation = null;
     else if (action === "maintenance-form") this._maintenanceForm = true;
     else if (action === "maintenance-cancel") this._maintenanceForm = false;
     else if (action === "maintenance-delete") {
@@ -1606,6 +1629,50 @@ class HomeCMDBPanel extends HTMLElement {
     this._renderProblems();
     this._renderDetail();
     return true;
+  }
+
+  _investigationBlock(p) {
+    const inv = this._investigation;
+    const checks = (inv.runbook || []).map((c) => `<li>${esc(c)}</li>`).join("");
+    const agents = this._aiAgents;
+    const select = agents.length
+      ? `<select data-field="ai-agent">${agents
+          .map((a) => `<option value="${esc(a.entity_id)}" ${a.entity_id === this._aiAgent ? "selected" : ""}>${esc(a.name || a.entity_id)}</option>`)
+          .join("")}</select>
+         <button class="link" data-action="investigate-ai" data-value="${esc(p.key)}" ${inv.busy ? "disabled" : ""}>${esc(this._t(inv.busy ? "ai_busy" : "ai_ask"))}</button>
+         <div class="sub">${esc(this._t("ai_privacy"))}</div>`
+      : `<div class="sub">${esc(this._t("ai_none"))}</div>`;
+    return `<div class="investigation">
+      ${checks ? `<strong>${esc(this._t("runbook"))}</strong><ul>${checks}</ul>` : ""}
+      <div>${select}</div>
+      ${inv.error ? `<div class="warn">${esc(inv.error)}</div>` : ""}
+      ${inv.answer ? `<div class="pre ai-answer">${esc(inv.answer)}</div>` : ""}
+      <button class="link" data-action="investigate-close">${esc(this._t("close"))}</button>
+    </div>`;
+  }
+
+  async _investigate(key, withAi) {
+    const box = this.shadowRoot.querySelector(".investigation select");
+    if (withAi && box) {
+      this._aiAgent = box.value;
+      localStorage.setItem("homecmdb-ai-agent", this._aiAgent);
+    }
+    const keep = this._investigation?.key === key ? this._investigation : {};
+    this._investigation = { ...keep, key, busy: withAi, error: null, answer: withAi ? null : keep.answer };
+    this._renderProblems();
+    this._renderDetail();
+    try {
+      const result = await this._hass.callWS({
+        type: "homecmdb/problems/investigate",
+        key,
+        ...(withAi ? { agent: this._aiAgent || this._aiAgents[0]?.entity_id } : {}),
+      });
+      this._investigation = { key, runbook: result.runbook, answer: result.answer || keep.answer || null, busy: false };
+    } catch (err) {
+      this._investigation = { ...this._investigation, busy: false, error: err?.message || String(err) };
+    }
+    this._renderProblems();
+    this._renderDetail();
   }
 
   // Weekday check boxes (0 = Monday), used by exceptions and maintenance.
@@ -3470,6 +3537,8 @@ const STYLE = `
   .problem-box summary.error { color: var(--error-color, #db4437); }
   .problems { list-style: none; padding: 0; margin: 0; font-size: 14px; }
   .problem-box .problems { max-height: 45vh; overflow-y: auto; }
+  /* Problems, new devices and suggestions: one separator between each. */
+  .problem-box > details + details { border-top: 1px solid var(--hc-border); margin-top: 8px; padding-top: 8px; }
   .problems li { padding: 6px 0; border-bottom: 1px solid var(--hc-border); }
   .problems li.muted { opacity: 0.7; }
   .sev {
@@ -3495,6 +3564,10 @@ const STYLE = `
   .prio.high { font-weight: 600; border-color: var(--error-color, #db4437); }
   .prio.low { opacity: 0.7; }
   .maintenance { margin-top: 8px; }
+  .investigation { margin: 6px 0 6px 12px; padding: 6px 10px; border-left: 3px solid var(--hc-border); }
+  .investigation ul { margin: 4px 0; padding-left: 18px; }
+  .investigation li { border: none; padding: 2px 0; }
+  .ai-answer { margin-top: 6px; }
   .maintenance-form label, .conditions label { display: inline-block; margin: 2px 8px 2px 0; }
   .warn { color: var(--warning-color, #ffa600); }
   .edit-form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }

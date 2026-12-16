@@ -25,6 +25,7 @@ from .const import (
 from .cve import SIGNAL_CVE_UPDATED
 from .export import build_sheets, to_csv, to_xlsx
 from .inventory import OVERRIDABLE_FIELDS, SIGNAL_INVENTORY_UPDATED
+from .investigate import ai_agents, async_investigate
 from .ipam import build_ipam, parse_subnets
 from .problems import (
     SCOPE_EXCEPTION,
@@ -55,6 +56,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_unignore_problem)
     websocket_api.async_register_command(hass, ws_delete_exception)
     websocket_api.async_register_command(hass, ws_add_maintenance)
+    websocket_api.async_register_command(hass, ws_ai_agents)
+    websocket_api.async_register_command(hass, ws_investigate)
     websocket_api.async_register_command(hass, ws_delete_maintenance)
     websocket_api.async_register_command(hass, ws_export)
     websocket_api.async_register_command(hass, ws_add_manual)
@@ -799,3 +802,38 @@ async def ws_report_create(
         connection.send_error(msg["id"], "not_enabled", "The weekly report is off")
         return
     connection.send_result(msg["id"], await report.async_generate(notify=msg["notify"]))
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/ai/agents"})
+@websocket_api.require_admin
+@callback
+def ws_ai_agents(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """AI Task entities and conversation agents that can investigate."""
+    connection.send_result(msg["id"], {"agents": ai_agents(hass)})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/problems/investigate",
+        vol.Required("key"): str,
+        vol.Optional("agent"): vol.Any(str, None),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_investigate(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Checklist for a problem, and an AI's analysis when an agent is given."""
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    try:
+        result = await async_investigate(hass, manager, msg["key"], msg.get("agent"))
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"], result)

@@ -585,3 +585,56 @@ async def test_schedules_and_maintenance(
         {"type": "homecmdb/problems/maintenance/add", "from": "25:00", "to": "01:00"}
     )
     assert not (await client.receive_json())["success"]
+
+
+async def test_investigate_with_and_without_ai(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, hass_ws_client
+) -> None:
+    """A checklist always; an AI's answer when one is chosen (read only)."""
+    from homeassistant.core import ServiceCall, SupportsResponse
+
+    manager = await _setup(hass)
+    _esp_device(hass, MAC_A, "Kelder ESP")
+    manager.async_rebuild()
+    manager.async_set_network(
+        _snapshot(NetworkClient(MAC_A, ["192.168.1.2"], online=True))
+    )
+    manager.async_set_network(_snapshot(NetworkClient(MAC_A, ["192.168.1.2"])))
+    client = await hass_ws_client(hass)
+    freezer.tick(timedelta(minutes=16))
+    manager.problems.async_evaluate()
+    (key,) = manager.problems.problems
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/investigate", "key": key}
+    )
+    result = (await client.receive_json())["result"]
+    assert result["runbook"] and "answer" not in result
+
+    briefs: list[str] = []
+
+    async def generate(call: ServiceCall):
+        briefs.append(call.data["instructions"])
+        return {"conversation_id": "x", "data": "Waarschijnlijk geen stroom."}
+
+    hass.services.async_register(
+        "ai_task", "generate_data", generate, supports_response=SupportsResponse.ONLY
+    )
+    hass.states.async_set("ai_task.claude", "unknown", {"friendly_name": "Claude"})
+    hass.states.async_set("conversation.home_assistant", "unknown")
+    await client.send_json_auto_id({"type": "homecmdb/ai/agents"})
+    agents = (await client.receive_json())["result"]["agents"]
+    assert [a["entity_id"] for a in agents] == ["ai_task.claude"]
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/investigate", "key": key, "agent": "ai_task.claude"}
+    )
+    result = (await client.receive_json())["result"]
+    assert result["answer"] == "Waarschijnlijk geen stroom."
+    assert "Kelder ESP" in briefs[0] and "192.168.1.2" in briefs[0]
+    assert "offline" in briefs[0]
+
+    await client.send_json_auto_id(
+        {"type": "homecmdb/problems/investigate", "key": key, "agent": "light.x"}
+    )
+    assert not (await client.receive_json())["success"]
