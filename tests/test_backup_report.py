@@ -122,7 +122,7 @@ def test_build_report_and_text() -> None:
     title, text = render_text(report, "nl")
     assert title == "HomeCMDB weekrapport"
     assert "**Nieuwe apparaten (1):** Lamp" in text
-    assert "**Bijna lege batterijen (1):** Lamp" in text
+    assert "**Bijna lege batterijen, toner en inkt (1):** Lamp" in text
     assert "Laatste back-up: 2026-12-14 03:17" in text
 
     quiet = build_report({}, [], [], [], [], now, changes_enabled=True)

@@ -50,7 +50,7 @@ MAX_ITEMS = 50  # per list in the stored report
 # Rules shown in their own section of the report.
 SECTIONS: dict[str, tuple[str, ...]] = {
     "lifecycle": ("warranty_expiring", "end_of_life"),
-    "batteries": ("battery_low",),
+    "batteries": ("battery_low", "supply_low"),
     "certificates": ("certificate_expiring",),
     "vulnerabilities": ("vulnerability",),
 }
@@ -159,7 +159,7 @@ _TEXT = {
         "changes": "{n} changes on {c} items",
         "problems": "Open problems: {n} ({o} new, {x} solved this week)",
         "lifecycle": "Warranty / end of life",
-        "batteries": "Low batteries",
+        "batteries": "Low batteries and printer supplies",
         "certificates": "Certificates expiring",
         "vulnerabilities": "Vulnerabilities",
         "backup": "Last back-up: {when}",
@@ -176,7 +176,7 @@ _TEXT = {
         "changes": "{n} wijzigingen op {c} items",
         "problems": "Open problemen: {n} ({o} nieuw, {x} opgelost deze week)",
         "lifecycle": "Garantie / einde levensduur",
-        "batteries": "Bijna lege batterijen",
+        "batteries": "Bijna lege batterijen, toner en inkt",
         "certificates": "Certificaten die verlopen",
         "vulnerabilities": "Kwetsbaarheden",
         "backup": "Laatste back-up: {when}",

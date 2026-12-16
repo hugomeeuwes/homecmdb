@@ -27,6 +27,8 @@ KIND_SWITCH = "switch"
 KIND_NEIGHBORS = "neighbors"
 #: Container engines (Docker) and their containers.
 KIND_CONTAINERS = "containers"
+#: A network printer (supplies, page counter).
+KIND_PRINTER = "printer"
 
 
 @dataclass(slots=True)
@@ -140,6 +142,11 @@ class DeviceData:
     guests: list[Guest] = field(default_factory=list)
     # Neighbours per MAC (KIND_NEIGHBORS), merged like router clients.
     clients: dict[str, NetworkClient] = field(default_factory=dict)
+    serial_number: str | None = None
+    # Printers (KIND_PRINTER): [{"name", "kind", "level" (%), "some_left"}].
+    supplies: list[dict[str, Any]] = field(default_factory=list)
+    page_count: int | None = None
+    printer_status: str | None = None
     # Container engines and their containers (KIND_CONTAINERS).
     docker_hosts: list[DockerHost] = field(default_factory=list)
     containers: list[Container] = field(default_factory=list)

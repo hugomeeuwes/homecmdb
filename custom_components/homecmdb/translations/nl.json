@@ -263,6 +263,28 @@
         "data_description": {
           "url": "Bijvoorbeeld 192.168.1.10:9443"
         }
+      },
+      "connection_snmp_printer": {
+        "title": "Netwerkprinter (SNMP)",
+        "description": "Voor netwerkprinters van elk merk (HP, Brother, Canon, Epson, Xerox, Kyocera, ...): HomeCMDB leest via de standaard Printer-MIB het model, serienummer, de paginateller, de status en het niveau van elk verbruiksartikel (toner, inkt, drum, restbak). Een artikel op of onder 10% wordt gemeld. Zet SNMP aan in de webinterface van de printer; veel printers antwoorden standaard op de alleen-lezen community \"public\". SNMP v3 is beter als de printer het kent.",
+        "data": {
+          "url": "Adres",
+          "snmp_version": "SNMP-versie",
+          "community": "Community (v2c)",
+          "v3_user": "Gebruikersnaam (v3)",
+          "auth_protocol": "Authenticatie (v3)",
+          "auth_key": "Authenticatiesleutel (v3)",
+          "priv_protocol": "Privacy / versleuteling (v3)",
+          "priv_key": "Privacysleutel (v3)",
+          "port": "UDP-poort"
+        },
+        "data_description": {
+          "url": "IP-adres of hostnaam van de printer, bijvoorbeeld 192.168.1.40",
+          "community": "Een alleen-lezen community, vaak \"public\". Wordt bij v3 genegeerd.",
+          "v3_user": "Leeg laten voor v2c.",
+          "auth_key": "Minstens 8 tekens.",
+          "priv_key": "Minstens 8 tekens; AES-128."
+        }
       }
     },
     "error": {
@@ -332,7 +354,8 @@
         "pihole": "Pi-hole 6 (netwerktabel, ook IPv6)",
         "snmp_switch": "Managed switch via SNMP (v2c/v3)",
         "docker": "Docker-host (Engine-API via proxy met leesrechten)",
-        "portainer": "Portainer (alle Docker-omgevingen)"
+        "portainer": "Portainer (alle Docker-omgevingen)",
+        "snmp_printer": "Netwerkprinter via SNMP (toner, inkt, pagina's)"
       }
     },
     "rules": {
@@ -349,7 +372,8 @@
         "connect_suggestion": "Koppeltips (advies)",
         "connection_privileges": "Login van een koppeling kan meer dan lezen",
         "connection_failed": "Koppeling mislukt",
-        "certificate_expiring": "Certificaat verloopt"
+        "certificate_expiring": "Certificaat verloopt",
+        "supply_low": "Toner of inkt bijna op"
       }
     },
     "grace": {

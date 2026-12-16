@@ -20,6 +20,7 @@ from .openwrt import OpenWrtAdapter
 from .opnsense import OPNsenseAdapter
 from .pihole import PiHoleAdapter
 from .proxmox_api import ProxmoxApiAdapter
+from .snmp_printer import SnmpPrinterAdapter
 from .snmp_switch import SnmpSwitchAdapter
 
 ADAPTERS: dict[str, type[RouterAdapter]] = {
@@ -34,6 +35,7 @@ CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     SnmpSwitchAdapter.adapter_type: SnmpSwitchAdapter,
     DockerAdapter.adapter_type: DockerAdapter,
     PortainerAdapter.adapter_type: PortainerAdapter,
+    SnmpPrinterAdapter.adapter_type: SnmpPrinterAdapter,
 }
 
 __all__ = [

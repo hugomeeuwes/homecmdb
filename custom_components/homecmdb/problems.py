@@ -124,6 +124,9 @@ RULE_BATTERY = "battery_low"
 RULE_WARRANTY = "warranty_expiring"
 RULE_END_OF_LIFE = "end_of_life"
 RULE_CERTIFICATE = "certificate_expiring"
+RULE_SUPPLY = "supply_low"
+#: Printer supplies at or below this share (percent) are reported.
+SUPPLY_THRESHOLD = 10
 #: Rules that are advice, not problems (not counted, not on the card).
 ADVICE_RULES = frozenset({RULE_CONNECT})
 #: Rules that are news, not problems: shown apart and not counted, but they
@@ -137,6 +140,7 @@ RULES = (
     RULE_IP_CONFLICT,
     RULE_UPDATE,
     RULE_BATTERY,
+    RULE_SUPPLY,
     RULE_WARRANTY,
     RULE_END_OF_LIFE,
     RULE_CERTIFICATE,
@@ -315,6 +319,7 @@ class ProblemManager:
                 *self._check_ip_conflicts(cis, now),
                 *self._check_updates(cis),
                 *self._check_batteries(),
+                *self._check_supplies(cis),
                 *self._check_lifecycle(cis),
                 *self._check_certificates(cis),
                 *self._check_router_privileges(),
@@ -730,6 +735,34 @@ class ProblemManager:
                         "level": level,
                         "threshold": threshold,
                         "battery_type": item["battery_type"],
+                    },
+                )
+            )
+        return problems
+
+    def _check_supplies(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
+        """Printer supplies (toner, ink, drum, ...) that are (nearly) used up."""
+        problems: list[Problem] = []
+        for ci in cis.values():
+            low = [
+                s
+                for s in ci.supplies
+                if s.get("level") is not None and s["level"] <= SUPPLY_THRESHOLD
+            ]
+            if not low or ci.stale:
+                continue
+            lowest = min(s["level"] for s in low)
+            problems.append(
+                Problem(
+                    key=f"{RULE_SUPPLY}:{ci.ci_id}",
+                    rule=RULE_SUPPLY,
+                    severity=SEVERITY_ERROR if lowest == 0 else SEVERITY_WARNING,
+                    ci_ids=[ci.ci_id],
+                    since=dt_util.utcnow().isoformat(),
+                    details={
+                        "name": ", ".join(f"{s['name']} {s['level']}%" for s in low),
+                        "level": lowest,
+                        "threshold": SUPPLY_THRESHOLD,
                     },
                 )
             )
@@ -1271,6 +1304,7 @@ RULE_WEIGHT = {
     RULE_CERTIFICATE: 0,
     RULE_UPDATE: 0,
     RULE_BATTERY: 0,
+    RULE_SUPPLY: 0,
     RULE_NEW_DEVICE: -5,
     RULE_ROUTER_PRIVILEGES: -5,
     RULE_CONNECTION_PRIVILEGES: -5,

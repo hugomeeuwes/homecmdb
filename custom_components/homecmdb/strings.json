@@ -263,6 +263,28 @@
         "data_description": {
           "url": "For example 192.168.1.10:9443"
         }
+      },
+      "connection_snmp_printer": {
+        "title": "Network printer (SNMP)",
+        "description": "For network printers of any make (HP, Brother, Canon, Epson, Xerox, Kyocera, ...): HomeCMDB reads the model, serial number, page counter, status and the level of every supply (toner, ink, drum, waste toner) through the standard Printer-MIB. A supply at or below 10% is reported. Turn SNMP on in the printer's web interface; many printers answer the read-only community \"public\" out of the box. SNMP v3 is better where the printer supports it.",
+        "data": {
+          "url": "Address",
+          "snmp_version": "SNMP version",
+          "community": "Community (v2c)",
+          "v3_user": "User name (v3)",
+          "auth_protocol": "Authentication (v3)",
+          "auth_key": "Authentication key (v3)",
+          "priv_protocol": "Privacy / encryption (v3)",
+          "priv_key": "Privacy key (v3)",
+          "port": "UDP port"
+        },
+        "data_description": {
+          "url": "IP address or host name of the printer, for example 192.168.1.40",
+          "community": "A read-only community, often \"public\". Ignored for v3.",
+          "v3_user": "Leave empty for v2c.",
+          "auth_key": "At least 8 characters.",
+          "priv_key": "At least 8 characters; AES-128."
+        }
       }
     },
     "error": {
@@ -332,7 +354,8 @@
         "pihole": "Pi-hole 6 (network table, also IPv6)",
         "snmp_switch": "Managed switch via SNMP (v2c/v3)",
         "docker": "Docker host (Engine API via read-only proxy)",
-        "portainer": "Portainer (all Docker environments)"
+        "portainer": "Portainer (all Docker environments)",
+        "snmp_printer": "Network printer via SNMP (toner, ink, pages)"
       }
     },
     "rules": {
@@ -349,7 +372,8 @@
         "connect_suggestion": "Connection tips (advice)",
         "connection_privileges": "Login of a connection can do more than read",
         "connection_failed": "Connection fails",
-        "certificate_expiring": "Certificate expires"
+        "certificate_expiring": "Certificate expires",
+        "supply_low": "Printer supply low"
       }
     },
     "grace": {

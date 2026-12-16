@@ -210,6 +210,16 @@ const TEXT = {
     bat_ok_flag: "ok",
     bat_threshold: "Warning at {threshold}% or lower (Settings → HomeCMDB → Configure → Problem rules).",
     rule_battery_low: "Battery low",
+    rule_supply_low: "Printer supply low",
+    desc_supply_low: "{name}",
+    section_printer: "Printer",
+    f_printer_status: "Status",
+    f_page_count: "Page counter",
+    f_supplies: "Supplies",
+    supply_some_left: "some left",
+    pstatus_idle: "Idle",
+    pstatus_printing: "Printing",
+    pstatus_warmup: "Warming up",
     desc_battery_low: "{level}{type}",
     map_relayout: "Rearrange",
     map_system: "System",
@@ -401,6 +411,7 @@ const TEXT = {
     connect_tplink_easy_smart: "TP-Link Easy Smart switch: logging in shows model, firmware and which ports have a cable (and at what speed).",
     connect_opnsense: "OPNsense: as router adapter HomeCMDB reads the ARP table and DHCP leases (IP addresses, online status, unknown devices).",
     connect_openwrt: "OpenWrt: as router adapter HomeCMDB reads hosts, the ARP table, DHCP leases and wifi clients (IP addresses, online status, unknown devices).",
+    connect_docker_nas: "TrueNAS / Unraid: apps run in Docker. With a Docker connection (through a read-only API proxy, or Portainer) HomeCMDB shows each container running on this machine.",
     connect_portainer: "Portainer: with a connection HomeCMDB reads every Docker environment in it: containers with image, version, state and ports, and Compose stacks, each running on its Docker host.",
     section_container: "Container",
     f_image: "Image",
@@ -736,6 +747,16 @@ const TEXT = {
     bat_ok_flag: "ok",
     bat_threshold: "Waarschuwing bij {threshold}% of lager (Instellingen → HomeCMDB → Configureren → Probleemregels).",
     rule_battery_low: "Batterij bijna leeg",
+    rule_supply_low: "Toner of inkt bijna op",
+    desc_supply_low: "{name}",
+    section_printer: "Printer",
+    f_printer_status: "Status",
+    f_page_count: "Paginateller",
+    f_supplies: "Verbruiksartikelen",
+    supply_some_left: "nog iets",
+    pstatus_idle: "Gereed",
+    pstatus_printing: "Bezig met afdrukken",
+    pstatus_warmup: "Opwarmen",
     desc_battery_low: "{level}{type}",
     map_relayout: "Opnieuw indelen",
     map_system: "Systeem",
@@ -927,6 +948,7 @@ const TEXT = {
     connect_tplink_easy_smart: "TP-Link Easy Smart-switch: inloggen toont model, firmware en op welke poorten een kabel zit (en met welke snelheid).",
     connect_opnsense: "OPNsense: als routeradapter leest HomeCMDB de ARP-tabel en DHCP-leases (IP-adressen, online-status, onbekende apparaten).",
     connect_openwrt: "OpenWrt: als routeradapter leest HomeCMDB hosts, de ARP-tabel, DHCP-leases en wifi-clients (IP-adressen, online-status, onbekende apparaten).",
+    connect_docker_nas: "TrueNAS / Unraid: apps draaien in Docker. Met een Docker-koppeling (via een API-proxy met leesrechten, of Portainer) toont HomeCMDB elke container als draaiend op deze machine.",
     connect_portainer: "Portainer: met een koppeling leest HomeCMDB alle Docker-omgevingen daarin: containers met image, versie, status en poorten, en Compose-stacks, elk draaiend op hun Docker-host.",
     section_container: "Container",
     f_image: "Image",
@@ -2911,6 +2933,19 @@ class HomeCMDBPanel extends HTMLElement {
       </dl>`;
   }
 
+  _printerSection(ci, field) {
+    if (!(ci.supplies || []).length && ci.page_count == null) return "";
+    const supplies = (ci.supplies || [])
+      .map((s) => `${s.name}: ${s.level != null ? `${s.level}%` : s.some_left ? this._t("supply_some_left") : "?"}`)
+      .join("\n");
+    return `<h3>${esc(this._t("section_printer"))}</h3>
+      <dl>
+        ${field("f_printer_status", ci.printer_status ? this._t(`pstatus_${ci.printer_status}`) : null)}
+        ${field("f_page_count", ci.page_count)}
+        ${supplies ? `<dt>${esc(this._t("f_supplies"))}</dt><dd class="pre">${esc(supplies)}</dd>` : ""}
+      </dl>`;
+  }
+
   _containerSection(ci, field) {
     const info = ci.container || {};
     if (!Object.keys(info).length) return "";
@@ -3660,6 +3695,7 @@ class HomeCMDBPanel extends HTMLElement {
       </dl>
       ${this._energySection(ci, field)}
       ${this._containerSection(ci, field)}
+      ${this._printerSection(ci, field)}
       ${this._lifeSection(ci)}
       ${this._cveSection(ci)}
       <h3>${esc(this._t("section_ha"))}</h3>
