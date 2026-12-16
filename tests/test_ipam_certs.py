@@ -198,3 +198,62 @@ async def test_certificate_module_off(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.certs is None
+
+
+def test_certificate_targets_include_logins() -> None:
+    """The router and https connections are watched on their own CI."""
+    from types import SimpleNamespace
+
+    from custom_components.homecmdb.certs import CertChecker
+
+    def ci(ci_id, ips, connection=None, url=None):
+        return SimpleNamespace(
+            ci_id=ci_id,
+            ip_addresses=ips,
+            hostname=None,
+            connection=connection,
+            configuration_url=url,
+            stale=False,
+            disabled=False,
+        )
+
+    def coordinator(adapter_type, url, host, base_url=None):
+        adapter = SimpleNamespace(
+            adapter_type=adapter_type, config={"url": url}, host=host
+        )
+        if base_url:
+            adapter.base_url = base_url
+        return SimpleNamespace(adapter=adapter)
+
+    cis = {
+        "router": ci("router", ["192.168.1.1"]),
+        "pve": ci("pve", ["192.168.100.2"], connection="proxmox"),
+        "switch": ci("switch", ["192.168.1.30"], connection="tplink_easy_smart"),
+        "nas": ci("nas", ["192.168.1.5"], url="https://nas.local"),
+    }
+    inventory = SimpleNamespace(
+        cis=cis,
+        router=SimpleNamespace(
+            adapter=SimpleNamespace(base_url="https://192.168.1.1", config={})
+        ),
+        router_ci_id="router",
+        connections={
+            "a": coordinator(
+                "proxmox",
+                "192.168.100.2",
+                "192.168.100.2",
+                base_url="https://192.168.100.2:8006",
+            ),
+            "b": coordinator(
+                "tplink_easy_smart", "192.168.1.30", "192.168.1.30",
+                base_url="http://192.168.1.30",
+            ),
+        },
+    )
+    checker = CertChecker.__new__(CertChecker)
+    checker.inventory = inventory
+    assert checker.targets() == {
+        "nas": ("nas.local", 443),
+        "router": ("192.168.1.1", 443),
+        "pve": ("192.168.100.2", 8006),
+    }
