@@ -120,9 +120,9 @@
       },
       "router_check": {
         "title": "Rechtentest",
-        "description": "De verbinding werkt. Resultaat per recht (✅ werkt, ❌ ontbreekt, ➖ niet nodig: die DHCP-server is niet geïnstalleerd, of een andere is leesbaar):\n\n{checks}\n\nMeer rechten dan nodig: {excess}\n\nVoeg ontbrekende rechten toe op de router (OPNsense: System > Access > Users > de gebruiker > Effective Privileges; OpenWrt: het ACL-bestand van de gebruiker) en zet 'Toch opslaan' uit om opnieuw te testen.",
+        "description": "De verbinding werkt. Resultaat per recht (✅ werkt, ❌ ontbreekt, ➖ niet nodig: niet geïnstalleerd, of een andere DHCP-server is leesbaar). Rechten met 'optional' geven alleen extra informatie, zoals hostnamen uit de DNS-server.\n\n{checks}\n\nMeer rechten dan nodig: {excess}\n\nVoeg ontbrekende rechten toe op de router (OPNsense: System > Access > Users > de gebruiker > Effective Privileges; OpenWrt: het ACL-bestand van de gebruiker) en zet 'Opslaan' uit om opnieuw te testen.",
         "data": {
-          "save_anyway": "Toch opslaan"
+          "save_anyway": "Opslaan"
         }
       },
       "connections": {

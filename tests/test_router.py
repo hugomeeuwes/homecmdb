@@ -228,6 +228,12 @@ async def test_router_options_and_merge(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], settings
     )
+    # The privilege test is always shown; all needed rights work.
+    assert result["step_id"] == "router_check"
+    assert "✅ Diagnostics: ARP Table" in result["description_placeholders"]["checks"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"save_anyway": True}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["router"] == ROUTER
     await hass.async_block_till_done()  # entry reloads with the router

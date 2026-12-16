@@ -120,9 +120,9 @@
       },
       "router_check": {
         "title": "Privilege test",
-        "description": "The connection works. Result per privilege (✅ works, ❌ missing, ➖ not needed: that DHCP server is not installed, or another one is readable):\n\n{checks}\n\nMore rights than needed: {excess}\n\nAdd missing privileges on the router (OPNsense: System > Access > Users > the user > Effective Privileges; OpenWrt: the user's ACL file) and turn 'Save anyway' off to test again.",
+        "description": "The connection works. Result per privilege (✅ works, ❌ missing, ➖ not needed: not installed, or another DHCP server is readable). Privileges marked optional only add extra information, such as host names from the DNS server.\n\n{checks}\n\nMore privileges than needed: {excess}\n\nAdd missing privileges on the router (OPNsense: System > Access > Users > the user > Effective Privileges; OpenWrt: the user's ACL file) and untick 'Save' to test again.",
         "data": {
-          "save_anyway": "Save anyway"
+          "save_anyway": "Save"
         }
       },
       "connections": {

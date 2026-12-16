@@ -522,8 +522,8 @@ class HomeCMDBOptionsFlow(OptionsFlow):
             else:
                 self._router_config = config
                 self._router_report = _privilege_report(checks, excess)
-                if self._router_report["ok"] and not excess:
-                    return self._save(**{CONF_ROUTER: config})
+                # Always show the result, also when all is well, so the
+                # user can see which (optional) privileges work.
                 return await self.async_step_router_check()
             defaults = user_input
 
@@ -814,19 +814,23 @@ def _privilege_report(
 
     A DHCP server that is not installed is fine; at least the dashboard,
     the ARP table and one DHCP server that is installed must be readable.
+    Privileges marked "optional" never block saving.
     """
-    dhcp = {k: v for k, v in checks.items() if "DHCP" in k}
+    optional = {k for k in checks if "optional" in k.lower()}
+    dhcp = {k: v for k, v in checks.items() if "DHCP" in k and k not in optional}
     dhcp_used = any(dhcp.values())
     lines = []
     for label, ok in checks.items():
         if ok:
             mark = "✅"
+        elif label in optional and ok is None:
+            mark = "➖"  # optional and not installed
         elif label in dhcp and (dhcp_used or ok is None):
             mark = "➖"  # another DHCP server is readable / not installed
         else:
             mark = "❌"
         lines.append(f"{mark} {label}")
-    core_ok = all(v for k, v in checks.items() if k not in dhcp)
+    core_ok = all(v for k, v in checks.items() if k not in dhcp and k not in optional)
     dhcp_ok = not dhcp or dhcp_used or all(v is None for v in dhcp.values())
     return {
         "ok": core_ok and dhcp_ok,
