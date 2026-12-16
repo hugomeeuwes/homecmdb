@@ -25,6 +25,7 @@ SOURCE_WIFI: Final = "wifi"
 SOURCE_MESH: Final = "zigbee_mesh"
 SOURCE_GUESS: Final = "guess"  # generic hints: vendor, hostname, MAC type
 SOURCE_CONNECTION: Final = "connection"  # a device HomeCMDB logs in on
+SOURCE_ENERGY: Final = "energy"  # derived from energy equipment (energy.py)
 
 # How often HomeCMDB looks by itself (seconds; 0 = only with "Scan now").
 CONF_DISCOVERY_INTERVAL: Final = "discovery_interval"  # router poll + wifi
@@ -56,6 +57,8 @@ CONF_NVD_API_KEY: Final = "nvd_api_key"
 # Modules that can be switched off (all on by default, except CVE).
 CONF_WIFI_ENABLED: Final = "wifi_enabled"
 CONF_MESH_ENABLED: Final = "mesh_enabled"
+# Energy equipment: smart meter, P1 reader, solar, battery, EV charger.
+CONF_ENERGY_ENABLED: Final = "energy_enabled"
 CONF_PROBLEMS_ENABLED: Final = "problems_enabled"
 CONF_PROBLEM_EVENTS: Final = "problem_events"
 # IP overview per subnet, and TLS certificate watch (both local only).
@@ -110,6 +113,7 @@ CLASS_HARDWARE: Final = "hardware"
 CLASS_NETWORK_DEVICE: Final = "network_device"
 CLASS_IOT_DEVICE: Final = "iot_device"
 CLASS_MEDIA_DEVICE: Final = "media_device"
+CLASS_ENERGY_DEVICE: Final = "energy_device"  # meters, solar, batteries, chargers
 CLASS_CLIENT: Final = "client"
 CLASS_HYPERVISOR: Final = "hypervisor"
 CLASS_VIRTUAL_MACHINE: Final = "virtual_machine"
@@ -123,6 +127,7 @@ CI_CLASSES: Final = (
     CLASS_NETWORK_DEVICE,
     CLASS_IOT_DEVICE,
     CLASS_MEDIA_DEVICE,
+    CLASS_ENERGY_DEVICE,
     CLASS_CLIENT,
     CLASS_HYPERVISOR,
     CLASS_VIRTUAL_MACHINE,
@@ -139,6 +144,7 @@ REL_RUNS_ON: Final = "runs_on"
 REL_PART_OF: Final = "part_of"
 REL_PASSTHROUGH: Final = "passthrough_to"  # e.g. a NIC passed through to a VM
 REL_DEPENDS_ON: Final = "depends_on"
+REL_READS: Final = "reads"  # e.g. a P1 reader reads the smart meter
 # Types a user can add by hand in the panel.
 MANUAL_REL_TYPES: Final = (
     REL_CONNECTED_TO,
@@ -146,6 +152,7 @@ MANUAL_REL_TYPES: Final = (
     REL_PART_OF,
     REL_PASSTHROUGH,
     REL_DEPENDS_ON,
+    REL_READS,
 )
 
 # Integrations that only see a device on the network (presence, leases),

@@ -48,6 +48,7 @@ Switch parts of HomeCMDB on or off. Disk use now: …. HomeCMDB writes to disk o
 
 • Wifi / access points: reads the device trackers of your mesh or access point integration (e.g. TP-Link Deco, UniFi, FRITZ!Box, MikroTik, Omada) to show which access point and band a device uses. No extra disk use; turn off if the trackers are wrong or you do not need it.
 • Zigbee and Z-Wave mesh: shows through which router or coordinator each Zigbee device talks, with link quality. Reads ZHA's own topology scan; with Zigbee2MQTT it asks for a network map every 6 hours over MQTT. No extra disk use. Hue and other bridges do not share their mesh. Z-Wave: the last working route Z-Wave JS knows per device.
+• Energy equipment: recognises smart meters, P1 readers, gas/water/heat meters, solar inverters and micro inverters, solar gateways, home batteries and EV chargers from what Home Assistant already knows (any integration). A P1 reader that reports the meter's model, id or DSMR version gets the smart meter as an item of its own; gas meters hang off the electricity meter (M-Bus). No extra disk use.
 • Problem detection: offline, new devices, IP conflicts, updates, connections. Small file (problems); keeps your ignores and exceptions.
 • Event on new problem: fires homecmdb_problem_opened for automations. Every event is stored in the HA database (recorder) and shows in the logbook; turn off if you do not use it, or exclude the event in the recorder settings.
 • Vulnerabilities (CVE): uses the internet, off by default. Searches once a day for known vulnerabilities via the NVD (NIST), with CISA KEV and FIRST EPSS. Only product names (manufacturer/model, CPE) and CVE numbers leave your network. Cache file (cve) grows with the number of different products, usually under 1 MB.
@@ -62,6 +63,7 @@ Advice for an SD card or small SSD: leave detection on, turn off the event if yo
 | --- | --- |
 | Wifi / access points |  |
 | Zigbee and Z-Wave mesh |  |
+| Energy equipment (meters, solar, battery) |  |
 | Problem detection |  |
 | Event on new problem (for automations) |  |
 | Check vulnerabilities (CVE) |  |
