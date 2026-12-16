@@ -19,6 +19,7 @@ from .openwrt import OpenWrtAdapter
 from .opnsense import OPNsenseAdapter
 from .pihole import PiHoleAdapter
 from .proxmox_api import ProxmoxApiAdapter
+from .snmp_switch import SnmpSwitchAdapter
 
 ADAPTERS: dict[str, type[RouterAdapter]] = {
     OPNsenseAdapter.adapter_type: OPNsenseAdapter,
@@ -29,6 +30,7 @@ CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     ProxmoxApiAdapter.adapter_type: ProxmoxApiAdapter,
     EasySmartSwitchAdapter.adapter_type: EasySmartSwitchAdapter,
     PiHoleAdapter.adapter_type: PiHoleAdapter,
+    SnmpSwitchAdapter.adapter_type: SnmpSwitchAdapter,
 }
 
 __all__ = [

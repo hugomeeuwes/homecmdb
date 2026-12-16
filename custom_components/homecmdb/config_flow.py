@@ -707,6 +707,13 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         self._connection_type = "tplink_easy_smart"
         return await self.async_step_connection_settings(user_input)
 
+    async def async_step_connection_snmp_switch(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Managed switch over SNMP."""
+        self._connection_type = "snmp_switch"
+        return await self.async_step_connection_settings(user_input)
+
     async def async_step_connection_remove(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
