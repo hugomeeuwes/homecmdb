@@ -55,6 +55,23 @@ def test_rules() -> None:
     assert linked.reasons["e"] == {"manual"}
 
 
+def test_name_that_fits_several_devices() -> None:
+    """A name matching several unrelated devices is no suggestion."""
+    pi = "Raspberry Pi Foundation"
+    frags = [
+        Fragment("ha", "Raspberry Pi", ["hassio"], manufacturer=pi),
+        Fragment("p1", "Raspberry Pi 4", ["glances"], manufacturer=pi),
+        Fragment("p2", "Raspberry Pi 4 Kelder", ["systemmonitor"], manufacturer=pi),
+        # One TV seen by three integrations: they all match each other.
+        Fragment("t1", "Woonkamer TV", ["cast"]),
+        Fragment("t2", "Woonkamer TV", ["samsungtv"]),
+        Fragment("t3", "Woonkamer TV", ["dlna_dmr"]),
+    ]
+    found = {(a, b) for a, b, _ in reconcile(frags, set(), set()).suggestions}
+    assert not {p for p in found if "ha" in p}
+    assert {("t1", "t2"), ("t1", "t3"), ("t2", "t3")} <= found
+
+
 async def test_auto_merge_and_provenance(hass: HomeAssistant) -> None:
     """Tuya + xtend_tuya and two devices with the same UPnP UDN become one CI."""
     dev_reg = dr.async_get(hass)
