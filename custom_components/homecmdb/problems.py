@@ -83,12 +83,14 @@ from .const import (
     CONF_PROBLEM_EVENTS,
     CONF_PROBLEMS_ENABLED,
     CONF_RULES_DISABLED,
+    CONF_SLEEPY_GRACE,
     CONF_WARRANTY_DAYS,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_CERT_DAYS,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_OFFLINE_GRACE,
+    DEFAULT_SLEEPY_GRACE,
     DEFAULT_WARRANTY_DAYS,
     DOMAIN,
     SOURCE_GUESS,
@@ -157,6 +159,11 @@ SCOPE_VERSION = "version"  # until a newer version is offered (updates only)
 # is not an IP conflict.
 #: Phones and laptops come and go; offline is normal for them.
 OFFLINE_SKIP_CLASSES = frozenset({CLASS_CLIENT, CLASS_UNKNOWN})
+#: Learned outages: only these count, and the grace is this factor longer.
+LEARN_MIN = timedelta(minutes=5)
+LEARN_MAX = timedelta(hours=24)
+LEARN_FACTOR = 1.5
+LEARN_SAMPLES = 5
 
 
 @dataclass(slots=True)
@@ -196,6 +203,10 @@ class ProblemManager:
         self._baseline: str = ""
         # When a Home Assistant device was first seen fully unavailable.
         self._unavailable_since: dict[str, datetime] = {}
+        # Devices away now (since when) and the longest outage each one came
+        # back from by itself, in seconds (see _learn_outages).
+        self._away: dict[str, datetime] = {}
+        self._learned: dict[str, list[int]] = {}
         # When an IP conflict was first seen, per problem key.
         self._conflict_since: dict[str, datetime] = {}
         self._unsubs: list[Callable[[], None]] = []
@@ -206,6 +217,9 @@ class ProblemManager:
         self.disabled_rules = set(options.get(CONF_RULES_DISABLED) or [])
         self.offline_grace = timedelta(
             minutes=int(options.get(CONF_OFFLINE_GRACE, DEFAULT_OFFLINE_GRACE))
+        )
+        self.sleepy_grace = timedelta(
+            minutes=int(options.get(CONF_SLEEPY_GRACE, DEFAULT_SLEEPY_GRACE))
         )
         self.battery_threshold = int(
             options.get(CONF_BATTERY_THRESHOLD, DEFAULT_BATTERY_THRESHOLD)
@@ -232,6 +246,11 @@ class ProblemManager:
         stored = await self._store.async_load() or {}
         self._acks = stored.get("acks", {})
         self.exceptions = stored.get("exceptions", [])
+        self._learned = {
+            k: v
+            for k, v in stored.get("learned_outages", {}).items()
+            if isinstance(v, list)
+        }
         self._baseline = stored.get("baseline") or dt_util.utcnow().isoformat()
         if "baseline" not in stored:
             self._save()
@@ -363,8 +382,18 @@ class ProblemManager:
     def _check_offline(
         self, cis: dict[str, ConfigurationItem], now: datetime
     ) -> list[Problem]:
+        """Devices away longer than their grace period.
+
+        The grace period per device is the longest of: the general setting,
+        the setting for sleepy devices (a battery, or a Zigbee end device),
+        and what HomeCMDB learned from the device itself: an outage it came
+        back from by itself, times LEARN_FACTOR (some devices are only
+        reachable when active).
+        """
         problems: list[Problem] = []
         unavailable = self._unavailable_devices(cis, now)
+        sleepy = {b["ci_id"] for b in self.batteries}
+        away: dict[str, datetime] = {}
         for ci in cis.values():
             if ci.disabled or ci.stale or ci.ci_class in OFFLINE_SKIP_CLASSES:
                 continue
@@ -381,7 +410,16 @@ class ProblemManager:
             elif ci.online is not True and ci.ci_id in unavailable:
                 since = unavailable[ci.ci_id]
                 source = "home_assistant"
-            if since is None or now - since < self.offline_grace:
+            if since is None:
+                continue
+            away[ci.ci_id] = since
+            grace = self.offline_grace
+            is_sleepy = ci.ci_id in sleepy or ci.mesh_role == "end_device"
+            if is_sleepy:
+                grace = max(grace, self.sleepy_grace)
+            if learned := self._learned_outage(ci.ci_id):
+                grace = max(grace, timedelta(seconds=learned * LEARN_FACTOR))
+            if now - since < grace:
                 continue
             problems.append(
                 Problem(
@@ -390,10 +428,42 @@ class ProblemManager:
                     severity=SEVERITY_WARNING,
                     ci_ids=[ci.ci_id],
                     since=since.isoformat(),
-                    details={"source": source},
+                    details={
+                        "source": source,
+                        "sleepy": is_sleepy,
+                        "grace_minutes": int(grace.total_seconds() // 60),
+                    },
                 )
             )
+        self._learn_outages(away, now)
         return problems
+
+    def _learn_outages(self, away: dict[str, datetime], now: datetime) -> None:
+        """Remember how long devices were away before they came back.
+
+        A device that comes back by itself after being away (inactive,
+        asleep, out of range) shows how long that normally takes. The last
+        LEARN_SAMPLES outages between LEARN_MIN and LEARN_MAX are kept; it
+        takes two to learn, and one long outage (a power cut) is ignored.
+        """
+        changed = False
+        for ci_id, since in self._away.items():
+            if ci_id in away:
+                continue
+            seconds = int((now - since).total_seconds())
+            if not LEARN_MIN.total_seconds() <= seconds <= LEARN_MAX.total_seconds():
+                continue
+            samples = [*self._learned.get(ci_id, []), seconds][-LEARN_SAMPLES:]
+            self._learned[ci_id] = samples
+            changed = True
+        self._away = away
+        if changed:
+            self._save()
+
+    def _learned_outage(self, ci_id: str) -> int:
+        """Usual outage in seconds: the second longest of the samples."""
+        samples = sorted(self._learned.get(ci_id, []))
+        return samples[-2] if len(samples) >= 2 else 0
 
     def _unavailable_devices(
         self, cis: dict[str, ConfigurationItem], now: datetime
@@ -1015,6 +1085,7 @@ class ProblemManager:
             "baseline": self._baseline,
             "acks": self._acks,
             "exceptions": self.exceptions,
+            "learned_outages": self._learned,
         }
 
 

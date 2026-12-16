@@ -357,6 +357,7 @@ const TEXT = {
     rule_ip_conflict: "IP address conflict",
     desc_offline_router: "Last seen by the router {since}.",
     desc_offline_home_assistant: "All entities unavailable (started {since}).",
+    offline_sleepy: "Sleepy device (battery or Zigbee end device): longer grace period.",
     desc_new_device: "First seen {since}. Not known in Home Assistant.",
     desc_ip_conflict: "{ip} is used by more than one device.",
     rule_update_available: "Update available",
@@ -783,6 +784,7 @@ const TEXT = {
     rule_ip_conflict: "IP-adresconflict",
     desc_offline_router: "Laatst gezien door de router {since}.",
     desc_offline_home_assistant: "Alle entiteiten onbeschikbaar (begonnen {since}).",
+    offline_sleepy: "Slapend apparaat (batterij of Zigbee-eindapparaat): langere wachttijd.",
     desc_new_device: "Voor het eerst gezien {since}. Onbekend in Home Assistant.",
     desc_ip_conflict: "{ip} wordt door meer dan één apparaat gebruikt.",
     rule_update_available: "Update beschikbaar",
@@ -1242,6 +1244,7 @@ class HomeCMDBPanel extends HTMLElement {
     const since = this._relative(p.since);
     const descKey = p.rule === "offline" ? `desc_offline_${p.details.source}` : `desc_${p.rule}`;
     const d = p.details;
+    const sleepyNote = p.rule === "offline" && d.sleepy ? ` ${this._t("offline_sleepy")}` : "";
     const desc = LIFE_RULES.has(p.rule)
       ? `${this._t(descKey, { date: this._day(d.date) })} · ${this._lifeState(d.date, p.rule === "end_of_life")}`
       : p.rule === "certificate_expiring"
@@ -1267,7 +1270,7 @@ class HomeCMDBPanel extends HTMLElement {
           error: d.error || "",
           level: d.level != null ? `${d.level}%` : this._t("bat_low_flag"),
           type: d.battery_type ? ` (${d.battery_type})` : "",
-        })
+        }) + sleepyNote
       : "";
     const isUpdate = p.rule === "update_available";
     const names = withNames

@@ -56,6 +56,7 @@ from .const import (
     CONF_REPORT_NOTIFY,
     CONF_ROUTER,
     CONF_RULES_DISABLED,
+    CONF_SLEEPY_GRACE,
     CONF_STALE_ACTION,
     CONF_STALE_DAYS,
     CONF_TRANSIENT_DAYS,
@@ -71,6 +72,7 @@ from .const import (
     DEFAULT_OFFLINE_GRACE,
     DEFAULT_REPORT_DAY,
     DEFAULT_REPORT_HOUR,
+    DEFAULT_SLEEPY_GRACE,
     DEFAULT_WARRANTY_DAYS,
     DOMAIN,
     GRACE_CHOICES,
@@ -263,6 +265,9 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                 **{
                     CONF_RULES_DISABLED: [r for r in RULES if r not in enabled],
                     CONF_OFFLINE_GRACE: int(user_input[CONF_OFFLINE_GRACE]),
+                    CONF_SLEEPY_GRACE: int(
+                        user_input.get(CONF_SLEEPY_GRACE, DEFAULT_SLEEPY_GRACE)
+                    ),
                     CONF_CONFLICT_GRACE: int(user_input[CONF_CONFLICT_GRACE]),
                     CONF_BATTERY_THRESHOLD: int(user_input[CONF_BATTERY_THRESHOLD]),
                     CONF_WARRANTY_DAYS: int(user_input[CONF_WARRANTY_DAYS]),
@@ -302,6 +307,12 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                         CONF_OFFLINE_GRACE,
                         default=str(
                             options.get(CONF_OFFLINE_GRACE, DEFAULT_OFFLINE_GRACE)
+                        ),
+                    ): choice(GRACE_CHOICES, "grace"),
+                    vol.Required(
+                        CONF_SLEEPY_GRACE,
+                        default=str(
+                            options.get(CONF_SLEEPY_GRACE, DEFAULT_SLEEPY_GRACE)
                         ),
                     ): choice(GRACE_CHOICES, "grace"),
                     vol.Required(

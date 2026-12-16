@@ -167,14 +167,16 @@
           "history_days": "Keep history",
           "battery_threshold": "Battery low at",
           "warranty_days": "Warranty / end of life warning",
-          "cert_days": "Certificate warning"
+          "cert_days": "Certificate warning",
+          "sleepy_grace": "Sleepy devices offline after"
         },
         "data_description": {
           "offline_grace": "How long a device must be gone before it counts as offline.",
           "conflict_grace": "Routers keep ARP entries up to 20 minutes; shorter can give false conflicts.",
           "battery_threshold": "A battery at or below this percentage is a warning, at or below a quarter of it an error. Devices with only a 'battery low' flag count when it is on.",
           "warranty_days": "How many days before the warranty date (entered per device in the panel) it becomes a warning, and how long after it the expired warranty stays as info. The same number of days is used before an expected end of life.",
-          "cert_days": "How many days before a TLS certificate expires it becomes a warning. An expired certificate is an error (a warning when self-signed)."
+          "cert_days": "How many days before a TLS certificate expires it becomes a warning. An expired certificate is an error (a warning when self-signed).",
+          "sleepy_grace": "Devices with a battery and Zigbee end devices often check in only every few hours, and some integrations then mark them unavailable. They count as offline only after this. HomeCMDB also learns per device: one that came back by itself after being away gets 1.5 times that time (at most a day is learned)."
         }
       },
       "connection_pihole": {
