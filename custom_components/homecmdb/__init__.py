@@ -7,12 +7,18 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .certs import SIGNAL_CERTS_UPDATED, CertChecker
 from .connections import (
     ConnectionCoordinator,
     connection_configs,
     create_connection_adapter,
 )
-from .const import CONF_CVE_ENABLED, CONF_MESH_ENABLED, CONF_NVD_API_KEY
+from .const import (
+    CONF_CERTS_ENABLED,
+    CONF_CVE_ENABLED,
+    CONF_MESH_ENABLED,
+    CONF_NVD_API_KEY,
+)
 from .cve import SIGNAL_CVE_UPDATED, CveChecker
 from .inventory import InventoryManager
 from .manuals import async_register_views
@@ -65,12 +71,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
         checker = CveChecker(hass, manager, entry.options.get(CONF_NVD_API_KEY))
         await checker.async_setup()
         manager.cve = checker
+    manager.certs = None
+    if entry.options.get(CONF_CERTS_ENABLED, True):
+        certs = CertChecker(hass, manager)
+        certs.async_setup()
+        manager.certs = certs
     problems = ProblemManager(hass, manager)
     await problems.async_setup()
     manager.problems = problems
     if manager.cve is not None:
         entry.async_on_unload(
             async_dispatcher_connect(hass, SIGNAL_CVE_UPDATED, problems.async_evaluate)
+        )
+    if manager.certs is not None:
+        entry.async_on_unload(
+            async_dispatcher_connect(
+                hass, SIGNAL_CERTS_UPDATED, problems.async_evaluate
+            )
         )
     async_register_websocket_commands(hass)
     async_register_views(hass)
@@ -95,6 +112,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) ->
         manager = entry.runtime_data
         manager.problems.async_shutdown()
         await manager.problems.async_flush()
+        if manager.certs is not None:
+            manager.certs.async_shutdown()
         if manager.cve is not None:
             manager.cve.async_shutdown()
             await manager.cve.async_flush()

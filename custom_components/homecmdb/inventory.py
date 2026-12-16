@@ -381,6 +381,7 @@ class InventoryManager(ConnectionMergeMixin):
         # Zigbee2MQTT network maps (ZHA's topology is read on each rebuild).
         self.z2m_mesh: Zigbee2MqttMesh | None = None
         self.cve: Any = None  # CveChecker when the vulnerability module is on
+        self.certs: Any = None  # CertChecker when the certificate module is on
         self.changes = ChangeLog(
             hass, int(entry.options.get(CONF_CHANGE_DAYS, DEFAULT_CHANGE_DAYS))
         )

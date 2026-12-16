@@ -1,0 +1,200 @@
+"""Tests for the IP overview (IPAM) and the certificate watch."""
+
+import ipaddress
+from datetime import datetime, timedelta
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.homecmdb.adapters import NetworkClient
+from custom_components.homecmdb.certs import describe_certificate, https_target
+from custom_components.homecmdb.const import (
+    CONF_CERTS_ENABLED,
+    CONF_IPAM_ENABLED,
+    DOMAIN,
+)
+from custom_components.homecmdb.ipam import build_ipam, parse_subnets
+
+from .test_problems import MAC_A, MAC_B, _esp_device, _setup, _snapshot
+
+MAC_C = "00:11:22:00:00:03"
+MAC_R = "00:11:22:00:00:fe"
+
+
+def _client(mac, ip, *, seen="dhcp", online=True, static=False, own=False):
+    client = NetworkClient(mac)
+    client.merge(ip=ip, online=online, static_lease=static, own=own, seen_in=seen)
+    return client
+
+
+def test_parse_subnets() -> None:
+    """Valid IPv4 subnets only, most specific first."""
+    nets = parse_subnets("10.0.0.0/16; 192.168.0.7/23, nonsense, fe80::/64")
+    assert [str(n) for n in nets] == ["192.168.0.0/23", "10.0.0.0/16"]
+    assert parse_subnets("") == []
+
+
+def test_build_ipam_kinds_and_free_blocks() -> None:
+    """Assignment per address, /24 by default, free blocks and sharing."""
+    snapshot = _snapshot(
+        _client(MAC_R, "192.168.1.1", seen="arp", own=True),
+        _client(MAC_A, "192.168.1.10"),
+        _client(MAC_B, "192.168.1.11", static=True),
+        _client(MAC_C, "192.168.1.11", seen="arp", online=False),
+        _client("00:11:22:00:00:04", "192.168.100.5", seen="arp"),
+        _client("00:11:22:00:00:05", "8.8.8.8", seen="arp"),
+    )
+    result = build_ipam({}, snapshot, conflicts={"192.168.1.11"})
+    assert [n["subnet"] for n in result] == ["192.168.1.0/24", "192.168.100.0/24"]
+    lan = result[0]
+    kinds = {(a["ip"], a["mac"]): a["kind"] for a in lan["addresses"]}
+    assert kinds[("192.168.1.1", MAC_R)] == "router"
+    assert kinds[("192.168.1.10", MAC_A)] == "dhcp"
+    assert kinds[("192.168.1.11", MAC_B)] == "reserved"
+    assert kinds[("192.168.1.11", MAC_C)] == "fixed"
+    shared = [a for a in lan["addresses"] if a["ip"] == "192.168.1.11"]
+    assert all(a["shared"] and a["conflict"] for a in shared)
+    assert lan["used"] == 3
+    assert lan["size"] == 254
+    assert lan["free"] == 251
+    assert lan["conflicts"] == 1
+    assert lan["free_ranges"] == [
+        ["192.168.1.2", "192.168.1.9"],
+        ["192.168.1.12", "192.168.1.254"],
+    ]
+    # A configured /23 takes both halves; public addresses are left out.
+    result = build_ipam(
+        {},
+        snapshot,
+        subnets=[ipaddress.ip_network("192.168.0.0/23")],
+    )
+    assert result[0]["subnet"] == "192.168.0.0/23"
+    assert result[0]["configured"]
+    assert result[0]["size"] == 510
+
+
+async def test_ipam_websocket_and_module_switch(
+    hass: HomeAssistant, hass_ws_client
+) -> None:
+    """The panel gets the overview; addresses of HA devices count too."""
+    manager = await _setup(hass)
+    _esp_device(hass, MAC_A)
+    manager.async_rebuild()
+    manager.async_set_network(_snapshot(_client(MAC_A, "192.168.1.20")))
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "homecmdb/ipam"})
+    result = (await client.receive_json())["result"]
+    assert result["enabled"] and result["router"]
+    address = result["subnets"][0]["addresses"][0]
+    assert address["ip"] == "192.168.1.20"
+    assert address["name"] == "ESP"
+    assert address["ci_id"]
+
+    hass.config_entries.async_update_entry(
+        manager.entry, options={**manager.entry.options, CONF_IPAM_ENABLED: False}
+    )
+    await hass.async_block_till_done()
+    await client.send_json_auto_id({"type": "homecmdb/ipam"})
+    assert (await client.receive_json())["result"] == {"enabled": False}
+
+
+def _certificate(days: int, *, self_signed: bool = True) -> bytes:
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "switch.lan")])
+    issuer = (
+        subject
+        if self_signed
+        else x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Home CA")])
+    )
+    now = datetime.now(dt_util.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=300))
+        .not_valid_after(now + timedelta(days=days, hours=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("switch.lan")]), critical=False
+        )
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.DER)
+
+
+def test_https_target_and_describe() -> None:
+    """Only https URLs; port defaults to 443."""
+    assert https_target("https://192.168.1.5:8443/ui") == ("192.168.1.5", 8443)
+    assert https_target("HTTPS://router.lan") == ("router.lan", 443)
+    assert https_target("http://192.168.1.5") is None
+    assert https_target(None) is None
+    info = describe_certificate(_certificate(10))
+    assert info["subject"] == "switch.lan"
+    assert info["self_signed"]
+    assert info["names"] == ["switch.lan"]
+
+
+async def test_certificate_rule(hass: HomeAssistant, hass_ws_client) -> None:
+    """A certificate close to expiry is a warning; expired (CA) is an error."""
+    manager = await _setup(hass)
+    device = _esp_device(hass, MAC_A)
+    manager.async_rebuild()
+    ci = next(c for c in manager.cis.values() if c.ha_device_id == device.id)
+    manager.async_set_override(ci.ci_id, "configuration_url", "https://10.0.0.5:8443")
+    manager.async_rebuild()
+    checker = manager.certs
+    assert checker.targets() == {ci.ci_id: ("10.0.0.5", 8443)}
+
+    certs = {"der": _certificate(10)}
+
+    async def fake_fetch(host, port):
+        if isinstance(certs["der"], Exception):
+            raise certs["der"]
+        return certs["der"]
+
+    checker.fetch = fake_fetch
+    await checker.async_check()
+    await hass.async_block_till_done()
+    problem = manager.problems.problems[f"certificate_expiring:{ci.ci_id}"]
+    assert problem.severity == "warning"
+    assert problem.details["days"] == 10
+    assert problem.details["self_signed"]
+
+    # Unreachable: the last known certificate stays, with the error.
+    certs["der"] = OSError("Connection refused")
+    await checker.async_check()
+    result = checker.results[ci.ci_id]
+    assert result["error"] == "Connection refused"
+    assert result["expires"]
+
+    certs["der"] = _certificate(-3, self_signed=False)
+    await checker.async_check()
+    await hass.async_block_till_done()
+    problem = manager.problems.problems[f"certificate_expiring:{ci.ci_id}"]
+    assert problem.severity == "error"
+
+    certs["der"] = _certificate(200)
+    await checker.async_check()
+    await hass.async_block_till_done()
+    assert f"certificate_expiring:{ci.ci_id}" not in manager.problems.problems
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "homecmdb/certs"})
+    result = (await client.receive_json())["result"]
+    assert result["enabled"]
+    assert result["certificates"][ci.ci_id]["days_left"] == 200
+
+
+async def test_certificate_module_off(hass: HomeAssistant) -> None:
+    """Switched off: no checker, no timers."""
+    entry = MockConfigEntry(domain=DOMAIN, options={CONF_CERTS_ENABLED: False})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.certs is None

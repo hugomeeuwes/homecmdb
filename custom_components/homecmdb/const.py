@@ -48,6 +48,13 @@ CONF_WIFI_ENABLED: Final = "wifi_enabled"
 CONF_MESH_ENABLED: Final = "mesh_enabled"
 CONF_PROBLEMS_ENABLED: Final = "problems_enabled"
 CONF_PROBLEM_EVENTS: Final = "problem_events"
+# IP overview per subnet, and TLS certificate watch (both local only).
+CONF_IPAM_ENABLED: Final = "ipam_enabled"
+CONF_IPAM_SUBNETS: Final = "ipam_subnets"  # "192.168.0.0/23, 10.0.0.0/24"
+CONF_CERTS_ENABLED: Final = "certs_enabled"
+CONF_CERT_DAYS: Final = "cert_days"  # warn this many days before expiry
+DEFAULT_CERT_DAYS: Final = 30
+CERT_DAY_CHOICES: Final = (7, 14, 21, 30, 60, 90)
 # Problem rules (options step "rules").
 CONF_RULES_DISABLED: Final = "rules_disabled"
 CONF_OFFLINE_GRACE: Final = "offline_grace"  # minutes

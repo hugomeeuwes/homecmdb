@@ -80,7 +80,7 @@
       },
       "modules": {
         "title": "Modules",
-        "description": "Switch parts of HomeCMDB on or off. Disk use now: {storage}. HomeCMDB writes to disk only when something changes (at most every 30 seconds) and nothing goes to the HA database except two sensors (number of items and open problems, small numbers in the long-term statistics).\n\n• Wifi / access points: reads the device trackers of your mesh or access point integration (e.g. TP-Link Deco) to show which access point and band a device uses. No extra disk use; turn off if the trackers are wrong or you do not need it.\n• Zigbee mesh: shows through which router or coordinator each Zigbee device talks, with link quality. Reads ZHA's own topology scan; with Zigbee2MQTT it asks for a network map every 6 hours over MQTT. No extra disk use. Hue and other bridges do not share their mesh.\n• Problem detection: offline, new devices, IP conflicts, updates, connections. Small file (problems); keeps your ignores and exceptions.\n• Event on new problem: fires homecmdb_problem_opened for automations. Every event is stored in the HA database (recorder) and shows in the logbook; turn off if you do not use it, or exclude the event in the recorder settings.\n• Vulnerabilities (CVE): uses the internet, off by default. Searches once a day for known vulnerabilities via the NVD (NIST), with CISA KEV and FIRST EPSS. Only product names (manufacturer/model, CPE) and CVE numbers leave your network. Cache file (cve) grows with the number of different products, usually under 1 MB.\n• Change history: records per device when the IP (IPv4), MAC, hostname, firmware, class, room, access point, switch port, relations or your own values change. Online state, signal, battery and Zigbee routes are not logged; a new value only counts once it has held for 10 minutes. Own file (changes), at most 3000 lines (a few hundred kB), written only when something changes.\n\nAdvice for an SD card or small SSD: leave detection on, turn off the event if you do not use it, and set the scan frequency to 5 minutes or more.",
+        "description": "Switch parts of HomeCMDB on or off. Disk use now: {storage}. HomeCMDB writes to disk only when something changes (at most every 30 seconds) and nothing goes to the HA database except two sensors (number of items and open problems, small numbers in the long-term statistics).\n\n• Wifi / access points: reads the device trackers of your mesh or access point integration (e.g. TP-Link Deco) to show which access point and band a device uses. No extra disk use; turn off if the trackers are wrong or you do not need it.\n• Zigbee mesh: shows through which router or coordinator each Zigbee device talks, with link quality. Reads ZHA's own topology scan; with Zigbee2MQTT it asks for a network map every 6 hours over MQTT. No extra disk use. Hue and other bridges do not share their mesh.\n• Problem detection: offline, new devices, IP conflicts, updates, connections. Small file (problems); keeps your ignores and exceptions.\n• Event on new problem: fires homecmdb_problem_opened for automations. Every event is stored in the HA database (recorder) and shows in the logbook; turn off if you do not use it, or exclude the event in the recorder settings.\n• Vulnerabilities (CVE): uses the internet, off by default. Searches once a day for known vulnerabilities via the NVD (NIST), with CISA KEV and FIRST EPSS. Only product names (manufacturer/model, CPE) and CVE numbers leave your network. Cache file (cve) grows with the number of different products, usually under 1 MB.\n• Change history: records per device when the IP (IPv4), MAC, hostname, firmware, class, room, access point, switch port, relations or your own values change. Online state, signal, battery and Zigbee routes are not logged; a new value only counts once it has held for 10 minutes. Own file (changes), at most 3000 lines (a few hundred kB), written only when something changes.\n• IP overview: addresses per subnet (DHCP lease, reservation, fixed, router), free blocks and conflicts, in the panel. Calculated on request from what is already known; nothing stored, nothing scanned. Subnets are /24 unless you list others below.\n• Certificate watch: once a day (and with Check now) reads the TLS certificate of each device whose web address starts with https:// and warns before it expires. Only connects to your own devices; nothing stored.\n\nAdvice for an SD card or small SSD: leave detection on, turn off the event if you do not use it, and set the scan frequency to 5 minutes or more.",
         "data": {
           "wifi_enabled": "Wifi / access points",
           "mesh_enabled": "Zigbee mesh",
@@ -88,10 +88,14 @@
           "problem_events": "Event on new problem (for automations)",
           "cve_enabled": "Check vulnerabilities (CVE)",
           "nvd_api_key": "NVD API key (optional)",
-          "change_days": "Keep change history"
+          "change_days": "Keep change history",
+          "ipam_enabled": "IP overview (per subnet)",
+          "certs_enabled": "Certificate watch (https devices)",
+          "ipam_subnets": "Subnets for the IP overview (optional)"
         },
         "data_description": {
-          "nvd_api_key": "Without a key the NVD allows 5 requests per 30 seconds, so the first check takes longer. Request a free key at nvd.nist.gov/developers/request-an-api-key."
+          "nvd_api_key": "Without a key the NVD allows 5 requests per 30 seconds, so the first check takes longer. Request a free key at nvd.nist.gov/developers/request-an-api-key.",
+          "ipam_subnets": "Comma-separated, e.g. 192.168.0.0/23, 10.0.0.0/16. Leave empty: every address falls in its own /24."
         }
       },
       "router_check": {
@@ -157,13 +161,15 @@
           "conflict_grace": "IP conflict after",
           "history_days": "Keep history",
           "battery_threshold": "Battery low at",
-          "warranty_days": "Warranty / end of life warning"
+          "warranty_days": "Warranty / end of life warning",
+          "cert_days": "Certificate warning"
         },
         "data_description": {
           "offline_grace": "How long a device must be gone before it counts as offline.",
           "conflict_grace": "Routers keep ARP entries up to 20 minutes; shorter can give false conflicts.",
           "battery_threshold": "A battery at or below this percentage is a warning, at or below a quarter of it an error. Devices with only a 'battery low' flag count when it is on.",
-          "warranty_days": "How many days before the warranty date (entered per device in the panel) it becomes a warning, and how long after it the expired warranty stays as info. The same number of days is used before an expected end of life."
+          "warranty_days": "How many days before the warranty date (entered per device in the panel) it becomes a warning, and how long after it the expired warranty stays as info. The same number of days is used before an expected end of life.",
+          "cert_days": "How many days before a TLS certificate expires it becomes a warning. An expired certificate is an error (a warning when self-signed)."
         }
       },
       "connection_pihole": {
@@ -258,7 +264,8 @@
         "vulnerability": "Vulnerability (CVE module)",
         "connect_suggestion": "Connection tips (advice)",
         "connection_privileges": "Login of a connection can do more than read",
-        "connection_failed": "Connection fails"
+        "connection_failed": "Connection fails",
+        "certificate_expiring": "Certificate expires"
       }
     },
     "grace": {
@@ -306,6 +313,16 @@
         "60": "60 days",
         "90": "90 days",
         "180": "180 days"
+      }
+    },
+    "cert_days": {
+      "options": {
+        "7": "7 days before",
+        "14": "14 days before",
+        "21": "21 days before",
+        "30": "30 days before",
+        "60": "60 days before",
+        "90": "90 days before"
       }
     }
   }

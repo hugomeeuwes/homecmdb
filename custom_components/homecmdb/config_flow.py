@@ -24,8 +24,11 @@ from .connections import create_connection_adapter
 from .const import (
     ADAPTER_NONE,
     BATTERY_THRESHOLD_CHOICES,
+    CERT_DAY_CHOICES,
     CONF_ADAPTER,
     CONF_BATTERY_THRESHOLD,
+    CONF_CERT_DAYS,
+    CONF_CERTS_ENABLED,
     CONF_CHANGE_DAYS,
     CONF_CHECK_INTERVAL,
     CONF_CONFLICT_GRACE,
@@ -34,6 +37,8 @@ from .const import (
     CONF_DISCOVERY_INTERVAL,
     CONF_EXCLUDED_INTEGRATIONS,
     CONF_HISTORY_DAYS,
+    CONF_IPAM_ENABLED,
+    CONF_IPAM_SUBNETS,
     CONF_MESH_ENABLED,
     CONF_NVD_API_KEY,
     CONF_OFFLINE_GRACE,
@@ -46,6 +51,7 @@ from .const import (
     CONF_WARRANTY_DAYS,
     CONF_WIFI_ENABLED,
     DEFAULT_BATTERY_THRESHOLD,
+    DEFAULT_CERT_DAYS,
     DEFAULT_CHANGE_DAYS,
     DEFAULT_CONFLICT_GRACE,
     DEFAULT_HISTORY_DAYS,
@@ -62,6 +68,7 @@ from .const import (
     scan_interval,
     stale_days,
 )
+from .ipam import parse_subnets
 from .problems import RULES
 from .router import create_adapter
 from .storage_info import async_storage_sizes, format_sizes
@@ -226,6 +233,9 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     CONF_CONFLICT_GRACE: int(user_input[CONF_CONFLICT_GRACE]),
                     CONF_BATTERY_THRESHOLD: int(user_input[CONF_BATTERY_THRESHOLD]),
                     CONF_WARRANTY_DAYS: int(user_input[CONF_WARRANTY_DAYS]),
+                    CONF_CERT_DAYS: int(
+                        user_input.get(CONF_CERT_DAYS, DEFAULT_CERT_DAYS)
+                    ),
                     CONF_HISTORY_DAYS: int(user_input[CONF_HISTORY_DAYS]),
                 }
             )
@@ -282,6 +292,10 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                         ),
                     ): choice(WARRANTY_DAY_CHOICES, "warranty_days"),
                     vol.Required(
+                        CONF_CERT_DAYS,
+                        default=str(options.get(CONF_CERT_DAYS, DEFAULT_CERT_DAYS)),
+                    ): choice(CERT_DAY_CHOICES, "cert_days"),
+                    vol.Required(
                         CONF_HISTORY_DAYS,
                         default=str(
                             options.get(CONF_HISTORY_DAYS, DEFAULT_HISTORY_DAYS)
@@ -301,6 +315,9 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     **{key: bool(user_input.get(key)) for key in _MODULE_TOGGLES},
                     CONF_CVE_ENABLED: bool(user_input.get(CONF_CVE_ENABLED)),
                     CONF_NVD_API_KEY: (user_input.get(CONF_NVD_API_KEY) or "").strip(),
+                    CONF_IPAM_SUBNETS: ", ".join(
+                        str(n) for n in parse_subnets(user_input.get(CONF_IPAM_SUBNETS))
+                    ),
                     CONF_CHANGE_DAYS: int(
                         user_input.get(CONF_CHANGE_DAYS, DEFAULT_CHANGE_DAYS)
                     ),
@@ -330,6 +347,12 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
+                    vol.Optional(
+                        CONF_IPAM_SUBNETS,
+                        description={
+                            "suggested_value": options.get(CONF_IPAM_SUBNETS, "")
+                        },
+                    ): str,
                     vol.Optional(
                         CONF_NVD_API_KEY,
                         description={
@@ -614,6 +637,8 @@ _MODULE_TOGGLES = (
     CONF_MESH_ENABLED,
     CONF_PROBLEMS_ENABLED,
     CONF_PROBLEM_EVENTS,
+    CONF_IPAM_ENABLED,
+    CONF_CERTS_ENABLED,
 )
 
 
