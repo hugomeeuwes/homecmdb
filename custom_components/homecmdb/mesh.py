@@ -1,4 +1,4 @@
-"""Zigbee mesh: through which router or coordinator each device talks.
+"""Zigbee and Z-Wave mesh: through which router or coordinator each device talks.
 
 Zigbee devices keep a neighbour table: for each neighbour the relationship
 (parent, child, sibling), the link quality (LQI) and the neighbour's depth in
@@ -14,6 +14,8 @@ Sources:
   and asks for one now and then (``Z2M_INTERVAL``), because Zigbee2MQTT does
   not scan by itself. A map someone opens in the Zigbee2MQTT frontend is
   picked up too.
+
+* Z-Wave JS: the last working route of each node (see ``read_zwave``).
 
 Philips Hue and other bridges do not share their mesh; their devices stay
 linked to the bridge.
@@ -50,6 +52,7 @@ Z2M_INTERVAL = timedelta(hours=6)
 Z2M_FIRST_REQUEST = 120  # seconds after start
 
 _Z2M_ID = re.compile(r"^zigbee2mqtt_(?:bridge_)?(0x[0-9a-fA-F]{16})$")
+_ZWAVE_ID = re.compile(r"^(\d+)-(\d+)$")
 
 
 @dataclass(slots=True, frozen=True)
@@ -146,6 +149,89 @@ def read_zha(hass: HomeAssistant) -> list[NeighborEntry]:
                     lqi=_int(getattr(item, "lqi", None)),
                     depth=_int(getattr(item, "depth", None)),
                     neighbor_type=_device_type(getattr(item, "device_type", None)),
+                )
+            )
+    return entries
+
+
+def zwave_key(identifier: tuple[str, str]) -> str | None:
+    """Mesh key of a Z-Wave JS device identifier ("<home id>-<node id>")."""
+    domain, value = identifier
+    if domain != "zwave_js" or not (match := _ZWAVE_ID.match(str(value))):
+        return None
+    return f"zwave:{match.group(1)}-{match.group(2)}"
+
+
+def read_zwave(hass: HomeAssistant) -> list[NeighborEntry]:
+    """Uplinks of Z-Wave devices from Z-Wave JS's last working routes.
+
+    Z-Wave JS keeps per node the route of the last successful message
+    (``statistics.lwr``): the repeaters between the controller and the node.
+    The node's uplink is the last repeater, or the controller when the route
+    is direct. A node that never talked since Z-Wave JS started has no
+    route yet and keeps HA's link to the controller.
+    """
+    if "zwave_js" not in hass.config.components:
+        return []
+    entries: list[NeighborEntry] = []
+    for entry in hass.config_entries.async_loaded_entries("zwave_js"):
+        try:
+            driver = entry.runtime_data.client.driver
+            home_id = driver.controller.home_id
+            nodes = dict(driver.controller.nodes)
+        except Exception:
+            _LOGGER.debug("Z-Wave JS not available", exc_info=True)
+            continue
+        if not home_id:
+            continue
+
+        def key(node_id: Any, home_id: Any = home_id) -> str:
+            return f"zwave:{home_id}-{node_id}"
+
+        def role(node: Any) -> str:
+            if getattr(node, "is_controller_node", False):
+                return COORDINATOR
+            if getattr(node, "is_routing", False) and getattr(
+                node, "is_listening", False
+            ):
+                return ROUTER
+            return END_DEVICE
+
+        controller = next(
+            (n for n in nodes.values() if getattr(n, "is_controller_node", False)),
+            None,
+        )
+        if controller is None:
+            continue
+        for node_id, node in nodes.items():
+            if node is controller:
+                continue
+            # No statistics yet (node silent since start) or an older library.
+            lwr = getattr(getattr(node, "statistics", None), "lwr", None)
+            data = getattr(lwr, "data", None)
+            if not isinstance(data, dict):
+                continue
+            try:
+                repeaters = [int(r) for r in data.get("repeaters") or []]
+            except (TypeError, ValueError):
+                continue
+            up = repeaters[-1] if repeaters else controller.node_id
+            if up not in nodes or up == node_id:
+                continue
+            entries.append(
+                NeighborEntry(
+                    reporter=key(node_id),
+                    neighbor=key(up),
+                    relationship=PARENT,
+                    neighbor_type=role(nodes[up]),
+                )
+            )
+            entries.append(
+                NeighborEntry(
+                    reporter=key(up),
+                    neighbor=key(node_id),
+                    relationship=CHILD,
+                    neighbor_type=role(node),
                 )
             )
     return entries

@@ -131,3 +131,67 @@ async def test_mesh_on_inventory(hass: HomeAssistant) -> None:
         r.from_ci == sensor.ci_id and r.to_ci == by_name["Coordinator"].ci_id
         for r in manager.relationships
     )
+
+
+def _zwave_node(node_id, repeaters=None, controller=False, routing=True):
+    from types import SimpleNamespace
+
+    lwr = None if repeaters is None else SimpleNamespace(data={"repeaters": repeaters})
+    return SimpleNamespace(
+        node_id=node_id,
+        is_controller_node=controller,
+        is_routing=routing,
+        is_listening=routing,
+        statistics=SimpleNamespace(lwr=lwr),
+    )
+
+
+async def test_zwave_mesh(hass: HomeAssistant) -> None:
+    """Z-Wave nodes hang off the last repeater of their last working route."""
+    from types import SimpleNamespace
+
+    from homeassistant.config_entries import ConfigEntryState
+
+    zw = MockConfigEntry(domain="zwave_js")
+    zw.add_to_hass(hass)
+    nodes = {
+        1: _zwave_node(1, controller=True),
+        2: _zwave_node(2, []),  # direct to the controller
+        3: _zwave_node(3, [2]),  # through node 2
+        4: _zwave_node(4, None, routing=False),  # no route known yet
+    }
+    zw.runtime_data = SimpleNamespace(
+        client=SimpleNamespace(
+            driver=SimpleNamespace(
+                controller=SimpleNamespace(home_id=3842, nodes=nodes)
+            )
+        )
+    )
+    zw.mock_state(hass, ConfigEntryState.LOADED)
+    hass.config.components.add("zwave_js")
+    dev_reg = dr.async_get(hass)
+    devices = {
+        n: dev_reg.async_get_or_create(
+            config_entry_id=zw.entry_id,
+            identifiers={("zwave_js", f"3842-{n}")},
+            name=f"Z-Wave {n}",
+        )
+        for n in nodes
+    }
+
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    by_device = {c.ha_device_id: c for c in manager.cis.values() if c.ha_device_id}
+    ci = {n: by_device[devices[n].id] for n in nodes}
+    assert ci[2].mesh_parent == ci[1].ci_id
+    assert ci[3].mesh_parent == ci[2].ci_id
+    assert ci[3].transport == "zwave" and ci[2].mesh_role == ROUTER
+    assert ci[1].mesh_role == COORDINATOR
+    assert ci[4].mesh_parent is None
+    rels = {(r.from_ci, r.to_ci, r.source) for r in manager.relationships}
+    assert (ci[3].ci_id, ci[2].ci_id, "zigbee_mesh") in rels
+    # Not really loaded: keep HA from unloading Z-Wave JS at teardown.
+    zw.mock_state(hass, ConfigEntryState.NOT_LOADED)

@@ -80,7 +80,9 @@ from .mesh import (
     build_tree,
     normalize_ieee,
     read_zha,
+    read_zwave,
     z2m_ieee,
+    zwave_key,
 )
 from .models import ConfigurationItem, Interface, Member, Relationship, Suggestion
 from .proxmox import (
@@ -1951,10 +1953,10 @@ class InventoryManager(ConnectionMergeMixin):
         self._debouncer.async_schedule_call()
 
     def _mesh_entries_available(self) -> bool:
-        return bool(
-            self.entry.options.get(CONF_MESH_ENABLED, True)
-            and "zha" in self.hass.config.components
-            and "zha" not in self.excluded_integrations
+        return bool(self.entry.options.get(CONF_MESH_ENABLED, True)) and any(
+            domain in self.hass.config.components
+            and domain not in self.excluded_integrations
+            for domain in ("zha", "zwave_js")
         )
 
     def _mesh_entries(self) -> list[NeighborEntry]:
@@ -1965,10 +1967,12 @@ class InventoryManager(ConnectionMergeMixin):
             entries += read_zha(self.hass)
         if self.z2m_mesh is not None and "mqtt" not in self.excluded_integrations:
             entries += self.z2m_mesh.all_entries()
+        if "zwave_js" not in self.excluded_integrations:
+            entries += read_zwave(self.hass)
         return entries
 
     def _merge_mesh(self, dev_reg: dr.DeviceRegistry) -> None:
-        """Link Zigbee devices to the router or coordinator they talk through.
+        """Link Zigbee and Z-Wave devices to the node they talk through.
 
         The mesh knows the real uplink better than HA's via_device (always
         the coordinator or bridge), so its relation replaces that one.
@@ -1984,7 +1988,7 @@ class InventoryManager(ConnectionMergeMixin):
             for device_id in ci.ha_device_ids or [ci.ha_device_id]:
                 device = dev_reg.async_get(device_id) if device_id else None
                 for identifier in device.identifiers if device else ():
-                    if ieee := z2m_ieee(identifier):
+                    if ieee := z2m_ieee(identifier) or zwave_key(identifier):
                         ci_by_ieee.setdefault(ieee, ci.ci_id)
         tree = build_tree(entries)
         parent: dict[str, str] = {}
@@ -1995,7 +1999,7 @@ class InventoryManager(ConnectionMergeMixin):
             ci = self.cis[ci_id]
             ci.mesh_role = node.device_type
             if ci.transport is None:
-                ci.transport = "zigbee"
+                ci.transport = "zwave" if ieee.startswith("zwave:") else "zigbee"
             ci.mesh_neighbors = sorted(
                 (
                     {"ci_id": ci_by_ieee[other], "relationship": rel, "lqi": lqi}
