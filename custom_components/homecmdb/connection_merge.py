@@ -14,6 +14,8 @@ Generic per kind of device, never per network:
   what runs on it, minus its virtual cards) are exactly as many as the
   passed-through network cards, they are paired in order (ports of one
   card have consecutive MACs and PCI functions).
+* Printer: the CI of the printer (found by MAC, IP or hostname; made when
+  unknown) gets model, serial number, supplies and page counter.
 * Neighbour source (e.g. Pi-hole): its neighbours are merged with the
   router data; the application itself is the CI whose web interface is at
   the connection's address (e.g. from its HA integration), else one is made.
@@ -37,6 +39,7 @@ from .adapters.devices import (
     KIND_CONTAINERS,
     KIND_HYPERVISOR,
     KIND_NEIGHBORS,
+    KIND_PRINTER,
     KIND_SWITCH,
     DeviceData,
     Guest,
@@ -120,6 +123,17 @@ class ConnectionMergeMixin:
                 self._merge_application(conn_id, data, now)
             elif data.kind == KIND_CONTAINERS:
                 self._merge_containers(conn_id, data, now)
+            elif data.kind == KIND_PRINTER:
+                ci = self._connection_ci(conn_id, data, CLASS_HARDWARE, now)
+                if (
+                    data.serial_number
+                    and ci.sources.get("serial_number") != SOURCE_MANUAL
+                ):
+                    ci.serial_number = data.serial_number
+                    ci.sources["serial_number"] = SOURCE_CONNECTION
+                ci.supplies = data.supplies
+                ci.page_count = data.page_count
+                ci.printer_status = data.printer_status
         if switches:
             self._place_on_switch_ports(switches)
 

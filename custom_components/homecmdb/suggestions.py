@@ -100,6 +100,13 @@ SIGNATURES: tuple[Signature, ...] = (
         per_system=True,
     ),
     Signature(
+        "docker_nas",
+        HOW_CONNECTION,
+        _p(r"truenas|unraid"),
+        adapter="docker",
+        per_system=True,
+    ),
+    Signature(
         "synology",
         HOW_INTEGRATION,
         _p(r"synology|diskstation|ds\d{3,4}\+?"),

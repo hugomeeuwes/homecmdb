@@ -112,6 +112,10 @@ class ConfigurationItem:
     # Made by HomeCMDB from another CI's data (a smart meter from its P1
     # reader): the CI id it was derived from.
     derived_from: str | None = None
+    # Printers: supplies [{"name", "kind", "level", "some_left"}], counter.
+    supplies: list[dict[str, Any]] = field(default_factory=list)
+    page_count: int | None = None
+    printer_status: str | None = None
     # Containers (Docker): image, tag, project, ports, state, network mode.
     container: dict[str, Any] = field(default_factory=dict)
     # Not seen for longer than the clean-up setting allows (hidden by default).

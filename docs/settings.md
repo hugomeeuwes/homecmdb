@@ -137,6 +137,10 @@ The Docker Engine API of one host, through a read-only proxy (for example `tecna
 
 Address (`host:9443`, https when no scheme is given) and an access token. Same result as a Docker host connection, for every Docker environment in Portainer; environments on the Docker socket run on the Portainer machine, agents on the agent's address. Portainer itself becomes an application CI.
 
+### Connection: Network printer (SNMP)
+
+Address, SNMP version and community or v3 user, as for the SNMP switch. The printer's CI (found by MAC, IP or host name, else made) gets model, serial number, page counter, status and its supplies. A supply at or below 10% gives the problem *Printer supply low* (an error at 0%); it is also in the weekly report next to low batteries.
+
 ## Defaults
 
 Units: `interval` in seconds, `*_grace` in minutes, `*_days` in days, `battery_threshold` in %, `report_day` 0 = Monday.
