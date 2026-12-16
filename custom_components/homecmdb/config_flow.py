@@ -526,12 +526,21 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                 return await self.async_step_router_check()
             defaults = user_input
 
+        # OPNsense uses the original step; other routers have their own step
+        # (and so their own instructions in the translations).
+        step_id = (
+            "router_settings"
+            if self._adapter_type == "opnsense"
+            else f"router_{self._adapter_type}"
+        )
         return self.async_show_form(
-            step_id="router_settings",
+            step_id=step_id,
             data_schema=adapter_cls.options_schema(defaults),
             description_placeholders={"adapter": adapter_cls.name},
             errors=errors,
         )
+
+    async_step_router_openwrt = async_step_router_settings
 
     async def async_step_router_check(
         self, user_input: dict[str, Any] | None = None
