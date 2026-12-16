@@ -299,6 +299,28 @@ const TEXT = {
     cls_network_device: "Network device",
     cls_iot_device: "Smart-home device",
     cls_media_device: "Media device",
+    cls_energy_device: "Energy device",
+    rel_reads: "reads",
+    legend_reads: "reads (meter)",
+    tr_p1: "P1 port",
+    tr_mbus: "M-Bus (via the electricity meter)",
+    section_energy: "Energy",
+    f_energy_role: "Role",
+    f_protocol: "Protocol",
+    f_equipment_id: "Equipment id",
+    f_meter_model: "Meter reports",
+    f_derived_from: "Read via",
+    role_electricity_meter: "Electricity meter (smart meter)",
+    role_gas_meter: "Gas meter",
+    role_water_meter: "Water meter",
+    role_heat_meter: "Heat meter",
+    role_p1_reader: "P1 reader",
+    role_energy_monitor: "Energy monitor (sub-meter, socket)",
+    role_solar_inverter: "Solar inverter",
+    role_micro_inverter: "Micro inverter",
+    role_solar_gateway: "Solar gateway (Envoy, DTU, ECU)",
+    role_battery: "Home battery",
+    role_ev_charger: "EV charger",
     cls_client: "Phone / computer",
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtual machine",
@@ -755,6 +777,28 @@ const TEXT = {
     cls_network_device: "Netwerkapparaat",
     cls_iot_device: "Slim apparaat",
     cls_media_device: "Media-apparaat",
+    cls_energy_device: "Energie-apparaat",
+    rel_reads: "leest uit",
+    legend_reads: "leest uit (meter)",
+    tr_p1: "P1-poort",
+    tr_mbus: "M-Bus (via de elektriciteitsmeter)",
+    section_energy: "Energie",
+    f_energy_role: "Rol",
+    f_protocol: "Protocol",
+    f_equipment_id: "Equipment-id",
+    f_meter_model: "Meter meldt",
+    f_derived_from: "Uitgelezen via",
+    role_electricity_meter: "Elektriciteitsmeter (slimme meter)",
+    role_gas_meter: "Gasmeter",
+    role_water_meter: "Watermeter",
+    role_heat_meter: "Warmtemeter",
+    role_p1_reader: "P1-lezer",
+    role_energy_monitor: "Energiemeter (tussenmeter, stekker)",
+    role_solar_inverter: "Omvormer (zonnepanelen)",
+    role_micro_inverter: "Micro-omvormer",
+    role_solar_gateway: "Zonnepanelen-gateway (Envoy, DTU, ECU)",
+    role_battery: "Thuisbatterij",
+    role_ev_charger: "Laadpaal",
     cls_client: "Telefoon / computer",
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtuele machine",
@@ -983,7 +1027,7 @@ const SYSTEM_NAMES = {
 };
 
 // Relation types a user can add by hand.
-const REL_TYPES = ["runs_on", "part_of", "passthrough_to", "connected_to", "depends_on"];
+const REL_TYPES = ["runs_on", "part_of", "passthrough_to", "connected_to", "depends_on", "reads"];
 
 // All CI classes, for the "add device" form.
 const CLASSES = [
@@ -991,6 +1035,7 @@ const CLASSES = [
   "network_device",
   "iot_device",
   "media_device",
+  "energy_device",
   "client",
   "hypervisor",
   "virtual_machine",
@@ -1057,7 +1102,8 @@ const statusOf = (ci) =>
   ci.online === true ? "online" : ci.online === false ? "offline" : "unknown";
 
 const sourceOf = (ci) => {
-  const inHa = Boolean(ci.ha_device_id) && ci.present_in_ha;
+  // A smart meter derived from its P1 reader counts as known in HA.
+  const inHa = Boolean(ci.ha_device_id || ci.derived_from) && ci.present_in_ha;
   if (inHa && ci.present_in_network) return "both";
   if (ci.present_in_network) return "router";
   if (inHa) return "ha";
@@ -2432,6 +2478,7 @@ class HomeCMDBPanel extends HTMLElement {
       line("dashed", "#e53935", "legend_zigbee_weak"),
       line("solid", "#8d6e63", "legend_runs_on"),
       line("dotted", "#fb8c00", "legend_depends_on"),
+      line("dotted", "#f9a825", "legend_reads"),
     ].join("");
   }
 
@@ -2627,6 +2674,20 @@ class HomeCMDBPanel extends HTMLElement {
       </form>`;
     }
     return ci.notes ? `${head}<p class="pre">${esc(ci.notes)}</p>` : head;
+  }
+
+  _energySection(ci, field) {
+    if (!ci.energy_role) return "";
+    const info = ci.energy || {};
+    const from = ci.derived_from ? this._byId.get(ci.derived_from) : null;
+    return `<h3>${esc(this._t("section_energy"))}</h3>
+      <dl>
+        ${field("f_energy_role", this._t(`role_${ci.energy_role}`))}
+        ${field("f_protocol", info.protocol)}
+        ${field("f_equipment_id", info.equipment_id)}
+        ${field("f_meter_model", info.meter_model)}
+        ${from ? `<dt>${esc(this._t("f_derived_from"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(from.ci_id)}">${esc(from.name)}</button></dd>` : ""}
+      </dl>`;
   }
 
   _lifeSection(ci) {
@@ -3314,6 +3375,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_connection_source", ci.connection)}
         ${field("col_last_seen", this._absolute(ci.last_seen))}
       </dl>
+      ${this._energySection(ci, field)}
       ${this._lifeSection(ci)}
       ${this._cveSection(ci)}
       <h3>${esc(this._t("section_ha"))}</h3>

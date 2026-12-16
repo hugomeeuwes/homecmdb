@@ -20,6 +20,7 @@ const CLASS_STYLE = {
   container: { color: "#a1887f", shape: "barrel", size: 20 },
   iot_device: { color: "#43a047", shape: "ellipse", size: 16 },
   media_device: { color: "#8e24aa", shape: "diamond", size: 20 },
+  energy_device: { color: "#f9a825", shape: "star", size: 20 },
   client: { color: "#00897b", shape: "ellipse", size: 18 },
   operating_system: { color: "#757575", shape: "tag", size: 18 },
   application: { color: "#757575", shape: "tag", size: 16 },
@@ -31,6 +32,7 @@ const CLASS_STYLE = {
 export const LAYERS = ["network", "devices", "hosting", "depends"];
 export const layerOf = (r) => {
   if (r.type === "depends_on") return "depends";
+  if (r.type === "reads") return "devices";
   if (r.type !== "connected_to") return "hosting";
   return ["router", "wifi", "zigbee_mesh"].includes(r.source) ? "network" : "devices";
 };
@@ -333,6 +335,15 @@ export class NetworkMap {
         { selector: "edge.s-zigbee_mesh.weak", style: { "line-color": "#e53935", width: 2 } },
         { selector: "edge.t-runs_on", style: { "line-color": "#8d6e63", width: 2 } },
         { selector: "edge.t-passthrough_to", style: { "line-style": "dashed", "line-color": "#8e24aa" } },
+        {
+          selector: "edge.t-reads",
+          style: {
+            "line-style": "dotted",
+            "line-color": "#f9a825",
+            "target-arrow-shape": "triangle",
+            "target-arrow-color": "#f9a825",
+          },
+        },
         {
           selector: "edge.t-depends_on",
           style: {

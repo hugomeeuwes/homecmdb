@@ -100,6 +100,13 @@ class ConfigurationItem:
     mesh_role: str | None = None  # coordinator / router / end_device
     # [{"ci_id", "relationship", "lqi"}], best link first
     mesh_neighbors: list[dict[str, Any]] = field(default_factory=list)
+    # Energy equipment (see energy.py): electricity_meter, p1_reader, ...
+    energy_role: str | None = None
+    # Extra facts, e.g. {"protocol": "DSMR 5.0", "equipment_id": "E0047..."}
+    energy: dict[str, str] = field(default_factory=dict)
+    # Made by HomeCMDB from another CI's data (a smart meter from its P1
+    # reader): the CI id it was derived from.
+    derived_from: str | None = None
     # Not seen for longer than the clean-up setting allows (hidden by default).
     stale: bool = False
     # Life cycle (entered by hand): purchase, warranty, end of life, manual.

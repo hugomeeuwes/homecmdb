@@ -33,6 +33,7 @@ from .const import (
     CI_CLASSES,
     CLASS_APPLICATION,
     CLASS_CLIENT,
+    CLASS_ENERGY_DEVICE,
     CLASS_HARDWARE,
     CLASS_IOT_DEVICE,
     CLASS_MEDIA_DEVICE,
@@ -41,6 +42,7 @@ from .const import (
     CLASS_UNKNOWN,
     CONF_CHANGE_DAYS,
     CONF_DISCOVERY_INTERVAL,
+    CONF_ENERGY_ENABLED,
     CONF_EXCLUDED_INTEGRATIONS,
     CONF_FOLLOW_RANDOM_MAC,
     CONF_MESH_ENABLED,
@@ -54,8 +56,10 @@ from .const import (
     REBUILD_COOLDOWN,
     REL_CONNECTED_TO,
     REL_PART_OF,
+    REL_READS,
     REL_RUNS_ON,
     SAVE_DELAY,
+    SOURCE_ENERGY,
     SOURCE_GUESS,
     SOURCE_HA,
     SOURCE_MANUAL,
@@ -72,6 +76,20 @@ from .const import (
     transient_days,
 )
 from .cve import is_generic_model
+from .energy import (
+    MBUS_METER_ROLES,
+    METER_INFO_KEYS,
+    METER_READER_INTEGRATIONS,
+    ROLE_ELECTRICITY_METER,
+    ROLE_MICRO_INVERTER,
+    ROLE_P1_READER,
+    ROLE_SOLAR_GATEWAY,
+    ROLE_SOLAR_INVERTER,
+    DeviceHints,
+    decode_equipment_id,
+    detect_role,
+    meter_facts,
+)
 from .guess import guess_class, host_key, is_random_mac
 from .manuals import DOC_KINDS, async_remove_document, doc_field
 from .mesh import (
@@ -687,7 +705,7 @@ class InventoryManager(ConnectionMergeMixin):
         for ci_id, record in self._records.items():
             if ci_id in cis or "mac" in record or "router" in record:
                 continue
-            if "thread_network" in record:
+            if "thread_network" in record or "energy_meter" in record:
                 continue
             if "proxmox_host" in record:
                 continue
@@ -720,6 +738,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._merge_mesh(dev_reg)
         self._link_extra_interfaces()
         self._link_thread(now)
+        self._merge_energy(dev_reg, now)
         self._merge_manual()
         self._add_manual_relations()
         self._clean_names()
@@ -1861,6 +1880,252 @@ class InventoryManager(ConnectionMergeMixin):
                     Relationship(ci_id, net_id, REL_CONNECTED_TO, SOURCE_HA)
                 )
                 has_parent.add(ci_id)
+
+    def _merge_energy(self, dev_reg: dr.DeviceRegistry, now: str) -> None:
+        """Energy roles, the smart meter behind a P1 reader, M-Bus meters.
+
+        Generic (see energy.py): the role comes from names, models and
+        entity data of any integration. A reader that reports the meter's
+        model, id or DSMR version (HomeWizard P1, SlimmeLezer, DSMR Reader,
+        ...) gets the meter as a CI of its own when Home Assistant has no
+        device for it, and *reads* it. Gas, water and heat meters talk to
+        the electricity meter (M-Bus) and hang off it.
+        """
+        if not self.entry.options.get(CONF_ENERGY_ENABLED, True):
+            return
+        ent_reg = er.async_get(self.hass)
+        roles: dict[str, str] = {}
+        facts_of: dict[str, Any] = {}
+        entries_of: dict[str, set[str]] = {}
+        for ci in list(self.cis.values()):
+            if not ci.ha_device_ids or not ci.present_in_ha:
+                continue
+            entities: list[er.RegistryEntry] = []
+            entry_ids: set[str] = set()
+            for device_id in ci.ha_device_ids:
+                entities += er.async_entries_for_device(
+                    ent_reg, device_id, include_disabled_entities=True
+                )
+                if device := dev_reg.async_get(device_id):
+                    entry_ids.update(device_entry_ids(device))
+            entries_of[ci.ci_id] = entry_ids
+            hints = DeviceHints(
+                integrations=ci.integrations,
+                name=ci.name,
+                manufacturer=ci.manufacturer,
+                model=ci.model,
+                service=ci.ci_class == CLASS_SERVICE,
+                has_mac=any(i.kind == "mac" for i in ci.interfaces),
+                translation_keys={
+                    e.translation_key for e in entities if e.translation_key
+                },
+                sensor_classes={
+                    (
+                        e.device_class or e.original_device_class,
+                        (e.capabilities or {}).get("state_class"),
+                    )
+                    for e in entities
+                    if e.domain == "sensor"
+                },
+                entity_domains={e.domain for e in entities},
+            )
+            role = detect_role(hints)
+            states = {
+                e.translation_key: state.state
+                for e in entities
+                if e.translation_key in METER_INFO_KEYS
+                and (state := self.hass.states.get(e.entity_id)) is not None
+                and state.state not in ("unknown", "unavailable", "")
+            }
+            if states:
+                facts_of[ci.ci_id] = meter_facts(states)
+            if role is None:
+                continue
+            roles[ci.ci_id] = role
+            self._set_energy_role(ci, role)
+            if role in MBUS_METER_ROLES or role == ROLE_ELECTRICITY_METER:
+                self._fix_meter_identity(ci, dev_reg)
+
+        parent_of: dict[str, str] = {}
+        for rel in self.relationships:
+            if rel.type == REL_CONNECTED_TO:
+                parent_of.setdefault(rel.from_ci, rel.to_ci)
+
+        # Inverters that hang off a solar gateway are micro inverters.
+        for ci_id, role in roles.items():
+            if role == ROLE_SOLAR_INVERTER and roles.get(parent_of.get(ci_id, "")) == (
+                ROLE_SOLAR_GATEWAY
+            ):
+                roles[ci_id] = ROLE_MICRO_INVERTER
+                self.cis[ci_id].energy_role = ROLE_MICRO_INVERTER
+
+        # A meter reported through a reader integration is not made by the
+        # reader's maker ("HomeWizard" on a gas meter).
+        for ci_id, role in roles.items():
+            parent = self.cis.get(parent_of.get(ci_id, ""))
+            ci = self.cis[ci_id]
+            if (
+                role in MBUS_METER_ROLES | {ROLE_ELECTRICITY_METER}
+                and parent is not None
+                and parent.manufacturer
+                and ci.manufacturer == parent.manufacturer
+            ):
+                for key in ("manufacturer", "model"):
+                    if ci.sources.get(key) != SOURCE_MANUAL:
+                        setattr(ci, key, None)
+                        ci.sources.pop(key, None)
+
+        # The electricity meter of each reader: a CI of its own, or derived.
+        meter_of_reader: dict[str, str] = {}
+        children: dict[str, list[str]] = {}
+        for child, parent in parent_of.items():
+            children.setdefault(parent, []).append(child)
+        meter_ids = {
+            rec["energy_meter"]: rid
+            for rid, rec in self._records.items()
+            if "energy_meter" in rec
+        }
+        for reader_id, facts in facts_of.items():
+            reader = self.cis[reader_id]
+            if roles.get(reader_id) == ROLE_ELECTRICITY_METER:
+                # The meter device itself reports these facts.
+                self._apply_meter_facts(reader, facts)
+                continue
+            if roles.get(reader_id) != ROLE_P1_READER and reader.ci_class != (
+                CLASS_SERVICE
+            ):
+                continue
+            own = next(
+                (
+                    c
+                    for c, r in roles.items()
+                    if r == ROLE_ELECTRICITY_METER
+                    and (
+                        parent_of.get(c) == reader_id
+                        or entries_of.get(c, set()) & entries_of.get(reader_id, set())
+                    )
+                ),
+                None,
+            )
+            if own is not None:
+                self._apply_meter_facts(self.cis[own], facts)
+                meter_of_reader[reader_id] = own
+                continue
+            meter_id = meter_ids.get(reader_id)
+            if meter_id is None:
+                meter_id = meter_ids[reader_id] = self._new_record(
+                    now, energy_meter=reader_id
+                )
+            record = self._records[meter_id]
+            values: dict[str, Any] = {
+                "name": self._meter_name(),
+                "ci_class": CLASS_ENERGY_DEVICE,
+                "manufacturer": facts.manufacturer,
+                "model": facts.model,
+                "serial_number": facts.equipment_id,
+                "area": reader.area,
+            }
+            sources = {k: SOURCE_ENERGY for k, v in values.items() if v}
+            self._apply_overrides(record, values, sources)
+            self.cis[meter_id] = ConfigurationItem(
+                ci_id=meter_id,
+                first_seen=record["first_seen"],
+                floor=reader.floor,
+                present_in_ha=True,
+                energy_role=ROLE_ELECTRICITY_METER,
+                energy=facts.as_info(),
+                derived_from=reader_id,
+                integrations=list(reader.integrations),
+                transport="p1",
+                sources=sources,
+                **values,
+            )
+            roles[meter_id] = ROLE_ELECTRICITY_METER
+            entries_of[meter_id] = entries_of.get(reader_id, set())
+            meter_of_reader[reader_id] = meter_id
+        for reader_id, meter_id in meter_of_reader.items():
+            self.relationships.append(
+                Relationship(reader_id, meter_id, REL_READS, SOURCE_ENERGY)
+            )
+
+        # Gas, water and heat meters talk to the electricity meter (M-Bus).
+        for ci_id, role in roles.items():
+            if role not in MBUS_METER_ROLES:
+                continue
+            parent = parent_of.get(ci_id)
+            meter = meter_of_reader.get(parent or "") or next(
+                (
+                    c
+                    for c, r in roles.items()
+                    if r == ROLE_ELECTRICITY_METER
+                    and entries_of.get(c, set()) & entries_of.get(ci_id, set())
+                ),
+                None,
+            )
+            if meter is None or meter == ci_id:
+                continue
+            self.relationships = [
+                r
+                for r in self.relationships
+                if not (r.type == REL_CONNECTED_TO and r.from_ci == ci_id)
+            ]
+            self.relationships.append(
+                Relationship(ci_id, meter, REL_CONNECTED_TO, SOURCE_ENERGY)
+            )
+            if self.cis[ci_id].transport is None:
+                self.cis[ci_id].transport = "mbus"
+
+    @staticmethod
+    def _set_energy_role(ci: ConfigurationItem, role: str) -> None:
+        ci.energy_role = role
+        if ci.sources.get("ci_class") != SOURCE_MANUAL and ci.ci_class in (
+            CLASS_HARDWARE,
+            CLASS_IOT_DEVICE,
+            CLASS_UNKNOWN,
+        ):
+            ci.ci_class = CLASS_ENERGY_DEVICE
+            ci.sources["ci_class"] = SOURCE_ENERGY
+            ci.class_reason = None
+
+    @staticmethod
+    def _fix_meter_identity(ci: ConfigurationItem, dev_reg: dr.DeviceRegistry) -> None:
+        """Meter serials are often hex-encoded ASCII (DSMR equipment id)."""
+        if ci.sources.get("serial_number") == SOURCE_MANUAL:
+            return
+        serial = ci.serial_number
+        if not serial:
+            for device_id in ci.ha_device_ids:
+                device = dev_reg.async_get(device_id)
+                serial = next(
+                    (
+                        ident
+                        for domain, ident in (device.identifiers if device else ())
+                        if domain in METER_READER_INTEGRATIONS
+                    ),
+                    None,
+                )
+                if serial:
+                    break
+        decoded = decode_equipment_id(serial)
+        if decoded and decoded != ci.serial_number:
+            ci.serial_number = decoded
+            ci.sources["serial_number"] = SOURCE_ENERGY
+
+    @staticmethod
+    def _apply_meter_facts(ci: ConfigurationItem, facts: Any) -> None:
+        for key, val in (
+            ("manufacturer", facts.manufacturer),
+            ("model", facts.model),
+            ("serial_number", facts.equipment_id),
+        ):
+            if val and ci.sources.get(key) != SOURCE_MANUAL:
+                setattr(ci, key, val)
+                ci.sources[key] = SOURCE_ENERGY
+        ci.energy.update(facts.as_info())
+
+    def _meter_name(self) -> str:
+        language = (self.hass.config.language or "en").lower()
+        return "Slimme meter" if language.startswith("nl") else "Smart meter"
 
     def _ha_ci_for_url(self, url: str | None) -> ConfigurationItem | None:
         """The one present HA CI whose web interface has this URL's host."""

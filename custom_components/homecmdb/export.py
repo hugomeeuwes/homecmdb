@@ -38,6 +38,9 @@ CI_COLUMNS = [
     "last_seen",
     "first_seen",
     "transport",
+    "energy_role",
+    "energy_protocol",
+    "energy_equipment_id",
     "connection_type",
     "access_point",
     "wifi_band",
@@ -82,6 +85,8 @@ def build_sheets(manager: InventoryManager) -> list[Sheet]:
         data["access_point"] = names.get(ci.access_point or "", ci.access_point)
         data["in_home_assistant"] = bool(ci.ha_device_id) and ci.present_in_ha
         data["in_network"] = ci.present_in_network
+        data["energy_protocol"] = ci.energy.get("protocol")
+        data["energy_equipment_id"] = ci.energy.get("equipment_id")
         ci_rows.append([_text(data.get(col)) for col in CI_COLUMNS])
 
     rel_rows = [
