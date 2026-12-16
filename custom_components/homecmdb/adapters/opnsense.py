@@ -163,7 +163,7 @@ class OPNsenseAdapter(RouterAdapter):
             ("Diagnostics: ARP Table", ARP_PATHS),
             ("Diagnostics: NDP Table (IPv6, optional)", NDP_PATHS),
             (
-                "Services: Unbound DNS: Edit Host and Domain Override (names)",
+                "Services: Unbound DNS: Edit Host and Domain Override (optional)",
                 UNBOUND_OVERRIDE_PATHS,
             ),
             (
