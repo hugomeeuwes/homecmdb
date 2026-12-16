@@ -65,7 +65,7 @@
           "verify_ssl": "SSL-certificaat controleren"
         },
         "data_description": {
-          "url": "Bijvoorbeeld http://192.168.1.1 of https://openwrt.lan"
+          "url": "Bijvoorbeeld http://192.168.1.1, of https://192.168.1.1 voor een versleutelde verbinding"
         }
       },
       "schedule": {
