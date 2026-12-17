@@ -412,6 +412,7 @@ const TEXT = {
     match_identifier: "same device id",
     match_same_name: "same name",
     match_near_mac: "nearly the same MAC address",
+    match_virtual_machine: "the virtual machine it runs in",
     match_similar_name: "similar name, same manufacturer",
     problems: "{count} problems",
     problems_none: "No open problems",
@@ -995,6 +996,7 @@ const TEXT = {
     match_identifier: "zelfde apparaat-id",
     match_same_name: "zelfde naam",
     match_near_mac: "bijna hetzelfde MAC-adres",
+    match_virtual_machine: "de virtuele machine waarin het draait",
     match_similar_name: "vergelijkbare naam, zelfde fabrikant",
     problems: "{count} problemen",
     problems_none: "Geen open problemen",
@@ -1221,6 +1223,11 @@ const SOFTWARE_CLASSES = new Set([
   "application",
   "operating_system",
 ]);
+
+// A business service, or a service the user made depend on something (the
+// server then lists what it needs in service_members).
+const isService = (ci) =>
+  ci.ci_class === "business_service" || (ci.ci_class === "service" && (ci.service_members || []).length > 0);
 
 // Readable names for common integrations, when HA has none loaded.
 const SYSTEM_NAMES = {
@@ -2256,14 +2263,14 @@ class HomeCMDBPanel extends HTMLElement {
         <label class="check" title="${esc(this._t("stale_title"))}"><input type="checkbox" id="showStale" ${f.showStale ? "checked" : ""}>${esc(this._t("show_stale"))}</label>
       </div>
       <div class="notice error" id="notice" hidden></div>
-      <form class="suggestion-box add-form" id="add-form" hidden>
+      <form class="suggestion-box add-form" id="add-form" autocomplete="off" hidden>
         <strong>${esc(this._t("add_title"))}</strong>
         <div class="sub">${esc(this._t("add_help"))}</div>
         <div class="fields">
           <input name="name" required placeholder="${esc(this._t("add_name"))}">
           <select name="ci_class"></select>
-          <input name="ip" placeholder="${esc(this._t("add_ip"))}">
-          <input name="mac" placeholder="${esc(this._t("add_mac"))}">
+          <input name="ip" autocomplete="off" placeholder="${esc(this._t("add_ip"))}">
+          <input name="mac" autocomplete="off" placeholder="${esc(this._t("add_mac"))}">
           <input name="manufacturer" placeholder="${esc(this._t("f_manufacturer"))}">
           <input name="model" placeholder="${esc(this._t("f_model"))}">
         </div>
@@ -2942,6 +2949,13 @@ class HomeCMDBPanel extends HTMLElement {
           : "";
       return `<label><span>${esc(this._t(label))}</span>${input}${reset}</label>`;
     });
+    // Added by hand: its fixed IP address can be changed or cleared here.
+    if (ci.manual) {
+      const ip = ci.sources.ip_addresses === "manual" ? ci.ip_addresses[0] || "" : "";
+      rows.push(
+        `<label><span>${esc(this._t("add_ip"))}</span><input type="text" autocomplete="off" data-field="ip" data-orig="${esc(ip)}" value="${esc(ip)}"><span></span></label>`,
+      );
+    }
     return `<form class="edit-form" data-key="${esc(ci.ci_id)}">
       <p class="sub">${esc(this._t("edit_hint"))}</p>
       ${rows.join("")}
@@ -2962,7 +2976,8 @@ class HomeCMDBPanel extends HTMLElement {
     for (const el of form.querySelectorAll("[data-field]")) {
       const key = el.dataset.field;
       const value = el.value.trim();
-      if (value !== String(ci[key] ?? "")) values[key] = value || null;
+      const orig = el.dataset.orig ?? String(ci[key] ?? "");
+      if (value !== orig) values[key] = value || null;
     }
     if (Object.keys(values).length) {
       const ok = await this._action({ type: "homecmdb/set_overrides", ci_id: ci.ci_id, values });
@@ -3386,7 +3401,7 @@ class HomeCMDBPanel extends HTMLElement {
       .map(([label, cls]) => `<th class="${cls}">${esc(this._t(label))}</th>`)
       .join("");
     const services = this._cis
-      .filter((ci) => ci.ci_class === "business_service")
+      .filter((ci) => isService(ci))
       .sort((a, b) => a.name.localeCompare(b.name));
     root.getElementById("count").textContent = this._t("count", { shown: services.length, total: this._cis.length });
     if (!services.length) {
@@ -3423,7 +3438,7 @@ class HomeCMDBPanel extends HTMLElement {
         : "";
     };
     let html = "";
-    if (ci.ci_class === "business_service") {
+    if (isService(ci)) {
       const { state } = this._serviceState(ci);
       html += `<h3>${esc(this._t("section_service_members"))}</h3>
         <p><span class="dot ${{ ok: "online", down: "offline", degraded: "degraded" }[state] || "unknown"}"></span>${esc(this._t(`svc_${state}`))}</p>

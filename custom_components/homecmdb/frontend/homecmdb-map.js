@@ -87,12 +87,18 @@ export class NetworkMap {
   // children. groupLabel(key) names a column.
   static graph(visible, byId, allRelations, severityOf, { isolated, layers, focus, groupBy, groupLabel }) {
     const relations = allRelations.filter((r) => layers.has(layerOf(r)));
-    const parents = new Map();
     const children = new Map();
+    // What an item needs: its parents, and (with that layer on) what it
+    // depends on, so a service brings its whole chain onto the map.
+    const needs = new Map();
+    const need = (from, to) => {
+      if (!needs.has(from)) needs.set(from, []);
+      needs.get(from).push(to);
+    };
     for (const r of relations) {
+      if (r.type === "depends_on") need(r.from_ci, r.to_ci);
       if (!TREE_TYPES.has(r.type)) continue;
-      if (!parents.has(r.from_ci)) parents.set(r.from_ci, []);
-      parents.get(r.from_ci).push(r.to_ci);
+      need(r.from_ci, r.to_ci);
       if (!children.has(r.to_ci)) children.set(r.to_ci, []);
       children.get(r.to_ci).push(r.from_ci);
     }
@@ -113,7 +119,7 @@ export class NetworkMap {
       walk([focus], children, shown);
     }
     const nodes = new Set(shown);
-    walk(shown, parents, nodes);
+    walk(shown, needs, nodes);
     const edges = [];
     const linked = new Set();
     for (const r of relations) {
@@ -372,8 +378,8 @@ export class NetworkMap {
     cy.zoom({ level, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
   }
 
-  // Everything this item hangs on (up to the router or host) and everything
-  // that hangs on it, the rest fades out until the highlight is cleared.
+  // Everything this item hangs on or depends on (up to the router or host)
+  // and everything that hangs on it, the rest fades out until the highlight is cleared.
   highlight(id) {
     const cy = this._cy;
     const node = cy?.getElementById(id);
@@ -382,7 +388,8 @@ export class NetworkMap {
       const seen = node.collection();
       let front = node;
       while (front.nonempty()) {
-        const next = (dir === "up" ? front.incomers("edge") : front.outgoers("edge")).not(".t-depends_on");
+        // Up includes what it depends on (a service's chain); down does not.
+        const next = dir === "up" ? front.incomers("edge") : front.outgoers("edge").not(".t-depends_on");
         const ends = (dir === "up" ? next.sources() : next.targets()).difference(seen);
         seen.merge(next).merge(ends);
         front = ends;

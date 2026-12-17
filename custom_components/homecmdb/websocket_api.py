@@ -502,7 +502,9 @@ def ws_remove_manual(
     {
         vol.Required("type"): f"{DOMAIN}/set_overrides",
         vol.Required("ci_id"): str,
-        vol.Required("values"): {vol.In(OVERRIDABLE_FIELDS): vol.Any(str, None)},
+        vol.Required("values"): {
+            vol.In(OVERRIDABLE_FIELDS | {"ip"}): vol.Any(str, None)
+        },
     }
 )
 @websocket_api.require_admin

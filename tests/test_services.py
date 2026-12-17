@@ -79,3 +79,39 @@ async def test_service_in_inventory(hass: HomeAssistant) -> None:
     assert manager.cis[disk].used_by_services == [photos]
     assert manager.services == {photos: manager.cis[photos].service_members}
     assert manager.cis[photos].as_dict()["service_members"]
+
+
+def test_plain_service_with_dependencies_and_status() -> None:
+    """A "service" the user made depend on things is mapped and gets a status."""
+    from custom_components.homecmdb.services import derive_status
+
+    cis = {
+        c.ci_id: c
+        for c in (
+            _ci("photos", "service"),
+            _ci("app", "application"),
+            _ci("share", "service"),
+            _ci("nas"),
+            _ci("lonely", "service"),
+        )
+    }
+    cis["app"].online = True
+    cis["nas"].online = True
+    rels = [
+        _rel("photos", "depends_on", "app"),
+        _rel("photos", "depends_on", "share"),
+        _rel("share", "runs_on", "nas"),
+    ]
+    assert set(map_services(cis, rels)["photos"]) == {"app", "share", "nas"}
+    assert "share" not in map_services(cis, rels)  # no "depends on" of its own
+    derive_status(cis, rels)
+    assert cis["photos"].online is True
+    assert cis["share"].online is True
+    assert cis["lonely"].online is None
+    assert cis["app"].sources.get("online") is None  # its own status stays
+
+    # Something it needs goes down: so does the service.
+    cis["nas"].online = False
+    derive_status(cis, rels)
+    assert cis["share"].online is False
+    assert cis["photos"].online is False
