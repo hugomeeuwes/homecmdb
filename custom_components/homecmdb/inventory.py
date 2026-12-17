@@ -23,10 +23,20 @@ from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
+from homeassistant.loader import async_get_loaded_integration
 from homeassistant.util import dt as dt_util
 
 from .adapters import NetworkClient, NetworkSnapshot, normalize_mac
 from .adapters.devices import KIND_NEIGHBORS
+from .apphost import (
+    DEVICE_CLASSES,
+    LOOPBACK,
+    entry_host,
+    find_host,
+    is_ip,
+    is_local,
+    is_software,
+)
 from .changes import ChangeLog
 from .connection_merge import ConnectionMergeMixin
 from .const import (
@@ -754,7 +764,7 @@ class InventoryManager(ConnectionMergeMixin):
                 continue
             if "thread_network" in record or "energy_meter" in record:
                 continue
-            if "proxmox_host" in record:
+            if "proxmox_host" in record or "app_host" in record:
                 continue
             if any(key in record for key in CONNECTION_RECORD_KEYS):
                 continue  # made from a connection's data (rebuilt each time)
@@ -788,6 +798,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._merge_energy(dev_reg, now)
         self._merge_manual()
         self._add_manual_relations()
+        self._link_app_hosts(dev_reg, now)
         self._fold_vms()
         self._clean_names()
         self._assign_subnets()
@@ -1338,14 +1349,14 @@ class InventoryManager(ConnectionMergeMixin):
                 values: dict[str, Any] = {
                     "name": f"{node.name} (host)",
                     "ci_class": CLASS_HARDWARE,
+                    "area": node.area,
                 }
-                sources = {key: SOURCE_PROXMOX for key in values}
+                sources = {key: SOURCE_PROXMOX for key, val in values.items() if val}
                 self._apply_overrides(record, values, sources)
                 host_ci = self.cis[record_id] = ConfigurationItem(
                     ci_id=record_id,
                     first_seen=record["first_seen"],
                     present_in_ha=False,
-                    area=node.area,
                     floor=node.floor,
                     ip_addresses=[p.host] if p.host else [],
                     sources=sources,
@@ -1436,6 +1447,168 @@ class InventoryManager(ConnectionMergeMixin):
                 self.relationships.append(
                     Relationship(from_ci, to_ci, rel_type, SOURCE_MANUAL)
                 )
+
+    def _link_app_hosts(self, dev_reg: dr.DeviceRegistry, now: str) -> None:
+        """Programs that HA talks to (Kodi, Plex, ...) run on a machine.
+
+        See apphost.py. The program's CI becomes an application that runs on
+        the CI at the address its integration was set up with; when no CI
+        has that address, a hardware CI is made for it.
+        """
+        has_host = {r.from_ci for r in self.relationships if r.type == REL_RUNS_ON}
+        types: dict[str, str | None] = {}
+        names: dict[str, str | None] = {}
+
+        def info(domain: str) -> None:
+            if domain in types:
+                return
+            try:
+                integration = async_get_loaded_integration(self.hass, domain)
+            except Exception:  # noqa: BLE001 - not loaded: unknown
+                types[domain] = names[domain] = None
+                return
+            types[domain] = integration.integration_type
+            names[domain] = integration.name
+
+        local_ip = getattr(self.hass.config.api, "local_ip", None)
+        wanted: dict[str, str] = {}  # app CI -> host address
+        for ci in list(self.cis.values()):
+            if (
+                not ci.present_in_ha
+                or not ci.ha_device_id
+                or ci.ci_id in has_host
+                or any(i.kind == "mac" for i in ci.interfaces)
+                or "hassio" in ci.integrations
+                or DOMAIN_PROXMOX in ci.integrations
+            ):
+                continue
+            manual_class = ci.sources.get("ci_class") == SOURCE_MANUAL
+            if manual_class and ci.ci_class not in (CLASS_APPLICATION, CLASS_SERVICE):
+                continue
+            for domain in ci.integrations:
+                info(domain)
+            if not (
+                manual_class
+                or is_software(ci.integrations, ci.manufacturer, types, names)
+            ):
+                continue
+            host = self._app_address(dev_reg, ci)
+            if not host:
+                continue
+            wanted[ci.ci_id] = host
+            if ci.ci_class in DEVICE_CLASSES and not manual_class:
+                ci.ci_class = CLASS_APPLICATION
+                ci.sources["ci_class"] = SOURCE_HA
+                ci.class_reason = None
+
+        generated = {
+            rec["app_host"]: rid
+            for rid, rec in self._records.items()
+            if "app_host" in rec
+        }
+        used: set[str] = set()
+        for app_id, host in wanted.items():
+            target = self._app_host_target(app_id, host, local_ip, generated, used, now)
+            host_ci = self.cis.get(target or "")
+            if host_ci is None or target == app_id:
+                continue
+            if (
+                host_ci.ci_class == CLASS_UNKNOWN
+                and host_ci.sources.get("ci_class") != SOURCE_MANUAL
+            ):
+                host_ci.ci_class = CLASS_HARDWARE
+                host_ci.sources["ci_class"] = SOURCE_GUESS
+                host_ci.class_reason = "runs_apps"
+            self.relationships.append(
+                Relationship(app_id, host_ci.ci_id, REL_RUNS_ON, SOURCE_HA)
+            )
+        # Machines made for an address that no program uses any more.
+        for record_id in generated.values():
+            record = self._records.get(record_id)
+            if record_id not in used and record and not record.get("overrides"):
+                self._records.pop(record_id)
+                self.cis.pop(record_id, None)
+                self._dirty = True
+        # A program and the machine it runs on are not the same device.
+        hosted = {
+            frozenset((r.from_ci, r.to_ci))
+            for r in self.relationships
+            if r.type == REL_RUNS_ON and r.from_ci in wanted
+        }
+        self.suggestions = [
+            s for s in self.suggestions if frozenset((s.ci_a, s.ci_b)) not in hosted
+        ]
+
+    def _app_address(
+        self, dev_reg: dr.DeviceRegistry, ci: ConfigurationItem
+    ) -> str | None:
+        """The address a program's integration was set up with."""
+        for device_id in ci.ha_device_ids or [ci.ha_device_id]:
+            device = dev_reg.async_get(device_id or "")
+            if device is None or device.via_device_id:
+                continue  # e.g. a media client under its server
+            for entry_id in device_entry_ids(device):
+                entry = self.hass.config_entries.async_get_entry(entry_id)
+                if entry and (host := entry_host(dict(entry.data))):
+                    return host
+        return None
+
+    def _app_host_target(
+        self,
+        app_id: str,
+        host: str,
+        local_ip: str | None,
+        generated: dict[str, str],
+        used: set[str],
+        now: str,
+    ) -> str | None:
+        """The CI of the machine at a program's address."""
+        if host in LOOPBACK or host == local_ip:
+            return self._ha_machine
+        made = generated.get(host)
+        found = find_host(
+            host, {k: v for k, v in self.cis.items() if k != made}, app_id
+        )
+        if found is not None:
+            record = self._records.get(found.ci_id)
+            if made and made in self._records and record is not None:
+                # The network knows the machine now: keep the edits made on
+                # the item that stood in for it.
+                old = self._records.pop(made)
+                self._absorb_record(record, old)
+                self.cis.pop(made, None)
+                for key, val in old.get("overrides", {}).items():
+                    if hasattr(found, key) and found.sources.get(key) != SOURCE_MANUAL:
+                        setattr(found, key, val)
+                        found.sources[key] = SOURCE_MANUAL
+                generated.pop(host, None)
+            return found.ci_id
+        if not is_local(host):
+            return None  # a cloud service
+        record_id = made or self._new_record(now, app_host=host)
+        generated[host] = record_id
+        used.add(record_id)
+        record = self._records[record_id]
+        app = self.cis[app_id]
+        values: dict[str, Any] = {
+            "name": host,
+            "ci_class": CLASS_HARDWARE,
+            "area": app.area,
+        }
+        sources = {key: SOURCE_HA for key, val in values.items() if val}
+        self._apply_overrides(record, values, sources)
+        self.cis[record_id] = ConfigurationItem(
+            ci_id=record_id,
+            first_seen=record["first_seen"],
+            present_in_ha=True,
+            derived_from=app_id,
+            floor=app.floor,
+            ip_addresses=[host] if is_ip(host) else [],
+            hostname=None if is_ip(host) else host,
+            sources=sources,
+            **values,
+        )
+        return record_id
 
     def _fold_vms(self) -> None:
         """One item per virtual machine (see vm_fold.py)."""
