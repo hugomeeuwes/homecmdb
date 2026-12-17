@@ -33,6 +33,7 @@ from .const import (
     CI_CLASSES,
     CLASS_APPLICATION,
     CLASS_CLIENT,
+    CLASS_CONTAINER,
     CLASS_ENERGY_DEVICE,
     CLASS_HARDWARE,
     CLASS_IOT_DEVICE,
@@ -40,6 +41,7 @@ from .const import (
     CLASS_NETWORK_DEVICE,
     CLASS_SERVICE,
     CLASS_UNKNOWN,
+    CLASS_VIRTUAL_MACHINE,
     CONF_CHANGE_DAYS,
     CONF_DISCOVERY_INTERVAL,
     CONF_ENERGY_ENABLED,
@@ -123,7 +125,8 @@ from .proxmox import (
 )
 from .reconcile import NEAR_MAC_DISTANCE, Fragment, pair, reconcile
 from .registry import all_devices
-from .services import map_services
+from .services import derive_status, map_services
+from .vm_fold import fold_virtual_machines
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
 _LOGGER = logging.getLogger(__name__)
@@ -418,6 +421,9 @@ class InventoryManager(ConnectionMergeMixin):
         self._splits: set[tuple[str, str]] = set()
         self._member_of: dict[str, str] = {}  # record id -> CI id
         self._group_members: dict[str, list[str]] = {}  # CI id -> record ids
+        # Virtual machines folded into the system running in them (vm_fold).
+        self._folded: dict[str, list[str]] = {}  # system CI id -> VM CI ids
+        self._fold_into: dict[str, str] = {}  # VM CI id -> system CI id
         # Latest snapshot from the router adapter, if one is configured.
         self.network: NetworkSnapshot | None = None
         # What access point systems (TP-Link Deco, ...) report, if any.
@@ -555,6 +561,9 @@ class InventoryManager(ConnectionMergeMixin):
         really shows what the sources say again.
         """
         members = self._members(ci_id)
+        values = dict(values)
+        if "ip" in values:
+            self._set_manual_ip(ci_id, values.pop("ip"))
         for field, value in values.items():
             if field not in OVERRIDABLE_FIELDS:
                 raise ValueError(f"Field {field} cannot be overridden")
@@ -585,6 +594,20 @@ class InventoryManager(ConnectionMergeMixin):
                 record.pop("overrides", None)
         self._dirty = True
         self.async_rebuild()
+
+    def _set_manual_ip(self, ci_id: str, ip: str | None) -> None:
+        """Change or clear the fixed IP address of an item added by hand."""
+        record = self._records[ci_id]
+        if not record.get("manual"):
+            raise ValueError("Only items added by hand have an IP address to edit")
+        ip = (ip or "").strip()
+        if not ip:
+            record.pop("ip", None)
+            return
+        try:
+            record["ip"] = str(ipaddress.ip_address(ip))
+        except ValueError as err:
+            raise ValueError(f"Invalid IP address {ip}") from err
 
     @callback
     def async_set_document(self, ci_id: str, kind: str, name: str | None) -> None:
@@ -765,12 +788,14 @@ class InventoryManager(ConnectionMergeMixin):
         self._merge_energy(dev_reg, now)
         self._merge_manual()
         self._add_manual_relations()
+        self._fold_vms()
         self._clean_names()
         self._assign_subnets()
         if self.outdated is not None:
             self.outdated.async_apply(self.cis)
         self._mark_stale(now)
         self.services = map_services(self.cis, self.relationships)
+        derive_status(self.cis, self.relationships)
         self.changes.async_update(self.cis, self.relationships, dt_util.utcnow())
         if self._dirty:
             # Only structural changes are saved right away; last_seen and
@@ -1094,6 +1119,14 @@ class InventoryManager(ConnectionMergeMixin):
     @callback
     def async_split(self, ci_id: str, record_id: str) -> None:
         """Take one source device out of a merged CI, and keep it out."""
+        folded = self._folded.get(ci_id, [])
+        if record_id in folded or (folded and record_id == ci_id):
+            # A virtual machine folded into its system: keep both apart.
+            for vm in folded if record_id == ci_id else [record_id]:
+                self._splits.add(pair(vm, ci_id))
+            self._dirty = True
+            self.async_rebuild()
+            return
         members = self._members(ci_id)
         if record_id not in members or len(members) < 2:
             raise ValueError(f"{record_id} is not part of {ci_id}")
@@ -1380,10 +1413,20 @@ class InventoryManager(ConnectionMergeMixin):
     @callback
     def async_remove_relation(self, from_ci: str, rel_type: str, to_ci: str) -> None:
         """Remove a relation that was added by hand."""
-        item = [from_ci, rel_type, to_ci]
-        if item not in self._manual_relations:
+        into = self._fold_into
+        stored = next(
+            (
+                r
+                for r in self._manual_relations
+                if r[1] == rel_type
+                and into.get(r[0], r[0]) == from_ci
+                and into.get(r[2], r[2]) == to_ci
+            ),
+            None,
+        )
+        if stored is None:
             raise ValueError("Only relations added by hand can be removed")
-        self._manual_relations.remove(item)
+        self._manual_relations.remove(stored)
         self._dirty = True
         self.async_rebuild()
 
@@ -1393,6 +1436,29 @@ class InventoryManager(ConnectionMergeMixin):
                 self.relationships.append(
                     Relationship(from_ci, to_ci, rel_type, SOURCE_MANUAL)
                 )
+
+    def _fold_vms(self) -> None:
+        """One item per virtual machine (see vm_fold.py)."""
+
+        def is_vm(ci: ConfigurationItem) -> bool:
+            if ci.ci_class == CLASS_VIRTUAL_MACHINE:
+                return True
+            # A Proxmox LXC container is a whole system too (not Docker).
+            return ci.ci_class == CLASS_CONTAINER and (
+                DOMAIN_PROXMOX in ci.integrations
+                or "pve_guest" in self._records.get(ci.ci_id, {})
+            )
+
+        self.relationships, self._folded = fold_virtual_machines(
+            self.cis,
+            self.relationships,
+            is_vm=is_vm,
+            kept_apart=lambda a, b: pair(a, b) in self._splits,
+            preferred=[self.router_ci_id] if self.router_ci_id else [],
+        )
+        self._fold_into = {
+            vm: system for system, vms in self._folded.items() for vm in vms
+        }
 
     def _new_record(self, now: str, **data: Any) -> str:
         ci_id = f"ci_{uuid.uuid4().hex[:12]}"

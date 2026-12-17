@@ -79,13 +79,16 @@ async def test_proxmox_layers(hass: HomeAssistant) -> None:
         return next(c for c in manager.cis.values() if c.ha_device_id == device.id)
 
     assert ci(node).ci_class == "hypervisor"
-    assert ci(vm).ci_class == "virtual_machine"
     assert ci(ct).ci_class == "container"
+    # The firewall is the system in the VM: one item, on the node.
+    fw = ci(firewall)
+    assert vm.id in fw.ha_device_ids
+    assert not any(c.ha_device_id == vm.id for c in manager.cis.values() if c is not fw)
+    assert [m.match for m in fw.members][-1] == ["virtual_machine"]
     rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
-    assert (ci(vm).ci_id, "runs_on", ci(node).ci_id) in rels
+    assert (fw.ci_id, "runs_on", ci(node).ci_id) in rels
     assert (ci(ct).ci_id, "runs_on", ci(node).ci_id) in rels
-    assert (ci(vm).ci_id, "connected_to", ci(node).ci_id) not in rels
-    assert (ci(firewall).ci_id, "runs_on", ci(vm).ci_id) in rels
+    assert (fw.ci_id, "connected_to", ci(node).ci_id) not in rels
 
     host = next(c for c in manager.cis.values() if c.name == "pve (host)")
     assert host.ci_class == "hardware" and host.ip_addresses == ["192.168.100.10"]
@@ -98,13 +101,20 @@ async def test_proxmox_layers(hass: HomeAssistant) -> None:
     # Relations by hand: a NIC passed through to the OPNsense VM.
     nic = manager.async_add_manual("NIC WAN", "hardware")
     manager.async_add_relation(nic, "part_of", host.ci_id)
-    manager.async_add_relation(nic, "passthrough_to", ci(vm).ci_id)
+    manager.async_add_relation(nic, "passthrough_to", fw.ci_id)
     rels = {(r.from_ci, r.type, r.to_ci, r.source) for r in manager.relationships}
-    assert (nic, "passthrough_to", ci(vm).ci_id, "manual") in rels
+    assert (nic, "passthrough_to", fw.ci_id, "manual") in rels
     manager.async_remove_relation(nic, "part_of", host.ci_id)
     assert not any(
         r.type == "part_of" and r.from_ci == nic for r in manager.relationships
     )
+
+    # Split in the panel: the VM is a separate item again, kept apart.
+    vm_ci = fw.members[-1].record_id
+    manager.async_split(fw.ci_id, vm_ci)
+    assert manager.cis[vm_ci].ci_class == "virtual_machine"
+    rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
+    assert (ci(firewall).ci_id, "runs_on", vm_ci) in rels
 
 
 async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
@@ -138,11 +148,13 @@ async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     manager = entry.runtime_data
     by_device = {ci.ha_device_id: ci.ci_id for ci in manager.cis.values()}
-    assert manager.cis[by_device[server.id]].ci_class == "hardware"
+    # The server is the system in the VM: one item, a virtual machine.
+    nas = manager.cis[by_device[server.id]]
+    assert nas.ci_class == "virtual_machine"
+    assert vm.id not in by_device and vm.id in nas.ha_device_ids
     rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
-    assert (by_device[server.id], "runs_on", by_device[vm.id]) in rels
     node_ci = next(c.ci_id for c in manager.cis.values() if c.name == "pve")
-    assert (by_device[vm.id], "runs_on", node_ci) in rels
+    assert (nas.ci_id, "runs_on", node_ci) in rels
 
     # The router knows the VM by another name, at the web interface's IP.
     from custom_components.homecmdb.adapters import (
@@ -157,6 +169,6 @@ async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
     manager.async_set_network(
         NetworkSnapshot(router=RouterInfo(name="router"), clients={client.mac: client})
     )
-    net_ci = next(c for c in manager.cis.values() if c.hostname == "other-name")
     rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
-    assert (net_ci.ci_id, "runs_on", by_device[vm.id]) in rels
+    net_ci = next(c for c in manager.cis.values() if c.hostname == "other-name")
+    assert (net_ci.ci_id, "runs_on", nas.ci_id) in rels

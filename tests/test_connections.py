@@ -300,14 +300,16 @@ async def test_connections_merge(
     host = by_mac["aa:bb:cc:00:00:02"]
     assert host.ci_class == "hardware"
     assert (node.ci_id, "runs_on", host.ci_id) in rels
-    fw_vm = by_name["fw-a"]
-    store_vm = by_name["store"]
     assert "tpl" not in by_name  # templates are skipped
+    # The router (same name) and the VM's virtual MAC are the systems in
+    # their VMs: each VM is folded into it, which runs on the node.
+    assert "fw-a" not in by_name and "store" not in by_name
+    fw_vm = router
+    store_vm = by_mac["bc:24:11:00:00:01"]
+    assert store_vm.ci_class == "virtual_machine"
     assert (fw_vm.ci_id, "runs_on", node.ci_id) in rels
     assert (store_vm.ci_id, "runs_on", node.ci_id) in rels
-    # The router (same name) and the VM's virtual MAC run on their VMs.
-    assert (router.ci_id, "runs_on", fw_vm.ci_id) in rels
-    assert (by_mac["bc:24:11:00:00:01"].ci_id, "runs_on", store_vm.ci_id) in rels
+    assert {m.name for m in store_vm.members} >= {"store"}
 
     # Two passed-through ports: part of the host, given to the router VM,
     # paired with the router's MACs in order.
