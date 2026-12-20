@@ -9,7 +9,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -134,6 +134,7 @@ from .proxmox import (
     url_host,
 )
 from .reconcile import NEAR_MAC_DISTANCE, Fragment, pair, reconcile
+from .rediscover import probe_host
 from .registry import all_devices
 from .services import derive_status, map_services
 from .vm_fold import fold_virtual_machines
@@ -531,6 +532,47 @@ class InventoryManager(ConnectionMergeMixin):
                 return
         await self._async_rebuild_and_notify()
 
+    async def async_rediscover(self, ci_id: str) -> dict[str, Any]:
+        """Discover one item again (the "Rediscover" button of an item).
+
+        Polls the router and the connections that log in on this item,
+        tries whether its addresses answer (see rediscover.py), rebuilds,
+        and checks its certificate again. Returns what was found.
+        """
+        ci = self.cis.get(ci_id)
+        if ci is None:
+            raise ValueError(f"Unknown CI {ci_id}")
+        refreshed = 0
+        for coordinator in self.connections.values():
+            host = getattr(getattr(coordinator, "adapter", None), "host", None)
+            if host and (host in ci.ip_addresses or host == ci.hostname):
+                await coordinator.async_refresh()
+                refreshed += 1
+        router_ok: bool | None = None
+        if self.router is not None:
+            await self.router.async_refresh()
+            router_ok = self.router.last_update_success
+        await self._async_rebuild_and_notify()
+        ci = self.cis.get(ci_id, ci)
+        address = await probe_host(ci.ip_addresses) if ci.ip_addresses else None
+        if address is not None and (record := self._records.get(ci_id)) is not None:
+            record["last_seen"] = dt_util.utcnow().isoformat()
+            await self._async_rebuild_and_notify()
+            ci = self.cis.get(ci_id, ci)
+        certificate = False
+        if self.certs is not None and ci_id in self.certs.targets():
+            await self.certs.async_check(only=ci_id)
+            certificate = True
+        return {
+            "addresses": list(ci.ip_addresses),
+            "reachable": None if not ci.ip_addresses else address is not None,
+            "address": address,
+            "router_ok": router_ok,
+            "connections": refreshed,
+            "certificate": certificate,
+            "last_seen": ci.last_seen,
+        }
+
     @callback
     def async_connection_updated(self) -> None:
         """A connection has new data: rebuild soon (batched)."""
@@ -804,6 +846,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._assign_subnets()
         if self.outdated is not None:
             self.outdated.async_apply(self.cis)
+        self._ha_last_seen()
         self._mark_stale(now)
         self.services = map_services(self.cis, self.relationships)
         derive_status(self.cis, self.relationships)
@@ -813,6 +856,40 @@ class InventoryManager(ConnectionMergeMixin):
             # similar volatile data is written on shutdown (storage-friendly).
             self._dirty = False
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    def _ha_last_seen(self) -> None:
+        """"Last seen" for every CI with Home Assistant devices.
+
+        The newest moment one of its entities reported (``last_reported``,
+        also when the value stayed the same) while not unavailable; when all
+        are unavailable, the moment they became so. The network's last
+        sighting (router, wifi) is kept when it is newer.
+        """
+        ent_reg = er.async_get(self.hass)
+        for ci in self.cis.values():
+            if ci.last_seen:
+                ci.last_seen_source = ci.last_seen_source or "network"
+            if not ci.present_in_ha or not ci.ha_device_id:
+                continue
+            seen: datetime | None = None
+            gone: datetime | None = None
+            for device_id in ci.ha_device_ids or [ci.ha_device_id]:
+                for entry in er.async_entries_for_device(ent_reg, device_id):
+                    state = self.hass.states.get(entry.entity_id)
+                    if state is None:
+                        continue
+                    if state.state == "unavailable":
+                        gone = max(filter(None, (gone, state.last_changed)))
+                        continue
+                    when = getattr(state, "last_reported", None) or state.last_updated
+                    seen = max(filter(None, (seen, when)))
+            when = seen or gone
+            if when is None:
+                continue
+            text = when.isoformat()
+            if not ci.last_seen or text > ci.last_seen:
+                ci.last_seen = text
+                ci.last_seen_source = "home_assistant"
 
     def _assign_subnets(self) -> None:
         """Put every CI with a private IPv4 address in its subnet."""
@@ -838,9 +915,17 @@ class InventoryManager(ConnectionMergeMixin):
         days = stale_days(self.entry.options)
         short_days = transient_days(self.entry.options)
         now_dt = dt_util.parse_datetime(now)
-        for ci in self.cis.values():
+        for ci_id, ci in self.cis.items():
             ci.stale = False
             ci.transient = False
+            record = self._records.get(ci_id) or {}
+            macs = [i.address for i in ci.interfaces if i.kind == "mac"]
+            ci.random_mac = bool(
+                not ci.ha_device_id
+                and "mac" in record
+                and macs
+                and all(is_random_mac(m) for m in macs)
+            )
         if not days and not short_days:
             return
         limit = now_dt - timedelta(days=days) if days else None
@@ -873,11 +958,15 @@ class InventoryManager(ConnectionMergeMixin):
                 # that could not be tied to a device. Hidden sooner.
                 first = dt_util.parse_datetime(ci.first_seen)
                 last = dt_util.parse_datetime(since)
+                # A private (random) MAC that went away: phones and watches
+                # pick a new one now and then, so the old one rarely comes
+                # back. Cleaned up as soon as a brief visit is.
+                throwaway = ci.random_mac and not ci.previous_macs
                 if (
                     short_limit is not None
                     and first is not None
                     and last is not None
-                    and last - first < span
+                    and (last - first < span or throwaway)
                     and not record.get("overrides")
                     and not ci.previous_macs
                 ):
@@ -885,11 +974,14 @@ class InventoryManager(ConnectionMergeMixin):
                     # Whichever setting hides it first.
                     limit_for_ci = max(filter(None, (limit, short_limit)))
                 else:
+                    throwaway = False
                     limit_for_ci = limit
                 if last is None or limit_for_ci is None or last > limit_for_ci:
                     continue
                 ci.stale = True
-                if forget and self._may_forget(ci_id, record, in_manual_relation):
+                if (forget or throwaway) and self._may_forget(
+                    ci_id, record, in_manual_relation
+                ):
                     removed.add(ci_id)
                 continue
             else:

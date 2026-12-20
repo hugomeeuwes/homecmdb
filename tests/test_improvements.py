@@ -110,7 +110,7 @@ async def test_stale_items_are_hidden_or_forgotten(
     """Items gone longer than the setting are hidden; forgetting spares edits."""
     entry = await _setup(hass, {"stale_days": 30})
     manager = entry.runtime_data
-    old_mac, kept_mac = "da:00:00:00:00:01", "da:00:00:00:00:02"
+    old_mac, kept_mac = "d8:00:00:00:00:01", "d8:00:00:00:00:02"
     manager.async_set_network(
         _snapshot(
             NetworkClient(mac=old_mac, online=True, hostname="phone-a"),
@@ -541,8 +541,9 @@ async def test_rotating_private_mac_is_followed(
     assert [i.address for i in phone.interfaces] == ["da:00:00:00:00:02"]
     assert phone.previous_macs == ["da:00:00:00:00:01"]
     assert phone.area == "Zolder" and phone.online
-    # "iPhone" says nothing: two items.
-    assert sum(1 for c in manager.cis.values() if c.hostname == "iPhone") == 2
+    # "iPhone" says nothing: not folded. The old private address went away
+    # more than transient_days ago, so it was forgotten.
+    assert sum(1 for c in manager.cis.values() if c.hostname == "iPhone") == 1
 
     # Switched off: one item, not two.
     hass.config_entries.async_update_entry(entry, options={"follow_random_mac": False})
@@ -564,7 +565,7 @@ async def test_brief_visitors_are_hidden_sooner(
     manager = entry.runtime_data
     manager.async_set_network(
         _snapshot(
-            NetworkClient(mac="da:00:00:00:00:01", online=True),
+            NetworkClient(mac="d8:00:00:00:00:01", online=True),
             NetworkClient(mac="00:11:22:00:00:02", online=True, hostname="nas"),
         )
     )
@@ -578,7 +579,7 @@ async def test_brief_visitors_are_hidden_sooner(
     )
     freezer.tick(timedelta(days=1))
     manager.async_set_network(_snapshot())
-    visitor = manager.cis[ids["da:00:00:00:00:01"]]
+    visitor = manager.cis[ids["d8:00:00:00:00:01"]]
     nas = manager.cis[ids["00:11:22:00:00:02"]]
     assert visitor.transient and visitor.stale
     assert not nas.transient and not nas.stale
@@ -590,7 +591,7 @@ async def test_brief_visitors_are_hidden_sooner(
     await hass.async_block_till_done()
     manager = entry.runtime_data
     manager.async_set_network(_snapshot())
-    assert not manager.cis[ids["da:00:00:00:00:01"]].stale
+    assert not manager.cis[ids["d8:00:00:00:00:01"]].stale
 
 
 async def test_cve_manual_search(

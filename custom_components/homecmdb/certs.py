@@ -8,8 +8,12 @@ request), reads the certificate without trusting it and remembers when it
 expires. Home devices mostly use self-signed certificates, so the chain is
 not judged; only the expiry date and whether it is self-signed.
 
-Only devices in the CMDB are contacted, never the internet. Nothing is
-written to disk: results are rebuilt after a restart.
+Only devices in the CMDB are contacted, never the internet: a web address
+an integration gives that points to the internet (a cloud device's app or
+portal, such as a smoke detector's or a thermostat's) has a certificate the
+manufacturer manages, so it is noted as such and not checked or reported.
+An address entered by hand is always checked. Nothing is written to disk:
+results are rebuilt after a restart.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.util import dt as dt_util
 from homeassistant.util.ssl import get_default_no_verify_context
 
-from .const import DOMAIN
+from .const import DOMAIN, SOURCE_MANUAL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,6 +57,34 @@ def https_target(url: str | None) -> tuple[str, int] | None:
     except ValueError:
         return None
     return (parts.hostname, port) if parts.hostname else None
+
+
+# Host name endings that only exist on a home network.
+LOCAL_SUFFIXES = (
+    ".local",
+    ".lan",
+    ".home",
+    ".home.arpa",
+    ".internal",
+    ".localdomain",
+    ".intranet",
+    ".private",
+    ".box",
+)
+
+
+def local_host(host: str) -> bool | None:
+    """True: on the home network; False: on the internet; None: ask DNS."""
+    host = host.lower().rstrip(".")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return not ip.is_global
+    if "." not in host or host.endswith(LOCAL_SUFFIXES):
+        return True
+    return None
 
 
 def describe_certificate(der: bytes) -> dict[str, Any]:
@@ -124,6 +156,7 @@ class CertChecker:
         """Initialise."""
         self.hass = hass
         self.inventory = inventory
+        self._maybe_cloud: set[str] = set()
         self.results: dict[str, dict[str, Any]] = {}
         self.last_run: str | None = None
         self.running = False
@@ -170,22 +203,40 @@ class CertChecker:
         """
         cis = self.inventory.cis
         found: dict[str, tuple[str, int]] = {}
+        # Web addresses from an integration that may point to the internet.
+        self._maybe_cloud = set()
+        known_hosts = {
+            h.lower() for c in cis.values() if (h := getattr(c, "hostname", None))
+        }
         for ci in cis.values():
             if ci.stale or ci.disabled:
                 continue
             if (target := https_target(ci.configuration_url)) is not None:
                 found[ci.ci_id] = target
+                if (
+                    getattr(ci, "sources", {}).get("configuration_url")
+                    != SOURCE_MANUAL
+                    and not local_host(target[0])
+                    and target[0].lower() not in known_hosts
+                ):
+                    self._maybe_cloud.add(ci.ci_id)
         if (own := self.own_target()) is not None:
             ci_id, target, _path = own
             ci = cis.get(ci_id)
             if ci is not None and not ci.disabled:
+                if ci_id in self._maybe_cloud:
+                    self._maybe_cloud.discard(ci_id)
+                    found[ci_id] = target
                 found.setdefault(ci_id, target)
         for ci_id, url in self._login_urls():
             ci = cis.get(ci_id) if ci_id else None
-            if ci is None or ci.stale or ci.disabled or ci_id in found:
+            if ci is None or ci.stale or ci.disabled:
+                continue
+            if ci_id in found and ci_id not in self._maybe_cloud:
                 continue
             if (target := https_target(url)) is not None:
                 found[ci_id] = target
+                self._maybe_cloud.discard(ci_id)
         return found
 
     def own_target(self) -> tuple[str, tuple[str, int], str | None] | None:
@@ -263,14 +314,23 @@ class CertChecker:
             result.append((own, url))
         return result
 
-    async def async_check(self) -> None:
-        """Check all targets now."""
+    async def async_check(self, only: str | None = None) -> None:
+        """Check all targets now, or only the one of CI ``only``."""
         self.running = True
         targets = self.targets()
+        if only is not None:
+            targets = {k: v for k, v in targets.items() if k == only}
         own = self.own_target()
         files = {own[0]: own[2]} if own and own[2] and own[0] in targets else {}
         limit = asyncio.Semaphore(PARALLEL)
         results: dict[str, dict[str, Any]] = {}
+
+        maybe_cloud = set(self._maybe_cloud)
+        wan_ips = {
+            ip
+            for ci in self.inventory.cis.values()
+            if (ip := (getattr(ci, "wan", None) or {}).get("ipv4"))
+        }
 
         async def one(ci_id: str, host: str, port: int) -> None:
             entry: dict[str, Any] = {
@@ -279,6 +339,13 @@ class CertChecker:
                 "checked": dt_util.utcnow().isoformat(),
             }
             async with limit:
+                if ci_id in maybe_cloud and await self._on_internet(
+                    host, port, wan_ips
+                ):
+                    # The manufacturer's cloud: not ours to renew.
+                    entry["managed"] = "cloud"
+                    results[ci_id] = entry
+                    return
                 try:
                     if path := files.get(ci_id):
                         entry["file"] = path
@@ -311,10 +378,35 @@ class CertChecker:
             )
         finally:
             self.running = False
+        if only is not None:
+            self.results = {
+                **{k: v for k, v in self.results.items() if k != only},
+                **results,
+            }
+            async_dispatcher_send(self.hass, SIGNAL_CERTS_UPDATED)
+            return
         self.results = results
         self.last_run = dt_util.utcnow().isoformat()
         _LOGGER.debug("Checked %d certificates", len(results))
         async_dispatcher_send(self.hass, SIGNAL_CERTS_UPDATED)
+
+    async def _on_internet(self, host: str, port: int, wan_ips: set[str]) -> bool:
+        """The host name points to the internet (not to us: a WAN address).
+
+        Unknown names count as internet too: there is nothing at home to check.
+        """
+        if (local := local_host(host)) is not None:
+            return not local
+        try:
+            infos = await asyncio.wait_for(
+                self.hass.loop.getaddrinfo(host, port), TIMEOUT
+            )
+        except (OSError, TimeoutError):
+            return True
+        addresses = {info[4][0] for info in infos}
+        if addresses & wan_ips:
+            return False
+        return all(local_host(a) is False for a in addresses)
 
     def days_left(self, ci_id: str) -> int | None:
         """Whole days until the certificate of a CI expires (negative = expired)."""

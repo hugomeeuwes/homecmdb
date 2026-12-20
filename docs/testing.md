@@ -58,6 +58,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | Services | Business services, dependencies and their status (new in 0.51) |
 | Ask AI and the MCP tools | Analysis through an AI set up in Home Assistant, tools for Claude through Home Assistant's MCP server |
 | REST API | `/api/homecmdb/v1` |
+| Last seen, Rediscover, private MAC bundling, cloud certificates | New in 0.53 |
 
 If you use HomeCMDB with one of the areas in the second table, please report whether it works, also when it does: that is how it moves to the first table.
 

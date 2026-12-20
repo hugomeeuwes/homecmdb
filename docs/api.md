@@ -45,6 +45,7 @@ All commands need an administrator. Send them with `hass.callWS({type: "homecmdb
 | `homecmdb/inventory` | All items, relations and merge suggestions |
 | `homecmdb/subscribe` | Message on every inventory change |
 | `homecmdb/scan` | Scan now (router, wifi, registries), then check problems |
+| `homecmdb/rediscover` | One item again (`ci_id`): router and its connections, reachability, certificate |
 | `homecmdb/merge`, `homecmdb/split`, `homecmdb/dismiss_suggestion` | Merge items, split a source off, mark a suggestion as "not the same" |
 | `homecmdb/add_manual`, `homecmdb/remove_manual` | Devices added by hand |
 | `homecmdb/set_overrides` | Own values for an item (name, class, area, purchase/warranty fields, remarks, …) |
