@@ -47,6 +47,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_subscribe_inventory)
     websocket_api.async_register_command(hass, ws_merge)
     websocket_api.async_register_command(hass, ws_scan)
+    websocket_api.async_register_command(hass, ws_rediscover)
     websocket_api.async_register_command(hass, ws_split)
     websocket_api.async_register_command(hass, ws_dismiss)
     websocket_api.async_register_command(hass, ws_problems)
@@ -150,6 +151,28 @@ async def ws_scan(
         msg["id"],
         {"router_ok": None if router is None else router.last_update_success},
     )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/rediscover", vol.Required("ci_id"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_rediscover(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Discover one item again: sources, reachability, certificate."""
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    try:
+        result = await manager.async_rediscover(msg["ci_id"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "not_found", str(err))
+        return
+    manager.problems.async_evaluate()
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(

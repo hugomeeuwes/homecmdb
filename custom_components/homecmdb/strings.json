@@ -92,7 +92,7 @@
         "data_description": {
           "stale_days": "After how many days of absence an item counts as old.",
           "stale_action": "Hiding is safe: the item is kept, comes back by itself when it shows up again and can be shown in the panel with 'Show old items'. Forgetting only deletes items you did nothing with (no own values, merges or relations); the rest is hidden.",
-          "transient_days": "Items the router saw for less than a day (a visitor, or a phone with a new private MAC that could not be tied to a known device) are hidden or forgotten sooner. Never = same as other items.",
+          "transient_days": "Items the router saw for less than a day (a visitor, or a phone with a new private MAC that could not be tied to a known device) are hidden or forgotten sooner. Items with only a private (random) MAC that have gone away are always forgotten after this time, since phones and watches rarely reuse an old one; items you edited stay. Never = same as other items.",
           "follow_random_mac": "A phone or laptop that picks a new random (private) MAC keeps the same host name. With this on, items with a private MAC and the same specific host name become one item, which keeps the old MACs. Generic names such as iPhone or android never count. Items you merged, split or related yourself are left alone."
         }
       },

@@ -92,7 +92,7 @@
         "data_description": {
           "stale_days": "Na hoeveel dagen afwezigheid een item als oud telt.",
           "stale_action": "Verbergen is veilig: het item blijft bewaard, komt vanzelf terug als het weer opduikt en is in het paneel te tonen met 'Oude items tonen'. Vergeten verwijdert alleen items waar je niets mee gedaan hebt (geen eigen waarden, samenvoegingen of relaties); de rest wordt verborgen.",
-          "transient_days": "Items die de router minder dan een dag zag (een bezoeker, of een telefoon met een nieuw privé-MAC dat niet aan een bekend apparaat te koppelen is) worden eerder verborgen of vergeten. Nooit = net als andere items.",
+          "transient_days": "Items die de router minder dan een dag zag (een bezoeker, of een telefoon met een nieuw privé-MAC dat niet aan een bekend apparaat te koppelen is) worden eerder verborgen of vergeten. Items met alleen een privé (willekeurig) MAC-adres die weg zijn worden na deze tijd altijd vergeten, want telefoons en horloges gebruiken een oud adres zelden opnieuw; items die je bewerkt hebt blijven. Nooit = net als andere items.",
           "follow_random_mac": "Een telefoon of laptop die een nieuw willekeurig (privé) MAC-adres kiest, houdt dezelfde hostnaam. Met deze optie worden items met een privé-MAC en dezelfde specifieke hostnaam één item, dat de oude MAC-adressen bewaart. Algemene namen als iPhone of android tellen nooit. Items die je zelf hebt samengevoegd, losgekoppeld of gerelateerd blijven ongemoeid."
         }
       },

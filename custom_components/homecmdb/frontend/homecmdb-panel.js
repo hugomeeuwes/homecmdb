@@ -12,6 +12,8 @@ const loadMap = async () =>
 const ADVICE_RULES = new Set(["connect_suggestion"]);
 // News, not problems: shown apart, can be confirmed all at once.
 const NOTICE_RULES = new Set(["new_device"]);
+// A problem with more items than this lists the first ones and "and N more".
+const NAMES_SHOWN = 5;
 const notCounted = (p) => ADVICE_RULES.has(p.rule) || NOTICE_RULES.has(p.rule);
 // Priority 1-99 from the backend (severity, kind of problem, impact).
 const PRIORITY_HIGH = 65;
@@ -444,6 +446,23 @@ const TEXT = {
     desc_offline_home_assistant: "All entities unavailable (started {since}).",
     offline_sleepy: "Sleepy device (battery or Zigbee end device): longer grace period.",
     desc_new_device: "First seen {since}. Not known in Home Assistant.",
+    desc_new_device_random: "{count} addresses of type {kind} that picked a private (random) MAC, {online} of them online now. Phones, tablets and watches change such an address now and then, so these are usually devices you already know. Bundled into one notice; a new one opens it again.{cleanup}",
+    random_cleanup: " Addresses that go away are cleaned up after {days} day(s).",
+    and_more: "and {count} more",
+    random_mac: "Random address",
+    random_mac_title: "Private (random) MAC address: the device may change it. Cleaned up sooner once it is gone.",
+    last_seen_unknown: "Unknown",
+    last_seen_via_network: "on the network",
+    last_seen_via_home_assistant: "via Home Assistant",
+    rediscover: "Rediscover",
+    rediscovering: "Rediscovering…",
+    rediscover_title: "Ask the router and the connections of this item again, check whether it answers on its addresses and check its certificate. Home Assistant integrations are not asked to poll (cloud services count requests).",
+    rediscover_reachable: "Answers on {address}.",
+    rediscover_no_answer: "No answer on {addresses} (it may be asleep, or block every port).",
+    rediscover_no_address: "No IP address known, so only the sources were read again.",
+    rediscover_connections: "{count} connection(s) read again.",
+    rediscover_certificate: "Certificate checked again.",
+    cert_cloud: "Managed by the manufacturer (cloud): not checked",
     desc_ip_conflict: "{ip} is used by more than one device.",
     rule_update_available: "Update available",
     rule_router_privileges: "Router key has more rights than needed",
@@ -1029,6 +1048,23 @@ const TEXT = {
     desc_offline_home_assistant: "Alle entiteiten onbeschikbaar (begonnen {since}).",
     offline_sleepy: "Slapend apparaat (batterij of Zigbee-eindapparaat): langere wachttijd.",
     desc_new_device: "Voor het eerst gezien {since}. Onbekend in Home Assistant.",
+    desc_new_device_random: "{count} adressen van type {kind} met een privé (willekeurig) MAC-adres, waarvan nu {online} online. Telefoons, tablets en horloges wisselen zo'n adres af en toe, dus meestal zijn dit apparaten die je al kent. Gebundeld tot één melding; een nieuw adres opent hem opnieuw.{cleanup}",
+    random_cleanup: " Adressen die wegblijven worden na {days} dag(en) opgeruimd.",
+    and_more: "en nog {count}",
+    random_mac: "Willekeurig adres",
+    random_mac_title: "Privé (willekeurig) MAC-adres: het apparaat kan het wisselen. Wordt sneller opgeruimd als het weg is.",
+    last_seen_unknown: "Onbekend",
+    last_seen_via_network: "op het netwerk",
+    last_seen_via_home_assistant: "via Home Assistant",
+    rediscover: "Opnieuw ontdekken",
+    rediscovering: "Bezig met ontdekken…",
+    rediscover_title: "Vraag de router en de koppelingen van dit item opnieuw, kijk of het op zijn adressen antwoordt en controleer het certificaat. Integraties in Home Assistant worden niet gevraagd te verversen (clouddiensten tellen verzoeken).",
+    rediscover_reachable: "Antwoordt op {address}.",
+    rediscover_no_answer: "Geen antwoord op {addresses} (slaapt misschien, of blokkeert alle poorten).",
+    rediscover_no_address: "Geen IP-adres bekend, dus alleen de bronnen opnieuw gelezen.",
+    rediscover_connections: "{count} koppeling(en) opnieuw gelezen.",
+    rediscover_certificate: "Certificaat opnieuw gecontroleerd.",
+    cert_cloud: "Beheerd door de fabrikant (cloud): niet gecontroleerd",
     desc_ip_conflict: "{ip} wordt door meer dan één apparaat gebruikt.",
     rule_update_available: "Update beschikbaar",
     rule_router_privileges: "Routersleutel heeft meer rechten dan nodig",
@@ -1598,7 +1634,12 @@ class HomeCMDBPanel extends HTMLElement {
 
   _problemItem(p, withNames) {
     const since = this._relative(p.since);
-    const descKey = p.rule === "offline" ? `desc_offline_${p.details.source}` : `desc_${p.rule}`;
+    const descKey =
+      p.rule === "offline"
+        ? `desc_offline_${p.details.source}`
+        : p.rule === "new_device" && p.details.random_mac
+        ? "desc_new_device_random"
+        : `desc_${p.rule}`;
     const d = p.details;
     const sleepyNote = p.rule === "offline" && d.sleepy ? ` ${this._t("offline_sleepy")}` : "";
     const desc = LIFE_RULES.has(p.rule)
@@ -1626,16 +1667,22 @@ class HomeCMDBPanel extends HTMLElement {
           error: d.error || "",
           level: d.level != null ? `${d.level}%` : this._t("bat_low_flag"),
           type: d.battery_type ? ` (${d.battery_type})` : "",
+          kind: d.class ? this._className(d.class) : "",
+          online: d.online ?? 0,
+          cleanup: d.cleanup_days
+            ? this._t("random_cleanup", { days: d.cleanup_days })
+            : "",
         }) + sleepyNote
       : "";
     const isUpdate = p.rule === "update_available";
+    const many = p.ci_ids.length > NAMES_SHOWN + 1;
     const names = withNames
-      ? p.ci_ids
+      ? (many ? p.ci_ids.slice(0, NAMES_SHOWN) : p.ci_ids)
           .map((id) => {
             const ci = this._byId.get(id);
             return `<button class="link" data-action="ci" data-value="${esc(id)}">${esc(ci?.name || id)}</button>`;
           })
-          .join(", ")
+          .join(", ") + (many ? ` ${esc(this._t("and_more", { count: p.ci_ids.length - NAMES_SHOWN }))}` : "")
       : "";
     const rule = TEXT.en[`rule_${p.rule}`] ? this._t(`rule_${p.rule}`) : p.rule;
     const status = p.status === "open" ? "" : ` <span class="badge">${esc(this._t(`status_${p.status}`))}</span>`;
@@ -2464,6 +2511,7 @@ class HomeCMDBPanel extends HTMLElement {
       if (this._onProblemClick(ev)) return;
       const { action, value } = target.dataset;
       if (action === "close") this._select(null);
+      else if (action === "rediscover") this._rediscover(this._selected);
       else if (action === "edit") {
         this._editing = this._selected;
         this._renderDetail();
@@ -3356,9 +3404,39 @@ class HomeCMDBPanel extends HTMLElement {
     return days < 0 ? "error" : days <= (this._certDays ?? 30) ? "warn" : "ok";
   }
 
+  _lastSeenText(ci) {
+    if (!ci.last_seen) return this._t("last_seen_unknown");
+    const via = ci.last_seen_source ? ` · ${this._t(`last_seen_via_${ci.last_seen_source}`)}` : "";
+    return `${this._absolute(ci.last_seen)} (${this._relative(ci.last_seen)})${via}`;
+  }
+
+  async _rediscover(ciId) {
+    if (!ciId || this._rediscovering) return;
+    this._rediscovering = ciId;
+    this._rediscovered = null;
+    this._renderDetail();
+    const result = await this._action({ type: "homecmdb/rediscover", ci_id: ciId });
+    this._rediscovering = null;
+    this._rediscovered = result ? { ...result, ci_id: ciId } : null;
+    this._renderDetail();
+    if (result?.certificate) this._fetch();
+  }
+
+  _rediscoverText(r) {
+    const parts = [];
+    if (r.reachable === true) parts.push(this._t("rediscover_reachable", { address: r.address }));
+    else if (r.reachable === false) parts.push(this._t("rediscover_no_answer", { addresses: r.addresses.join(", ") }));
+    else parts.push(this._t("rediscover_no_address"));
+    if (r.router_ok === false) parts.push(this._t("scan_router_failed"));
+    if (r.connections) parts.push(this._t("rediscover_connections", { count: r.connections }));
+    if (r.certificate) parts.push(this._t("rediscover_certificate"));
+    return parts.join(" ");
+  }
+
   _certText(ciId) {
     const c = this._certs?.certificates?.[ciId];
     if (!c) return null;
+    if (c.managed === "cloud") return this._t("cert_cloud");
     if (!c.expires) return c.error || null;
     return `${this._day(c.expires.slice(0, 10))} (${this._certState(c.days_left)})${c.self_signed ? `, ${this._t("cert_self_signed")}` : ""}`;
   }
@@ -3491,7 +3569,9 @@ class HomeCMDBPanel extends HTMLElement {
     body.innerHTML = head + items
       .map(([ci, c]) => {
         const cls = this._certClass(c.days_left);
-        const expires = c.expires
+        const expires = c.managed === "cloud"
+          ? `<span class="sub">${esc(this._t("cert_cloud"))}</span>`
+          : c.expires
           ? `${esc(this._day(c.expires.slice(0, 10)))}<div class="sub bat-text ${cls}">${esc(this._certState(c.days_left))}</div>`
           : `<span class="sub">${esc(c.error || "")}</span>`;
         return `<tr data-ci="${esc(ci.ci_id)}" class="${ci.ci_id === this._selected ? "selected" : ""}">
@@ -3826,6 +3906,12 @@ class HomeCMDBPanel extends HTMLElement {
         `<button class="action secondary" data-action="remove-manual">${esc(this._t("remove_manual"))}</button>`,
       );
     }
+    if (!SOFTWARE_CLASSES.has(ci.ci_class) || ci.ip_addresses.length) {
+      const busy = this._rediscovering === ci.ci_id;
+      actions.push(
+        `<button class="action secondary" data-action="rediscover" ${busy ? "disabled" : ""} title="${esc(this._t("rediscover_title"))}">${esc(this._t(busy ? "rediscovering" : "rediscover"))}</button>`,
+      );
+    }
     if (ci.ha_device_id && ci.present_in_ha) {
       actions.push(
         `<button class="action" data-action="navigate" data-value="/config/devices/device/${esc(ci.ha_device_id)}">${esc(this._t("open_device"))}</button>`,
@@ -3882,11 +3968,12 @@ class HomeCMDBPanel extends HTMLElement {
       <div class="detail-head">
         <div>
           <h2>${esc(ci.name)}</h2>
-          <div class="sub">${esc(this._className(ci.ci_class))}${ci.class_reason ? ` <span class="badge" title="${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))}">?</span>` : ""}${ci.stale ? ` <span class="badge" title="${esc(this._t("stale_title"))}">${esc(this._t("stale"))}</span>` : ""}${ci.transient ? ` <span class="badge" title="${esc(this._t("transient_title"))}">${esc(this._t("transient"))}</span>` : ""}${ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("previous_macs_note", { count: ci.previous_macs.length }))}">${esc(this._t("rotating_mac"))}</span>` : ""} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
+          <div class="sub">${esc(this._className(ci.ci_class))}${ci.class_reason ? ` <span class="badge" title="${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))}">?</span>` : ""}${ci.stale ? ` <span class="badge" title="${esc(this._t("stale_title"))}">${esc(this._t("stale"))}</span>` : ""}${ci.transient ? ` <span class="badge" title="${esc(this._t("transient_title"))}">${esc(this._t("transient"))}</span>` : ""}${ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("previous_macs_note", { count: ci.previous_macs.length }))}">${esc(this._t("rotating_mac"))}</span>` : ""}${ci.random_mac && !ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("random_mac_title"))}">${esc(this._t("random_mac"))}</span>` : ""} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
         </div>
         <button class="icon" data-action="close" title="${esc(this._t("close"))}">✕</button>
       </div>
       ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
+      ${this._rediscovered?.ci_id === ci.ci_id ? `<div class="sub rediscover-result">${esc(this._rediscoverText(this._rediscovered))}</div>` : ""}
       ${this._notesSection(ci)}
       ${
         ciProblems.length
@@ -3912,6 +3999,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_labels", ci.labels)}
         ${ci.class_reason ? `<dt>${esc(this._t("class"))}</dt><dd>${esc(this._className(ci.ci_class))} <span class="sub">(${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))})</span></dd>` : ""}
         ${field("f_first_seen", this._absolute(ci.first_seen))}
+        ${field("col_last_seen", this._lastSeenText(ci))}
         ${field("f_configuration_url", ci.configuration_url, "configuration_url")}
         ${field("f_ci_id", ci.ci_id)}
       </dl>
@@ -3937,7 +4025,6 @@ class HomeCMDBPanel extends HTMLElement {
           ),
         )}
         ${field("f_connection_source", ci.connection)}
-        ${field("col_last_seen", this._absolute(ci.last_seen))}
       </dl>
       ${this._servicesSection(ci)}
       ${this._energySection(ci, field)}

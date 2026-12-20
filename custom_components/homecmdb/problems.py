@@ -96,6 +96,7 @@ from .const import (
     DOMAIN,
     SOURCE_GUESS,
     scan_interval,
+    transient_days,
 )
 from .history import ProblemHistory
 from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
@@ -140,6 +141,8 @@ ADVICE_RULES = frozenset({RULE_CONNECT})
 #: Rules that are news, not problems: shown apart and not counted, but they
 #: still fire the event and go into the history.
 NOTICE_RULES = frozenset({RULE_NEW_DEVICE})
+# Key part of the one new_device notice per class for private (random) MACs.
+BUNDLE_RANDOM_MAC = "random_mac"
 #: Rules that do not count as open problems (sensor, card, map).
 NOT_COUNTED_RULES = ADVICE_RULES | NOTICE_RULES
 RULES = (
@@ -538,24 +541,63 @@ class ProblemManager:
         return result
 
     def _check_new_devices(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
-        return [
-            Problem(
-                key=f"{RULE_NEW_DEVICE}:{ci.ci_id}",
-                rule=RULE_NEW_DEVICE,
-                severity=SEVERITY_INFO,
-                ci_ids=[ci.ci_id],
-                since=ci.first_seen,
-                details={"ip_addresses": ci.ip_addresses, "vendor": ci.manufacturer},
+        """Devices on the network that Home Assistant does not know.
+
+        Items with only a private (random) MAC are bundled into one notice
+        per device class: a phone or watch that changes its address now and
+        then would otherwise be "new" again each time. Such items are
+        cleaned up sooner (see transient_days).
+        """
+        problems: list[Problem] = []
+        bundles: dict[str, list[ConfigurationItem]] = {}
+        for ci in cis.values():
+            if (
+                ci.ha_device_id
+                or not ci.present_in_network
+                or ci.stale
+                or not (
+                    ci.ci_class == CLASS_UNKNOWN
+                    or ci.sources.get("ci_class") == SOURCE_GUESS
+                )
+                or ci.first_seen <= self._baseline
+            ):
+                continue
+            if ci.random_mac:
+                bundles.setdefault(ci.ci_class, []).append(ci)
+                continue
+            problems.append(
+                Problem(
+                    key=f"{RULE_NEW_DEVICE}:{ci.ci_id}",
+                    rule=RULE_NEW_DEVICE,
+                    severity=SEVERITY_INFO,
+                    ci_ids=[ci.ci_id],
+                    since=ci.first_seen,
+                    details={
+                        "ip_addresses": ci.ip_addresses,
+                        "vendor": ci.manufacturer,
+                    },
+                )
             )
-            for ci in cis.values()
-            if not ci.ha_device_id
-            and ci.present_in_network
-            and (
-                ci.ci_class == CLASS_UNKNOWN
-                or ci.sources.get("ci_class") == SOURCE_GUESS
+        days = transient_days(self.inventory.entry.options)
+        for ci_class, members in sorted(bundles.items()):
+            members.sort(key=lambda c: c.first_seen)
+            problems.append(
+                Problem(
+                    key=f"{RULE_NEW_DEVICE}:{BUNDLE_RANDOM_MAC}:{ci_class}",
+                    rule=RULE_NEW_DEVICE,
+                    severity=SEVERITY_INFO,
+                    ci_ids=[c.ci_id for c in members],
+                    since=members[0].first_seen,
+                    details={
+                        "random_mac": True,
+                        "class": ci_class,
+                        "count": len(members),
+                        "online": sum(1 for c in members if c.online),
+                        "cleanup_days": days,
+                    },
+                )
             )
-            and ci.first_seen > self._baseline
-        ]
+        return problems
 
     def _check_ip_conflicts(
         self, cis: dict[str, ConfigurationItem], now: datetime
@@ -1255,6 +1297,10 @@ class ProblemManager:
                 if problem.rule != RULE_UPDATE:
                     raise ValueError("Only updates can be ignored until a new version")
                 ack["version"] = _offered_version(problem)
+            if problem.details.get("random_mac"):
+                # A bundle: confirming covers the items in it now; one
+                # that joins later opens the notice again.
+                ack["ci_ids"] = list(problem.ci_ids)
             self._acks[key] = ack
             result: dict[str, Any] = {}
         else:
@@ -1522,6 +1568,8 @@ def _ack_ended(ack: dict[str, Any], problem: Problem | None) -> bool:
     """Whether an "ignore once" or "ignore until next version" has ended."""
     if "version" in ack:
         return problem is not None and ack["version"] != _offered_version(problem)
+    if "ci_ids" in ack:
+        return problem is None or not set(problem.ci_ids) <= set(ack["ci_ids"])
     return problem is None
 
 

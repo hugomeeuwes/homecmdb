@@ -80,6 +80,12 @@ class ConfigurationItem:
     hostname: str | None = None
     online: bool | None = None
     last_seen: str | None = None
+    # Where last_seen comes from: network (router, wifi, DNS) or home_assistant
+    # (the newest report of one of its entities).
+    last_seen_source: str | None = None
+    # Every MAC of this network-only item is locally administered (a phone's
+    # or watch's private address): it may change, so it is cleaned up sooner.
+    random_mac: bool = False
     present_in_network: bool = False
     # Subnet of the first private IPv4 address (configured IPAM subnets,
     # else its /24) and the router interface the device was seen on (with
