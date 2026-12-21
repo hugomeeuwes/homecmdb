@@ -72,6 +72,7 @@ from .const import (
     REL_READS,
     REL_RUNS_ON,
     SAVE_DELAY,
+    SOURCE_CONNECTION,
     SOURCE_ENERGY,
     SOURCE_GUESS,
     SOURCE_HA,
@@ -89,6 +90,11 @@ from .const import (
     transient_days,
 )
 from .cve import is_generic_model
+from .duplicates import (
+    address_suggestions,
+    configured_hosts,
+    connection_suggestions,
+)
 from .energy import (
     MBUS_METER_ROLES,
     METER_INFO_KEYS,
@@ -133,11 +139,17 @@ from .proxmox import (
     same_name,
     url_host,
 )
-from .reconcile import NEAR_MAC_DISTANCE, Fragment, pair, reconcile
+from .reconcile import (
+    NEAR_MAC_DISTANCE,
+    REASON_MANUAL,
+    Fragment,
+    pair,
+    reconcile,
+)
 from .rediscover import probe_host
 from .registry import all_devices
 from .services import derive_status, map_services
-from .vm_fold import fold_virtual_machines
+from .vm_fold import absorb, fold_virtual_machines, retarget
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
 _LOGGER = logging.getLogger(__name__)
@@ -187,6 +199,9 @@ LIFECYCLE_FIELDS = frozenset(
         "notes",
     }
 )
+
+# What a connection knows better than the integration it was merged with.
+_TAKEN_FROM_CONNECTION = ("ci_class", "model", "firmware")
 
 # Fields a user may override manually; HA never overwrites these.
 OVERRIDABLE_FIELDS = frozenset(
@@ -792,6 +807,7 @@ class InventoryManager(ConnectionMergeMixin):
                     connections={(i.kind, i.address) for i in interfaces},
                     identifiers=set(device.identifiers),
                     serial_number=device.serial_number,
+                    model=device.model,
                     auto=not service,
                 ),
             )
@@ -883,7 +899,9 @@ class InventoryManager(ConnectionMergeMixin):
         self._add_manual_relations()
         self._link_app_hosts(dev_reg, now)
         self._fold_vms()
+        self._fold_linked()
         self._clean_names()
+        self._suggest_more(dev_reg)
         self._assign_subnets()
         if self.outdated is not None:
             self.outdated.async_apply(self.cis)
@@ -1258,16 +1276,19 @@ class InventoryManager(ConnectionMergeMixin):
                         self._splits.discard(pair(a, b))
         self._dirty = True
         self.async_rebuild()
-        return self._member_of.get(groups[0][0], groups[0][0])
+        first = self._member_of.get(groups[0][0], groups[0][0])
+        return self._fold_into.get(first, first)
 
     @callback
     def async_split(self, ci_id: str, record_id: str) -> None:
         """Take one source device out of a merged CI, and keep it out."""
         folded = self._folded.get(ci_id, [])
         if record_id in folded or (folded and record_id == ci_id):
-            # A virtual machine folded into its system: keep both apart.
+            # A virtual machine or a connection's item that was folded in.
             for vm in folded if record_id == ci_id else [record_id]:
-                self._splits.add(pair(vm, ci_id))
+                for other in {ci_id, *self._members(ci_id)}:
+                    self._links.discard(pair(vm, other))
+                    self._splits.add(pair(vm, other))
             self._dirty = True
             self.async_rebuild()
             return
@@ -1765,6 +1786,106 @@ class InventoryManager(ConnectionMergeMixin):
         self._fold_into = {
             vm: system for system, vms in self._folded.items() for vm in vms
         }
+
+    def _fold_linked(self) -> None:
+        """Fold items made from a connection into the HA item they were merged
+        with by hand (a container that an integration reports as well)."""
+        into: dict[str, str] = {}
+        for link in sorted(self._links):
+            for made, other in (link, link[::-1]):
+                target = self._member_of.get(other)
+                target = self._fold_into.get(target or "", target)
+                if (
+                    made in self.cis
+                    and target in self.cis
+                    and made != target
+                    and made not in into
+                    and made not in self._member_of
+                    and self._from_connection(made)
+                    and link not in self._splits
+                ):
+                    into[made] = target
+        if not into:
+            return
+        for made_id, target_id in into.items():
+            made, target = self.cis.pop(made_id), self.cis[target_id]
+            absorb(target, made, REASON_MANUAL)
+            for key in OVERRIDABLE_FIELDS:
+                value = getattr(made, key)
+                source = made.sources.get(key)
+                if not value or target.sources.get(key) == SOURCE_MANUAL:
+                    continue
+                # What the connection says about it (class, image, version),
+                # and anything the user typed on the item that goes away.
+                if source == SOURCE_MANUAL or key in _TAKEN_FROM_CONNECTION:
+                    setattr(target, key, value)
+                    target.sources[key] = source or SOURCE_CONNECTION
+            if made.container:
+                target.container = made.container
+            self._folded.setdefault(target_id, []).append(made_id)
+            self._fold_into[made_id] = target_id
+        self.relationships = retarget(self.relationships, into)
+
+    def _from_connection(self, ci_id: str) -> bool:
+        record = self._records.get(ci_id, {})
+        return any(key in record for key in CONNECTION_RECORD_KEYS)
+
+    def _suggest_more(self, dev_reg: dr.DeviceRegistry) -> None:
+        """Merge suggestions that need network or connection data."""
+        hosts: dict[str, set[str]] = {}
+        only_device: dict[str, bool] = {}
+        for ci in self.cis.values():
+            if (
+                not ci.present_in_ha
+                or not ci.ha_device_id
+                or any(i.kind == "mac" for i in ci.interfaces)
+            ):
+                continue
+            found: set[str] = set()
+            for device_id in ci.ha_device_ids or [ci.ha_device_id]:
+                device = dev_reg.async_get(device_id)
+                if device is None or device.via_device_id or device.entry_type:
+                    continue
+                for entry_id in device_entry_ids(device):
+                    entry = self.hass.config_entries.async_get_entry(entry_id)
+                    if entry is None:
+                        continue
+                    if entry_id not in only_device:
+                        devices = dr.async_entries_for_config_entry(dev_reg, entry_id)
+                        only_device[entry_id] = (
+                            sum(not d.via_device_id for d in devices) == 1
+                        )
+                    found |= configured_hosts(
+                        (dict(entry.data), dict(entry.options)),
+                        [str(i[1]) for i in device.identifiers],
+                        only_device[entry_id],
+                    )
+            if found:
+                hosts[ci.ci_id] = found
+
+        def identity(ci: ConfigurationItem) -> str:
+            devices = map(dev_reg.async_get, ci.ha_device_ids or [ci.ha_device_id])
+            return " ".join(str(i[1]) for d in devices if d for i in d.identifiers)
+
+        made = {ci_id for ci_id in self.cis if self._from_connection(ci_id)}
+        skip = {self._ha_machine} if self._ha_machine else set()
+        known = {frozenset((s.ci_a, s.ci_b)) for s in self.suggestions}
+        more: list[Suggestion] = []
+        for sug in (
+            *address_suggestions(self.cis, self.relationships, hosts, skip),
+            *connection_suggestions(self.cis, self.relationships, made, identity),
+        ):
+            key = frozenset((sug.ci_a, sug.ci_b))
+            if key in known or any(
+                pair(a, b) in self._splits
+                for a in self._members(sug.ci_a)
+                for b in self._members(sug.ci_b)
+            ):
+                continue
+            known.add(key)
+            more.append(sug)
+        # The best evidence first.
+        self.suggestions = more + self.suggestions
 
     def _new_record(self, now: str, **data: Any) -> str:
         ci_id = f"ci_{uuid.uuid4().hex[:12]}"
