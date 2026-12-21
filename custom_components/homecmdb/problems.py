@@ -729,6 +729,7 @@ class ProblemManager:
                             "latest_version": update.get("latest"),
                             "count": update.get("count"),
                             "packages": update.get("packages", []),
+                            "release_url": update.get("link"),
                         },
                     )
                 )

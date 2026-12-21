@@ -108,6 +108,7 @@
           "cve_enabled": "Check vulnerabilities (CVE)",
           "image_updates_enabled": "Check for newer Docker images (asks the image registries)",
           "eol_enabled": "Check end of support (endoflife.date)",
+          "firmware_lookup_enabled": "Look up the newest firmware at the manufacturer (TP-Link for now)",
           "nvd_api_key": "NVD API key (optional)",
           "change_days": "Keep change history",
           "ipam_enabled": "IP overview (per subnet)",
@@ -119,6 +120,7 @@
           "nvd_api_key": "Without a key the NVD allows 5 requests per 30 seconds, so the first check takes longer. Request a free key at nvd.nist.gov/developers/request-an-api-key.",
           "image_updates_enabled": "Once a day per container: does its tag (e.g. 1.27 or latest) point to a newer image than the one running? Only a free check per image, unless the tag moved. Needs a Docker or Portainer connection.",
           "eol_enabled": "Once a day: looks up release cycles of recognised software and systems (Proxmox VE, OPNsense, databases, ...) on the open endoflife.date list and fills in the end of support. A date you entered yourself is kept.",
+          "firmware_lookup_enabled": "Once a day, for devices without an update entity in HA (e.g. TP-Link Easy Smart switches): reads the download page of the model and hardware version at the manufacturer and reports newer firmware. Only the model name is sent.",
           "ipam_subnets": "Comma-separated, e.g. 192.168.0.0/23, 10.0.0.0/16. Leave empty: every address falls in its own /24."
         }
       },

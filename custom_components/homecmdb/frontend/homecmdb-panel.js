@@ -7,6 +7,9 @@ const VERSION = new URL(import.meta.url).search;
 let mapModule = null;
 const loadMap = async () =>
   (mapModule ||= await import(new URL(`./homecmdb-map.js${VERSION}`, import.meta.url).href));
+let iconsModule = null;
+const loadIcons = async () =>
+  (iconsModule ||= await import(new URL(`./homecmdb-icons.js${VERSION}`, import.meta.url).href));
 
 // Rules that are advice, not problems (not counted, shown apart).
 const ADVICE_RULES = new Set(["connect_suggestion"]);
@@ -329,6 +332,15 @@ const TEXT = {
     f_model: "Model",
     f_firmware: "Firmware",
     f_hardware_version: "Hardware version",
+    f_icon: "Map icon",
+    icon_upload: "Picture…",
+    icon_uploaded: "own picture",
+    icon_for_class: "Use this icon for every {cls}",
+    icon_class_set: "Icon chosen for every {cls}.",
+    icon_class_reset: "Back to the automatic icons",
+    icon_hint: "An icon name such as mdi:router-wireless (see pictogrammers.com/library/mdi), a file under /local/, or a picture of your own (made 64×64). Empty = automatic.",
+    icon_invalid: "Use mdi:<name>, a /local/ file or a picture.",
+    icon_bad_file: "This file is not a picture.",
     f_serial_number: "Serial number",
     f_area: "Area",
     f_floor: "Floor",
@@ -935,6 +947,15 @@ const TEXT = {
     f_model: "Model",
     f_firmware: "Firmware",
     f_hardware_version: "Hardwareversie",
+    f_icon: "Kaarticoon",
+    icon_upload: "Afbeelding…",
+    icon_uploaded: "eigen afbeelding",
+    icon_for_class: "Dit icoon voor elk(e) {cls} gebruiken",
+    icon_class_set: "Icoon gekozen voor elk(e) {cls}.",
+    icon_class_reset: "Terug naar de automatische icoontjes",
+    icon_hint: "Een icoonnaam zoals mdi:router-wireless (zie pictogrammers.com/library/mdi), een bestand onder /local/ of een eigen afbeelding (wordt 64×64). Leeg = automatisch.",
+    icon_invalid: "Gebruik mdi:<naam>, een /local/-bestand of een afbeelding.",
+    icon_bad_file: "Dit bestand is geen afbeelding.",
     f_serial_number: "Serienummer",
     f_area: "Ruimte",
     f_floor: "Verdieping",
@@ -1519,6 +1540,7 @@ class HomeCMDBPanel extends HTMLElement {
       this._byId = new Map(data.cis.map((ci) => [ci.ci_id, ci]));
       this._relations = data.relationships;
       this._suggestions = data.suggestions || [];
+      this._classIcons = data.class_icons || {};
       this._error = null;
       this._retries = 0;
     } catch (err) {
@@ -2502,6 +2524,16 @@ class HomeCMDBPanel extends HTMLElement {
     root.getElementById("detail").addEventListener("change", (ev) => {
       const kind = ev.target.dataset?.docKind;
       if (kind && ev.target.files?.length) this._uploadDoc(kind, ev.target.files[0]);
+      if (ev.target.id === "icon-file") this._onIconFile(ev.target);
+    });
+    root.getElementById("detail").addEventListener("input", (ev) => {
+      if (ev.target.id !== "icon-text") return;
+      let value = ev.target.value.trim();
+      if (value.startsWith("mdi:")) value = value.toLowerCase();
+      const form = ev.target.closest("form.edit-form");
+      // An mdi name is shown as soon as it is complete enough to look up.
+      if (!value || /^mdi:[a-z0-9-]{2,}$/.test(value) || value.startsWith("/")) this._setIconValue(form, value);
+      else form.querySelector('[data-field="icon"]').value = value;
     });
     root.getElementById("detail").addEventListener("submit", (ev) => {
       if (ev.target.closest("form.edit-form")) this._onEditSubmit(ev);
@@ -2527,6 +2559,8 @@ class HomeCMDBPanel extends HTMLElement {
       else if (action === "edit") {
         this._editing = this._selected;
         this._renderDetail();
+        // The automatic icon shows once the icon rules are loaded.
+        if (!iconsModule) loadIcons().then(() => this._editing && this._renderDetail()).catch(() => null);
       } else if (action === "edit-notes") {
         this._editing = `notes:${this._selected}`;
         this._renderDetail();
@@ -2540,6 +2574,10 @@ class HomeCMDBPanel extends HTMLElement {
       } else if (action === "edit-cancel") {
         this._editing = null;
         this._renderDetail();
+      } else if (action === "icon-upload") {
+        root.getElementById("icon-file")?.click();
+      } else if (action === "class-icon-reset") {
+        this._action({ type: "homecmdb/set_class_icon", ci_class: value, icon: null }).then(() => this._renderDetail());
       } else if (action === "edit-reset") {
         const input = root.querySelector(`form.edit-form [data-field="${value}"]`);
         if (input && input.tagName !== "SELECT") input.value = input.defaultValue;
@@ -2850,8 +2888,14 @@ class HomeCMDBPanel extends HTMLElement {
       }
     }
     let map;
+    let icons;
     try {
-      map = await loadMap();
+      [map, icons] = await Promise.all([loadMap(), loadIcons()]);
+      // Icons not bundled come from Home Assistant's icon set (once each).
+      await icons.prepareIcons([
+        ...Object.values(this._classIcons || {}),
+        ...this._cis.map((ci) => ci.icon).filter(Boolean),
+      ]);
     } catch (err) {
       status.textContent = this._t("map_failed", { error: errorText(err) });
       status.hidden = false;
@@ -2879,6 +2923,7 @@ class HomeCMDBPanel extends HTMLElement {
         focus: this._filters.focus ? this._selected : null,
         groupBy: MAP_GROUPS[this._filters.mapGroup] || null,
         groupLabel: (key) => this._groupLabel(this._filters.mapGroup, key),
+        iconOf: (ci) => icons.ciIconUrl(ci, this._classIcons),
       },
     );
     status.hidden = elements.length > 0;
@@ -3013,6 +3058,7 @@ class HomeCMDBPanel extends HTMLElement {
           : "";
       return `<label><span>${esc(this._t(label))}</span>${input}${reset}</label>`;
     });
+    rows.push(this._iconField(ci));
     // Added by hand: its fixed IP address can be changed or cleared here.
     if (ci.manual) {
       const ip = ci.sources.ip_addresses === "manual" ? ci.ip_addresses[0] || "" : "";
@@ -3030,6 +3076,66 @@ class HomeCMDBPanel extends HTMLElement {
     </form>`;
   }
 
+  // Map icon: an mdi name, a /local/ file or an uploaded picture, for this
+  // item or for every item of its class.
+  _iconField(ci) {
+    const own = ci.icon || "";
+    const classIcon = this._classIcons?.[ci.ci_class] || "";
+    const shown = own || classIcon;
+    const auto = iconsModule ? iconsModule.guessIcon(ci) : "mdi:help-circle-outline";
+    const classReset = classIcon
+      ? `<span class="sub">${esc(this._t("icon_class_set", { cls: this._className(ci.ci_class) }))}
+          <button type="button" class="link" data-action="class-icon-reset" data-value="${esc(ci.ci_class)}">${esc(this._t("icon_class_reset"))}</button></span>`
+      : "";
+    const reset =
+      ci.sources.icon === "manual"
+        ? `<button type="button" class="icon small" data-action="edit-reset" data-value="icon" title="${esc(this._t("reset_auto"))}">↺</button>`
+        : "";
+    return `<label><span>${esc(this._t("f_icon"))}</span>
+        <span class="icon-pick">
+          <span class="icon-preview">${this._iconPreview(shown || auto)}</span>
+          <input type="hidden" data-field="icon" value="${esc(own)}">
+          <input type="text" id="icon-text" autocomplete="off" value="${esc(own.startsWith("data:") ? "" : own)}"
+            placeholder="${esc(own.startsWith("data:") ? this._t("icon_uploaded") : shown || auto)}">
+          <input type="file" id="icon-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>
+          <button type="button" class="action secondary" data-action="icon-upload">${esc(this._t("icon_upload"))}</button>
+        </span>${reset}</label>
+      <label class="check"><input type="checkbox" id="icon-for-class">${esc(this._t("icon_for_class", { cls: this._className(ci.ci_class) }))}</label>
+      <p class="sub">${esc(this._t("icon_hint"))}</p>${classReset}`;
+  }
+
+  _iconPreview(icon) {
+    if (/^(data:image\/png;base64,|\/)/.test(icon)) return `<img src="${esc(icon)}" alt="">`;
+    return `<ha-icon icon="${esc(icon)}"></ha-icon>`;
+  }
+
+  _setIconValue(form, value, { uploaded = false } = {}) {
+    const hidden = form.querySelector('[data-field="icon"]');
+    const text = form.querySelector("#icon-text");
+    hidden.value = value;
+    if (uploaded) {
+      text.value = "";
+      text.placeholder = this._t("icon_uploaded");
+    }
+    const ci = this._byId.get(form.dataset.key);
+    const fallback = (ci && (this._classIcons?.[ci.ci_class] || iconsModule?.guessIcon(ci))) || "";
+    form.querySelector(".icon-preview").innerHTML = this._iconPreview(value || fallback);
+  }
+
+  async _onIconFile(input) {
+    const form = input.closest("form.edit-form");
+    const file = input.files?.[0];
+    if (!form || !file) return;
+    try {
+      const icons = await loadIcons();
+      this._setIconValue(form, await icons.shrinkImage(file), { uploaded: true });
+    } catch (err) {
+      const notice = this.shadowRoot.getElementById("notice");
+      notice.textContent = this._t("icon_bad_file");
+      notice.hidden = false;
+    }
+  }
+
   async _onEditSubmit(ev) {
     const form = ev.target.closest("form.edit-form");
     if (!form) return false;
@@ -3042,6 +3148,22 @@ class HomeCMDBPanel extends HTMLElement {
       const value = el.value.trim();
       const orig = el.dataset.orig ?? String(ci[key] ?? "");
       if (value !== orig) values[key] = value || null;
+    }
+    // "For every item of this class": the icon goes to the class instead.
+    if (form.querySelector("#icon-for-class")?.checked) {
+      const icon = form.querySelector('[data-field="icon"]').value.trim();
+      delete values.icon;
+      if (icon) {
+        const ok = await this._action({ type: "homecmdb/set_class_icon", ci_class: ci.ci_class, icon });
+        if (ok === null) return true;
+        if (ci.icon) values.icon = null; // the class icon shows on this item too
+      }
+    }
+    if (values.icon && !(iconsModule?.validIcon(values.icon) ?? true)) {
+      const notice = this.shadowRoot.getElementById("notice");
+      notice.textContent = this._t("icon_invalid");
+      notice.hidden = false;
+      return true;
     }
     if (Object.keys(values).length) {
       const ok = await this._action({ type: "homecmdb/set_overrides", ci_id: ci.ci_id, values });
@@ -4310,6 +4432,12 @@ const STYLE = `
   .edit-form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
   .edit-form label { display: grid; grid-template-columns: 140px 1fr auto; gap: 8px; align-items: center; }
   .edit-form input, .edit-form select { font: inherit; padding: 4px 6px; min-width: 0; }
+  .edit-form label.check { display: flex; gap: 6px; margin-left: 148px; }
+  .edit-form .icon-pick { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .edit-form .icon-pick input[type="text"] { flex: 1; }
+  .icon-preview { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--secondary-background-color, #eee); }
+  .icon-preview img { width: 24px; height: 24px; object-fit: contain; }
+  .icon-preview ha-icon { --mdc-icon-size: 20px; }
   .ignore-form { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; max-width: 420px; }
   .ignore-form input[type="text"], .ignore-form select { font: inherit; padding: 4px 6px; }
   .buttons { display: flex; gap: 12px; margin-top: 4px; }

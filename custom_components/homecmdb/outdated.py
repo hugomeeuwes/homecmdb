@@ -39,6 +39,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SOURCE_MANUAL
 from .models import ConfigurationItem
+from .vendor_firmware import cache_key, pending_update, source_for
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +52,8 @@ TIMEOUT = aiohttp.ClientTimeout(total=20)
 EOL_API = "https://endoflife.date/api/v1"
 SOURCE_EOL = "endoflife.date"
 UPDATE_SOURCE = "image"
+FIRMWARE_SOURCE = "vendor_firmware"
+FIRMWARE_PAUSE = 2  # seconds between download pages, to be polite
 
 DOCKER_HUB = "registry-1.docker.io"
 MANIFEST_TYPES = (
@@ -290,13 +293,20 @@ class OutdatedChecker:
     """Runs both checks daily and applies the results on every rebuild."""
 
     def __init__(
-        self, hass: HomeAssistant, inventory: Any, *, images: bool, eol: bool
+        self,
+        hass: HomeAssistant,
+        inventory: Any,
+        *,
+        images: bool,
+        eol: bool,
+        firmware: bool = False,
     ) -> None:
         """Initialise."""
         self.hass = hass
         self.inventory = inventory
         self.images_enabled = images
         self.eol_enabled = eol
+        self.firmware_enabled = firmware
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         # "<registry>/<repo>:<tag>|<platform>" -> {"tag_digest", "digests", "at"}
         self.images: dict[str, dict[str, Any]] = {}
@@ -304,6 +314,8 @@ class OutdatedChecker:
         self.products_at: str | None = None
         # product -> {"releases": [...], "at"}
         self.releases: dict[str, dict[str, Any]] = {}
+        # "<source>:<page key>" -> {"latest", "title", "url", "at"} or {"error"}
+        self.firmware: dict[str, dict[str, Any]] = {}
         self.last_run: str | None = None
         self.running = False
         self._unsubs: list[Callable[[], None]] = []
@@ -317,6 +329,7 @@ class OutdatedChecker:
         self.products = data.get("products", [])
         self.products_at = data.get("products_at")
         self.releases = data.get("releases", {})
+        self.firmware = data.get("firmware", {})
         self.last_run = data.get("last_run")
         self._unsubs.append(async_call_later(self.hass, START_DELAY, self._on_timer))
         self._unsubs.append(
@@ -351,6 +364,7 @@ class OutdatedChecker:
                 "products": self.products,
                 "products_at": self.products_at,
                 "releases": self.releases,
+                "firmware": self.firmware,
                 "last_run": self.last_run,
             },
             5,
@@ -364,6 +378,8 @@ class OutdatedChecker:
                 await self._check_images()
             if self.eol_enabled:
                 await self._check_support()
+            if self.firmware_enabled:
+                await self._check_firmware()
         finally:
             self.running = False
         self.last_run = dt_util.utcnow().isoformat()
@@ -503,6 +519,49 @@ class OutdatedChecker:
                 return support_info(product, release)
         return None
 
+    # Firmware at the manufacturer -------------------------------------------
+
+    async def _check_firmware(self) -> None:
+        wanted = {}
+        for ci in self.inventory.cis.values():
+            if (found := source_for(ci)) is not None:
+                wanted[cache_key(*found)] = found
+        for key in [k for k in self.firmware if k not in wanted]:
+            del self.firmware[key]
+        now = dt_util.utcnow().isoformat()
+        for number, (key, (source, page_key)) in enumerate(sorted(wanted.items())):
+            if number:
+                await asyncio.sleep(FIRMWARE_PAUSE)
+            url = source.page_url(page_key)
+            try:
+                async with self.session.get(url, timeout=TIMEOUT) as resp:
+                    if resp.status != 200:
+                        self.firmware[key] = {"error": f"http_{resp.status}", "at": now}
+                        continue
+                    page = await resp.text(errors="replace")
+            except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+                _LOGGER.debug("Firmware page %s failed: %s", url, err)
+                continue
+            release = source.latest(page_key, page)
+            self.firmware[key] = (
+                {
+                    "latest": release.version,
+                    "title": release.title,
+                    "url": url,
+                    "at": now,
+                }
+                if release
+                else {"error": "not_listed", "url": url, "at": now}
+            )
+
+    def firmware_status(self, ci: ConfigurationItem) -> dict[str, Any] | None:
+        """Pending update from the manufacturer's page, if newer."""
+        found = source_for(ci)
+        if found is None:
+            return None
+        result = self.firmware.get(cache_key(*found))
+        return pending_update(ci, *found, result) if result else None
+
     # Applied on every rebuild ---------------------------------------------
 
     @callback
@@ -523,6 +582,12 @@ class OutdatedChecker:
                             "latest": str(status["latest"])[:19],
                         }
                     )
+            if self.firmware_enabled:
+                ci.pending_updates = [
+                    u for u in ci.pending_updates if u.get("source") != FIRMWARE_SOURCE
+                ]
+                if update := self.firmware_status(ci):
+                    ci.pending_updates.append(update)
             if not self.eol_enabled:
                 continue
             info = self.support_status(ci)
@@ -541,6 +606,7 @@ class OutdatedChecker:
         return {
             "images": self.images_enabled,
             "eol": self.eol_enabled,
+            "firmware": self.firmware_enabled,
             "running": self.running,
             "last_run": self.last_run,
         }

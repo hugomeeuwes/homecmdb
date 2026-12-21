@@ -148,6 +148,9 @@ class ConfigurationItem:
     warranty_until: str | None = None  # YYYY-MM-DD
     end_of_life: str | None = None  # YYYY-MM-DD (expected end of life / support)
     manual_url: str | None = None
+    # Map icon chosen by hand: "mdi:<name>", "/local/..." or a small PNG
+    # (data URL). Empty = the class icon or one guessed from the device.
+    icon: str | None = None
     manual_file: str | None = None  # uploaded file, see manuals.py
     invoice_file: str | None = None  # uploaded file, see manuals.py
     notes: str | None = None
