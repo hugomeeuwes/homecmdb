@@ -21,6 +21,7 @@ from .const import (
     CONF_CERTS_ENABLED,
     CONF_CVE_ENABLED,
     CONF_EOL_ENABLED,
+    CONF_FIRMWARE_LOOKUP_ENABLED,
     CONF_IMAGE_UPDATES_ENABLED,
     CONF_MESH_ENABLED,
     CONF_NVD_API_KEY,
@@ -47,9 +48,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
     manager = InventoryManager(hass, entry)
     images = bool(entry.options.get(CONF_IMAGE_UPDATES_ENABLED))
     eol = bool(entry.options.get(CONF_EOL_ENABLED))
-    if images or eol:
+    firmware = bool(entry.options.get(CONF_FIRMWARE_LOOKUP_ENABLED))
+    if images or eol or firmware:
         # Before the first rebuild, so cached results show right away.
-        manager.outdated = OutdatedChecker(hass, manager, images=images, eol=eol)
+        manager.outdated = OutdatedChecker(
+            hass, manager, images=images, eol=eol, firmware=firmware
+        )
         await manager.outdated.async_setup()
     await manager.async_setup()
     entry.runtime_data = manager

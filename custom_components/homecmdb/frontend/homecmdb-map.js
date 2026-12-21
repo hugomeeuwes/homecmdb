@@ -85,7 +85,7 @@ export class NetworkMap {
   // groupBy(ci) -> key or null: put the items in columns side by side (e.g.
   // per transport); items without a key join the column of most of their
   // children. groupLabel(key) names a column.
-  static graph(visible, byId, allRelations, severityOf, { isolated, layers, focus, groupBy, groupLabel }) {
+  static graph(visible, byId, allRelations, severityOf, { isolated, layers, focus, groupBy, groupLabel, iconOf }) {
     const relations = allRelations.filter((r) => layers.has(layerOf(r)));
     const children = new Map();
     // What an item needs: its parents, and (with that layer on) what it
@@ -146,18 +146,27 @@ export class NetworkMap {
       const severity = severityOf(id);
       const label = ci.name.length > 28 ? `${ci.name.slice(0, 26)}…` : ci.name;
       const group = groups?.get(id);
+      // Icon in the node: a bit larger, so it is recognisable.
+      const icon = iconOf ? iconOf(ci) : null;
+      const picture = Boolean(icon) && !icon.startsWith("data:image/svg");
       elements.push({
         group: "nodes",
         data: {
           id,
           label,
-          color: style.color,
+          color: picture ? "#ffffff" : style.color,
           shape: style.shape,
-          size: style.size,
+          size: icon ? Math.max(style.size + 8, 24) : style.size,
+          icon: icon || undefined,
           group,
           parent: group ? `group:${group}` : undefined,
         },
-        classes: [`st-${status}`, severity ? `sev-${severity}` : "", shown.has(id) ? "" : "context"]
+        classes: [
+          `st-${status}`,
+          severity ? `sev-${severity}` : "",
+          shown.has(id) ? "" : "context",
+          picture ? "picture" : "",
+        ]
           .filter(Boolean)
           .join(" "),
       });
@@ -521,6 +530,21 @@ export class NetworkMap {
             width: "data(size)",
             height: "data(size)",
           },
+        },
+        {
+          selector: "node[icon]",
+          style: {
+            "background-image": "data(icon)",
+            "background-fit": "none",
+            "background-width": "64%",
+            "background-height": "64%",
+            "background-clip": "none",
+          },
+        },
+        // An own picture fills the node, on white.
+        {
+          selector: "node.picture",
+          style: { "background-width": "86%", "background-height": "86%", "border-width": 1, "border-color": "#bdbdbd" },
         },
         {
           selector: "node",

@@ -64,6 +64,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_add_manual)
     websocket_api.async_register_command(hass, ws_remove_manual)
     websocket_api.async_register_command(hass, ws_set_overrides)
+    websocket_api.async_register_command(hass, ws_set_class_icon)
     websocket_api.async_register_command(hass, ws_add_relation)
     websocket_api.async_register_command(hass, ws_remove_relation)
     websocket_api.async_register_command(hass, ws_cve_status)
@@ -114,6 +115,7 @@ def ws_list_inventory(
                 {"ci_a": s.ci_a, "ci_b": s.ci_b, "reason": s.reason}
                 for s in manager.suggestions
             ],
+            "class_icons": manager.class_icons,
         },
     )
 
@@ -541,6 +543,27 @@ def ws_set_overrides(
         connection,
         msg,
         lambda m: m.async_set_overrides(msg["ci_id"], msg["values"]),
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_class_icon",
+        vol.Required("ci_class"): str,
+        vol.Required("icon"): vol.Any(str, None),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_set_class_icon(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Map icon for all CIs of a class; None or "" goes back to built-in."""
+    _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.async_set_class_icon(msg["ci_class"], msg["icon"]),
     )
 
 

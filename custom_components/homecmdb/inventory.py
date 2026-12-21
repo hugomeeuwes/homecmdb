@@ -200,9 +200,29 @@ OVERRIDABLE_FIELDS = frozenset(
         "serial_number",
         "area",
         "configuration_url",
+        "icon",
         *LIFECYCLE_FIELDS,
     }
 )
+
+_MDI = re.compile(r"^mdi:[a-z0-9]+(?:-[a-z0-9]+)*$")
+_DATA_PNG = re.compile(r"^data:image/png;base64,[A-Za-z0-9+/=]+$")
+_LOCAL = re.compile(r"^/(?:local|api/image/serve)/[A-Za-z0-9_\-./%]+$")
+ICON_MAX = 40000  # characters; the panel shrinks uploads to 64x64 PNG
+
+
+def validate_icon(value: Any) -> str | None:
+    """An icon is an mdi name, a /local/ path or a small PNG data URL."""
+    if value in (None, ""):
+        return None
+    value = str(value).strip()
+    if len(value) > ICON_MAX:
+        raise ValueError("Icon image too large")
+    if ".." in value or not (
+        _MDI.match(value) or _DATA_PNG.match(value) or _LOCAL.match(value)
+    ):
+        raise ValueError("Use mdi:<name>, a /local/ file or an uploaded image")
+    return value
 
 
 def validate_lifecycle(field: str, value: Any) -> Any:
@@ -473,6 +493,8 @@ class InventoryManager(ConnectionMergeMixin):
         self._splits = {pair(*p) for p in (stored or {}).get("splits", [])}
         # Relations added by hand: [from CI, type, to CI].
         self._manual_relations: list[list[str]] = (stored or {}).get("relations", [])
+        # Map icon per class, chosen by hand: {"network_device": "mdi:router"}.
+        self.class_icons: dict[str, str] = (stored or {}).get("class_icons", {})
         await self.changes.async_setup()
         self.async_rebuild()
         for event in (
@@ -622,6 +644,8 @@ class InventoryManager(ConnectionMergeMixin):
             if field == "ci_class" and value and value not in CI_CLASSES:
                 raise ValueError(f"Unknown class {value}")
         values = {f: validate_lifecycle(f, v) for f, v in values.items()}
+        if "icon" in values:
+            values["icon"] = validate_icon(values["icon"])
         for kind in DOC_KINDS:
             field = doc_field(kind)
             if field not in values:
@@ -646,6 +670,19 @@ class InventoryManager(ConnectionMergeMixin):
                 record.pop("overrides", None)
         self._dirty = True
         self.async_rebuild()
+
+    @callback
+    def async_set_class_icon(self, ci_class: str, icon: str | None) -> None:
+        """Map icon for every CI of a class (None = the built-in icons)."""
+        if ci_class not in CI_CLASSES:
+            raise ValueError(f"Unknown class {ci_class}")
+        icon = validate_icon(icon)
+        if icon:
+            self.class_icons[ci_class] = icon
+        else:
+            self.class_icons.pop(ci_class, None)
+        self._dirty = True
+        self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 
     def _set_manual_ip(self, ci_id: str, ip: str | None) -> None:
         """Change or clear the fixed IP address of an item added by hand."""
@@ -2822,6 +2859,7 @@ class InventoryManager(ConnectionMergeMixin):
             "links": sorted(self._links),
             "splits": sorted(self._splits),
             "relations": self._manual_relations,
+            "class_icons": self.class_icons,
         }
 
     async def async_flush(self) -> None:
