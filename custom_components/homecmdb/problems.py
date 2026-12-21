@@ -552,7 +552,8 @@ class ProblemManager:
         Items with only a private (random) MAC are bundled into one notice
         per device class: a phone or watch that changes its address now and
         then would otherwise be "new" again each time. Such items are
-        cleaned up sooner (see transient_days).
+        cleaned up sooner (see transient_days). Devices only seen on a WAN /
+        provider interface of the router are not part of the home network.
         """
         problems: list[Problem] = []
         bundles: dict[str, list[ConfigurationItem]] = {}
@@ -562,6 +563,7 @@ class ProblemManager:
                 ci.ha_device_id
                 or ci.first_seen > settled
                 or not ci.present_in_network
+                or ci.upstream  # provider equipment beyond the WAN
                 or ci.stale
                 or not (
                     ci.ci_class == CLASS_UNKNOWN

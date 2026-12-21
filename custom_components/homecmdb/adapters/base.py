@@ -53,6 +53,11 @@ class RouterInfo:
     # "ipv4", "ipv6", "gateway", "gateway_status" ("online"/"offline"/
     # "loss"/"delay"), "delay_ms", "loss_pct"}; None = cannot tell.
     wan: dict[str, Any] | None = None
+    # Router interfaces that face the internet or a provider network (any
+    # WAN, also a second one such as an IPTV VLAN), by name and/or id as
+    # the client rows report them. Devices seen only there are not part of
+    # the home network.
+    upstream_interfaces: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -73,6 +78,9 @@ class NetworkClient:
     active_ips: list[str] | None = None
     # An interface of the router itself (e.g. a permanent ARP entry).
     own: bool = False
+    # Seen on an upstream (WAN / provider) interface of the router, e.g. a
+    # provider gateway: not a device of the home network.
+    upstream: bool = False
 
     def merge(
         self,
@@ -154,7 +162,20 @@ class RouterAdapter(ABC):
 
     async def async_get_snapshot(self) -> NetworkSnapshot:
         """Return router info and clients in one go."""
-        return NetworkSnapshot(
-            router=await self.async_get_router_info(),
-            clients=await self.async_get_clients(),
-        )
+        router = await self.async_get_router_info()
+        clients = await self.async_get_clients()
+        mark_upstream(router, clients)
+        return NetworkSnapshot(router=router, clients=clients)
+
+
+def mark_upstream(router: RouterInfo, clients: dict[str, NetworkClient]) -> None:
+    """Flag clients that sit on an upstream interface or are the WAN gateway."""
+    names = {n.strip().lower() for n in router.upstream_interfaces if n}
+    gateway = (router.wan or {}).get("gateway")
+    for client in clients.values():
+        if client.own:
+            continue
+        if (client.interface and client.interface.strip().lower() in names) or (
+            gateway and gateway in client.ips
+        ):
+            client.upstream = True

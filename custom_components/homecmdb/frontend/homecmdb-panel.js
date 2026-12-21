@@ -465,6 +465,8 @@ const TEXT = {
     and_more: "and {count} more",
     random_mac: "Random address",
     random_mac_title: "Private (random) MAC address: the device may change it. Cleaned up sooner once it is gone.",
+    upstream: "Provider network",
+    upstream_title: "Seen only on an internet (WAN) connection of the router, e.g. a provider's TV gateway: not part of the home network, so never reported as a new device.",
     last_seen_unknown: "Unknown",
     last_seen_via_network: "on the network",
     last_seen_via_home_assistant: "via Home Assistant",
@@ -1080,6 +1082,8 @@ const TEXT = {
     and_more: "en nog {count}",
     random_mac: "Willekeurig adres",
     random_mac_title: "Privé (willekeurig) MAC-adres: het apparaat kan het wisselen. Wordt sneller opgeruimd als het weg is.",
+    upstream: "Providernetwerk",
+    upstream_title: "Alleen gezien op een internetaansluiting (WAN) van de router, bv. de tv-gateway van de provider: hoort niet bij het thuisnetwerk en wordt nooit als nieuw apparaat gemeld.",
     last_seen_unknown: "Onbekend",
     last_seen_via_network: "op het netwerk",
     last_seen_via_home_assistant: "via Home Assistant",
@@ -4107,7 +4111,7 @@ class HomeCMDBPanel extends HTMLElement {
       <div class="detail-head">
         <div>
           <h2>${esc(ci.name)}</h2>
-          <div class="sub">${esc(this._className(ci.ci_class))}${ci.class_reason ? ` <span class="badge" title="${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))}">?</span>` : ""}${ci.stale ? ` <span class="badge" title="${esc(this._t("stale_title"))}">${esc(this._t("stale"))}</span>` : ""}${ci.transient ? ` <span class="badge" title="${esc(this._t("transient_title"))}">${esc(this._t("transient"))}</span>` : ""}${ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("previous_macs_note", { count: ci.previous_macs.length }))}">${esc(this._t("rotating_mac"))}</span>` : ""}${ci.random_mac && !ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("random_mac_title"))}">${esc(this._t("random_mac"))}</span>` : ""} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
+          <div class="sub">${esc(this._className(ci.ci_class))}${ci.class_reason ? ` <span class="badge" title="${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))}">?</span>` : ""}${ci.stale ? ` <span class="badge" title="${esc(this._t("stale_title"))}">${esc(this._t("stale"))}</span>` : ""}${ci.transient ? ` <span class="badge" title="${esc(this._t("transient_title"))}">${esc(this._t("transient"))}</span>` : ""}${ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("previous_macs_note", { count: ci.previous_macs.length }))}">${esc(this._t("rotating_mac"))}</span>` : ""}${ci.random_mac && !ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("random_mac_title"))}">${esc(this._t("random_mac"))}</span>` : ""}${ci.upstream ? ` <span class="badge" title="${esc(this._t("upstream_title"))}">${esc(this._t("upstream"))}</span>` : ""} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
         </div>
         <button class="icon" data-action="close" title="${esc(this._t("close"))}">✕</button>
       </div>

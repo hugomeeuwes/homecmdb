@@ -1955,7 +1955,11 @@ class InventoryManager(ConnectionMergeMixin):
         has_parent = {r.from_ci for r in self.relationships}
         for mac, client in clients.items():
             ci = self.cis[ci_by_mac[mac]]
+            first_sighting = not ci.present_in_network
             ci.present_in_network = True
+            # Upstream only while every sighting is upstream (a home device
+            # seen on the LAN and also via a second source stays home).
+            ci.upstream = client.upstream and (first_sighting or ci.upstream)
             for ip in client.ips:
                 if ip not in ci.ip_addresses:
                     ci.ip_addresses.append(ip)
