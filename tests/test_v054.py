@@ -256,3 +256,43 @@ async def test_update_summary_and_no_fake_update(hass: HomeAssistant) -> None:
     ]
     assert len(updates) == 1
     assert updates[0].details["release_summary"] == "2 package updates"
+
+
+def _issued(subject: str, issuer: str, *, aia: bool = False) -> bytes:
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.now(dt_util.UTC)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, subject)]))
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer)]))
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=30))
+    )
+    if aia:
+        builder = builder.add_extension(
+            x509.AuthorityInformationAccess(
+                [
+                    x509.AccessDescription(
+                        x509.oid.AuthorityInformationAccessOID.CA_ISSUERS,
+                        x509.UniformResourceIdentifier("http://ca.example/i.der"),
+                    )
+                ]
+            ),
+            critical=False,
+        )
+    return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+
+def test_public_ca_through_intermediate() -> None:
+    """A leaf from an intermediate of a public root is not a private CA."""
+    roots = frozenset({"CN=Public Root"})
+    leaf = _issued("ha.example", "Intermediate YE2")
+    intermediate = _issued("Intermediate YE2", "Public Root")
+    assert describe_certificate([leaf, intermediate], roots)["private_ca"] is False
+    # Only the leaf, but with the marks of a public CA: not called private.
+    info = describe_certificate(_issued("ha.example", "Unknown", aia=True), roots)
+    assert "private_ca" not in info
+    # A home-made CA (like Proxmox's) without those marks is private.
+    assert describe_certificate(leaf, roots)["private_ca"] is True
