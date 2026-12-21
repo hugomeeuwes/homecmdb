@@ -616,6 +616,7 @@ def ws_cve_status(
         vol.Required("type"): f"{DOMAIN}/cve/set_cpe",
         vol.Required("ci_id"): str,
         vol.Optional("cpe"): vol.Any(str, None),
+        vol.Optional("not_applicable", default=False): bool,
     }
 )
 @websocket_api.require_admin
@@ -627,7 +628,9 @@ def ws_cve_set_cpe(
     if (checker := _cve(hass, connection, msg)) is None:
         return
     try:
-        checker.async_set_cpe(msg["ci_id"], msg.get("cpe"))
+        checker.async_set_cpe(
+            msg["ci_id"], msg.get("cpe"), msg.get("not_applicable", False)
+        )
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_cpe", str(err))
         return

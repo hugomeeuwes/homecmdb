@@ -123,6 +123,10 @@ _VERSION_RE = re.compile(r"v?(\d[\w.\-+]*)", re.IGNORECASE)
 _CPE_ESCAPE = re.compile(r"[^a-z0-9_.\-]")
 
 
+#: Stored as the manual CPE of a CI the user marked "not applicable".
+NOT_APPLICABLE = "-"
+
+
 def normalize_version(firmware: str | None) -> str | None:
     """The version number in a firmware string ("V1.2.3 build 5" -> 1.2.3)."""
     if not firmware:
@@ -588,9 +592,17 @@ class CveChecker:
             "results": results[:50],
         }
 
-    def async_set_cpe(self, ci_id: str, cpe: str | None) -> None:
-        """Set (or clear) the CPE product of a CI by hand."""
-        if cpe:
+    def async_set_cpe(
+        self, ci_id: str, cpe: str | None, not_applicable: bool = False
+    ) -> None:
+        """Set (or clear) the CPE product of a CI by hand.
+
+        ``not_applicable`` marks a CI as having no product to check (a
+        generic or home-made device): no search, no CVEs, until cleared.
+        """
+        if not_applicable:
+            self._data["manual"][ci_id] = NOT_APPLICABLE
+        elif cpe:
             base = cpe_base(cpe)
             if base is None:
                 raise ValueError(f"Not a valid CPE 2.3 name: {cpe}")
@@ -651,6 +663,8 @@ class CveChecker:
         for ci in self._checkable():
             version = normalize_version(ci.firmware) or ALL_VERSIONS
             manual = self._data["manual"].get(ci.ci_id)
+            if manual == NOT_APPLICABLE:
+                continue
             if manual:
                 result[ci.ci_id] = (manual, version, "")
                 continue
@@ -700,12 +714,16 @@ class CveChecker:
 
         state: manual | auto | ambiguous (pick a candidate) | not_found |
         pending (not searched yet) | no_model (nothing to search with) |
-        not_applicable (no firmware and not on the network)."""
+        not_applicable (no firmware and not on the network) | excluded (the
+        user marked it as not applicable)."""
         found = self.findings()
         candidates = self._candidates()
         items: dict[str, Any] = {}
         for ci in self._checkable():
             ci_id = ci.ci_id
+            if self._data["manual"].get(ci_id) == NOT_APPLICABLE:
+                items[ci_id] = {"cpe": None, "source": "manual", "state": "excluded"}
+                continue
             if ci_id not in candidates:
                 state = "no_model" if self._applicable(ci) else "not_applicable"
                 items[ci_id] = {"cpe": None, "source": None, "state": state}

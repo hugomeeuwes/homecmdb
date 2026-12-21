@@ -71,6 +71,7 @@ async def test_random_macs_are_bundled_and_cleaned_up(
         )
     )
     problems = manager.problems
+    freezer.tick(timedelta(minutes=6))
     problems.async_evaluate()
     news = {k: p for k, p in problems.problems.items() if p.rule == "new_device"}
     bundle = news["new_device:random_mac:client"]
@@ -92,6 +93,7 @@ async def test_random_macs_are_bundled_and_cleaned_up(
             NetworkClient(mac="da:00:00:00:00:04", online=True, hostname="Watch"),
         )
     )
+    freezer.tick(timedelta(minutes=6))
     problems.async_evaluate()
     assert problems.problems[bundle.key].status == "open"
     assert len(problems.problems[bundle.key].ci_ids) == 3

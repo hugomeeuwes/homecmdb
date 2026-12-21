@@ -182,6 +182,8 @@ const TEXT = {
     col_expires: "Expires",
     col_issuer: "Issuer",
     cert_self_signed: "self-signed",
+    cert_private_ca: "own CA (not publicly trusted)",
+    update_packages: "Packages: {packages}",
     cert_left: "{days} days left",
     cert_expired: "expired",
     f_certificate: "Certificate",
@@ -596,6 +598,8 @@ const TEXT = {
     cve_none: "No product found yet.",
     cve_state_no_model: "Home Assistant knows no model for this device, so there is nothing to search with. Enter the product (CPE) by hand.",
     cve_state_not_applicable: "Not checked: this device has no firmware version in Home Assistant and is not on the network (for example a tracker tag or a battery sensor). Enter a product (CPE) by hand to check it anyway.",
+    cve_state_excluded: "Marked as not applicable: this device is not checked for vulnerabilities.",
+    cve_not_applicable: "Not applicable (do not check this device)",
     cve_state_pending: "Not searched yet. The search runs a few minutes after start and daily, or now with “Check now”.",
     cve_state_not_found: "The NVD product list has no product that fits this manufacturer and model.",
     cve_searched: "Searched for: {terms}",
@@ -784,6 +788,8 @@ const TEXT = {
     col_expires: "Verloopt",
     col_issuer: "Uitgever",
     cert_self_signed: "zelfondertekend",
+    cert_private_ca: "eigen CA (niet publiek vertrouwd)",
+    update_packages: "Pakketten: {packages}",
     cert_left: "nog {days} dagen",
     cert_expired: "verlopen",
     f_certificate: "Certificaat",
@@ -1198,6 +1204,8 @@ const TEXT = {
     cve_none: "Nog geen product gevonden.",
     cve_state_no_model: "Home Assistant kent geen model voor dit apparaat, dus er valt niets te zoeken. Vul het product (CPE) zelf in.",
     cve_state_not_applicable: "Niet gecontroleerd: dit apparaat heeft in Home Assistant geen firmwareversie en zit niet op het netwerk (bijvoorbeeld een tracker-tag of batterijsensor). Vul zelf een product (CPE) in om het toch te controleren.",
+    cve_state_excluded: "Gemarkeerd als niet van toepassing: dit apparaat wordt niet op kwetsbaarheden gecontroleerd.",
+    cve_not_applicable: "Niet van toepassing (dit apparaat niet controleren)",
     cve_state_pending: "Nog niet gezocht. Het zoeken loopt een paar minuten na de start en dagelijks, of nu met “Nu controleren”.",
     cve_state_not_found: "De productlijst van NVD heeft geen product dat bij deze fabrikant en dit model past.",
     cve_searched: "Gezocht op: {terms}",
@@ -1645,7 +1653,7 @@ class HomeCMDBPanel extends HTMLElement {
     const desc = LIFE_RULES.has(p.rule)
       ? `${this._t(descKey, { date: this._day(d.date) })} · ${this._lifeState(d.date, p.rule === "end_of_life")}`
       : p.rule === "certificate_expiring"
-      ? `${this._t(descKey, { host: `${d.host}:${d.port}`, date: this._day(d.date) })} · ${this._certState(d.days)}${d.self_signed ? ` · ${this._t("cert_self_signed")}` : ""}`
+      ? `${this._t(descKey, { host: `${d.host}:${d.port}`, date: this._day(d.date) })} · ${this._certState(d.days)}${d.self_signed ? ` · ${this._t("cert_self_signed")}` : d.private_ca ? ` · ${this._t("cert_private_ca")}` : ""}`
       : p.rule === "connect_suggestion" && d.target === "ha_integration"
       ? this._t(d.source === "discovered" ? "connect_ha_discovered" : "connect_ha_supported", {
           name: d.integration_name || d.integration || "",
@@ -1686,10 +1694,14 @@ class HomeCMDBPanel extends HTMLElement {
       : "";
     const rule = TEXT.en[`rule_${p.rule}`] ? this._t(`rule_${p.rule}`) : p.rule;
     const status = p.status === "open" ? "" : ` <span class="badge">${esc(this._t(`status_${p.status}`))}</span>`;
-    const release =
-      isUpdate && /^https?:\/\//.test(d.release_url || "")
-        ? `<a href="${esc(d.release_url)}" target="_blank" rel="noreferrer">${esc(this._t("release_notes"))}</a>`
+    const summary =
+      isUpdate && (d.release_summary || d.packages?.length)
+        ? `<div class="sub">${esc(d.release_summary || this._t("update_packages", { packages: d.packages.slice(0, 8).join(", ") + (d.packages.length > 8 ? ", …" : "") }))}</div>`
         : "";
+    const release =
+      (isUpdate && /^https?:\/\//.test(d.release_url || "")
+        ? `<a href="${esc(d.release_url)}" target="_blank" rel="noreferrer">${esc(this._t("release_notes"))}</a>`
+        : "") + summary;
     let setup = "";
     if (p.rule === "connect_suggestion" && p.details.how !== "integration") {
       setup = `<a href="/config/integrations/integration/homecmdb">${esc(this._t("connect_setup"))}</a>`;
@@ -2549,6 +2561,8 @@ class HomeCMDBPanel extends HTMLElement {
       } else if (action === "cve-set") {
         const cpe = (value || root.getElementById("cve-cpe")?.value || "").trim();
         if (cpe) this._action({ type: "homecmdb/cve/set_cpe", ci_id: this._selected, cpe });
+      } else if (action === "cve-na") {
+        this._action({ type: "homecmdb/cve/set_cpe", ci_id: this._selected, not_applicable: true });
       } else if (action === "cve-clear") {
         this._action({ type: "homecmdb/cve/set_cpe", ci_id: this._selected, cpe: null });
       } else if (action === "cve-check") {
@@ -3438,7 +3452,7 @@ class HomeCMDBPanel extends HTMLElement {
     if (!c) return null;
     if (c.managed === "cloud") return this._t("cert_cloud");
     if (!c.expires) return c.error || null;
-    return `${this._day(c.expires.slice(0, 10))} (${this._certState(c.days_left)})${c.self_signed ? `, ${this._t("cert_self_signed")}` : ""}`;
+    return `${this._day(c.expires.slice(0, 10))} (${this._certState(c.days_left)})${c.self_signed ? `, ${this._t("cert_self_signed")}` : c.private_ca ? `, ${this._t("cert_private_ca")}` : ""}`;
   }
 
   async _checkCerts() {
@@ -3578,7 +3592,7 @@ class HomeCMDBPanel extends HTMLElement {
           <td class="name">${esc(ci.name)}${c.subject ? `<div class="sub">${esc(c.subject)}</div>` : ""}</td>
           <td class="nowrap">${expires}</td>
           <td class="mono wide">${esc(`${c.host}:${c.port}`)}${c.expires && c.error ? `<div class="sub">${esc(c.error)}</div>` : ""}</td>
-          <td class="wide">${esc(c.issuer || "")}${c.self_signed ? `<div class="sub">${esc(this._t("cert_self_signed"))}</div>` : ""}</td>
+          <td class="wide">${esc(c.issuer || "")}${c.self_signed ? `<div class="sub">${esc(this._t("cert_self_signed"))}</div>` : c.private_ca ? `<div class="sub">${esc(this._t("cert_private_ca"))}</div>` : ""}</td>
         </tr>`;
       })
       .join("");
@@ -3786,7 +3800,10 @@ class HomeCMDBPanel extends HTMLElement {
       ? `<p class="sub">${esc(this._t(`cve_state_${item.state}`))}</p>`
       : "";
     const search = this._cveSearchBlock(ci, item);
-    if (!item) return `${head}<p class="sub">${esc(this._t("cve_none"))}</p>${search}${input}${status}`;
+    if (item?.state === "excluded")
+      return `${head}<p class="sub">${esc(this._t("cve_state_excluded"))}</p><button class="action secondary" data-action="cve-clear">${esc(this._t("cve_clear"))}</button>`;
+    const na = `<button class="link" data-action="cve-na">${esc(this._t("cve_not_applicable"))}</button>`;
+    if (!item) return `${head}<p class="sub">${esc(this._t("cve_none"))}</p>${search}${input}${na}${status}`;
     const product = item.cpe
       ? `<dl><dt>${esc(this._t("cve_product"))}</dt><dd>${esc(item.cpe)} <span class="sub">(${esc(this._t(item.source === "manual" ? "cve_manual" : "cve_auto"))})</span></dd></dl>`
       : item.state === "not_applicable"
@@ -3815,7 +3832,7 @@ class HomeCMDBPanel extends HTMLElement {
         ? `${note}<p>${esc(v ? this._t("cve_found", { count: item.count, version: v }) : this._t("cve_found_all", { count: item.count }))}</p><ul class="members">${items}</ul>`
         : `${note}<p class="sub">${esc(v ? this._t("cve_clean", { version: v }) : this._t("cve_clean_all"))}</p>`;
     }
-    return `${head}${product}${searched}${pick}${list}${search}${input}${status}`;
+    return `${head}${product}${searched}${pick}${list}${search}${input}${item.source === "manual" ? "" : na}${status}`;
   }
 
   // Search the NVD product list by hand: words or a CPE pattern.

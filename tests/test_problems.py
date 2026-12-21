@@ -135,6 +135,10 @@ async def test_new_device_only_after_baseline(
             NetworkClient(MAC_B, ["192.168.1.66"], vendor="Tuya", online=True),
         )
     )
+    # Not yet: it may still turn out to be a known device (grace period).
+    assert not problems.problems
+    freezer.tick(timedelta(minutes=6))
+    problems.async_evaluate()
     (problem,) = problems.problems.values()
     assert problem.rule == "new_device"
     assert problem.severity == "info"
