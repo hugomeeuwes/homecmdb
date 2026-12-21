@@ -132,14 +132,53 @@ def public_ca_names() -> frozenset[str]:
         return frozenset()
 
 
+def _private_ca(
+    cert: x509.Certificate, chain: list[bytes], public_cas: frozenset[str]
+) -> bool | None:
+    """Whether a CA of the owner's own (not a public one) issued ``cert``.
+
+    Public CAs sign with intermediates (Let's Encrypt's change now and
+    then), so the chain the server sent is followed: if any certificate in
+    it is issued by, or is, a trusted root, it is public. Without a usable
+    chain, a certificate with the marks of a public CA (Certificate
+    Transparency timestamps, issuer or revocation addresses) is not called
+    private either; None means unsure.
+    """
+    certs = [cert]
+    for der in chain:
+        try:
+            certs.append(x509.load_der_x509_certificate(der))
+        except ValueError:
+            continue
+    for item in certs:
+        if (
+            item.issuer.rfc4514_string() in public_cas
+            or item.subject.rfc4514_string() in public_cas
+        ):
+            return False
+    # Signs of a public CA: logged in Certificate Transparency (needed for
+    # browsers to trust it), or where to find the issuer or revocations.
+    public_signs = (
+        x509.PrecertificateSignedCertificateTimestamps,
+        x509.AuthorityInformationAccess,
+        x509.CRLDistributionPoints,
+    )
+    for ext in cert.extensions:
+        if isinstance(ext.value, public_signs):
+            return None
+    return True
+
+
 def describe_certificate(
-    der: bytes, public_cas: frozenset[str] | None = None
+    der: bytes | list[bytes], public_cas: frozenset[str] | None = None
 ) -> dict[str, Any]:
-    """Expiry, names and issuer of a DER certificate.
+    """Expiry, names and issuer of a DER certificate (or chain, leaf first).
 
     With ``public_cas`` (see public_ca_names), ``private_ca`` tells that a
     CA outside that list issued it: the device's or the owner's own CA.
     """
+    chain = list(der) if isinstance(der, list) else [der]
+    der = chain[0]
     cert = x509.load_der_x509_certificate(der)
 
     def common_name(name: x509.Name) -> str | None:
@@ -163,23 +202,27 @@ def describe_certificate(
         "fingerprint": hashlib.sha256(der).hexdigest(),
     }
     if public_cas and not self_signed:
-        result["private_ca"] = cert.issuer.rfc4514_string() not in public_cas
+        private = _private_ca(cert, chain[1:], public_cas)
+        if private is not None:
+            result["private_ca"] = private
     return result
 
 
-def read_certificate_file(path: str) -> bytes:
-    """The first certificate (DER) of a PEM file such as fullchain.pem."""
+def read_certificate_file(path: str) -> list[bytes]:
+    """The certificates (DER) of a PEM file such as fullchain.pem, leaf first."""
     with open(path, "rb") as file:
         data = file.read()
     try:
-        cert = x509.load_pem_x509_certificates(data)[0]
-    except (ValueError, IndexError) as err:
+        certs = x509.load_pem_x509_certificates(data)
+    except ValueError as err:
         raise ValueError(f"no certificate in {path}") from err
-    return cert.public_bytes(serialization.Encoding.DER)
+    if not certs:
+        raise ValueError(f"no certificate in {path}")
+    return [c.public_bytes(serialization.Encoding.DER) for c in certs]
 
 
-async def fetch_certificate(host: str, port: int) -> bytes:
-    """Connect without verifying and return the peer certificate (DER)."""
+async def fetch_certificate(host: str, port: int) -> list[bytes]:
+    """Connect without verifying; the chain the peer sent (DER), leaf first."""
     try:
         ipaddress.ip_address(host)
         server_hostname = None  # no SNI for IP addresses
@@ -193,7 +236,15 @@ async def fetch_certificate(host: str, port: int) -> bytes:
             server_hostname=server_hostname,
         )
     try:
-        der = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
+        ssl_object = writer.get_extra_info("ssl_object")
+        der = ssl_object.getpeercert(binary_form=True)
+        chain: list[bytes] = []
+        get_chain = getattr(ssl_object, "get_unverified_chain", None)  # 3.13+
+        if get_chain is not None:
+            try:
+                chain = [bytes(c) for c in get_chain() or []]
+            except (ValueError, TypeError):
+                chain = []
     finally:
         writer.close()
         try:
@@ -202,7 +253,7 @@ async def fetch_certificate(host: str, port: int) -> bytes:
             pass
     if not der:
         raise ValueError("no certificate")
-    return der
+    return [der, *(c for c in chain if c != der)]
 
 
 class CertChecker:
