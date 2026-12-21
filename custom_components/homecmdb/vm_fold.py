@@ -99,11 +99,20 @@ def fold_virtual_machines(
 
     folded: dict[str, list[str]] = {}
     for vm_id, system_id in into.items():
-        _absorb(cis[system_id], cis.pop(vm_id))
+        absorb(cis[system_id], cis.pop(vm_id))
         folded.setdefault(system_id, []).append(vm_id)
 
-    # Point the VM's relations at the system; drop "system runs on VM" and
-    # relations that now say the same thing twice.
+    return retarget(relationships, into), folded
+
+
+def retarget(
+    relationships: list[Relationship], into: dict[str, str]
+) -> list[Relationship]:
+    """Point the relations of folded items at the item they became part of.
+
+    Drops relations between the two ("system runs on VM") and relations that
+    now say the same thing twice.
+    """
     existing = {
         (r.from_ci, r.type, r.to_ci)
         for r in relationships
@@ -119,10 +128,12 @@ def fold_virtual_machines(
                 continue
             existing.add((a, rel.type, b))
         result.append(Relationship(a, b, rel.type, rel.source))
-    return result, folded
+    return result
 
 
-def _absorb(system: ConfigurationItem, vm: ConfigurationItem) -> None:
+def absorb(
+    system: ConfigurationItem, vm: ConfigurationItem, match: str = MATCH_VM
+) -> None:
     """Give ``system`` what only the VM knows."""
     if not system.members:
         system.members.append(
@@ -143,12 +154,13 @@ def _absorb(system: ConfigurationItem, vm: ConfigurationItem) -> None:
             integrations=list(vm.integrations),
             manufacturer=vm.manufacturer,
             model=vm.model,
-            match=[MATCH_VM],
+            match=[match],
         )
     )
     system.members.extend(m for m in vm.members if m.record_id != vm.ci_id)
     if (
-        system.ci_class in VAGUE_CLASSES
+        match == MATCH_VM
+        and system.ci_class in VAGUE_CLASSES
         and system.sources.get("ci_class") != SOURCE_MANUAL
     ):
         system.ci_class = CLASS_VIRTUAL_MACHINE
