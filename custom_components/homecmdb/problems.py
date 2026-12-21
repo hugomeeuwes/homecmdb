@@ -185,6 +185,10 @@ SCOPE_VERSION = "version"  # until a newer version is offered (updates only)
 OFFLINE_SKIP_CLASSES = frozenset({CLASS_CLIENT, CLASS_UNKNOWN})
 #: Learned outages: only these count, and the grace is this factor longer.
 LEARN_MIN = timedelta(minutes=5)
+#: A network-only item must exist this long before it is "new": right after
+#: a restart the router can report a device before its own integration has
+#: loaded, and the item is folded into that device a minute later.
+NEW_DEVICE_GRACE = timedelta(minutes=5)
 LEARN_MAX = timedelta(hours=24)
 LEARN_FACTOR = 1.5
 LEARN_SAMPLES = 5
@@ -360,6 +364,19 @@ class ProblemManager:
                 problem.details["services"] = services
             problem.priority = prioritise(problem, cis, dependents)
 
+        # Ended ignores first, so a problem that came back (or got a new
+        # member) opens in this same round.
+        # Ignoring once lasts until the problem has gone away. Ignoring an
+        # update lasts until another version is offered (an update entity
+        # that is briefly unavailable, e.g. at startup, does not end it).
+        gone = {
+            key for key, ack in self._acks.items() if _ack_ended(ack, found.get(key))
+        }
+        for key in gone:
+            del self._acks[key]
+        if gone:
+            self._save()
+
         self._drop_expired_exceptions(now)
         self._drop_expired_maintenance(now)
         windows = [w for w in self.maintenance if window_active(w, now)]
@@ -380,17 +397,6 @@ class ProblemManager:
                 problem.reason = next(
                     (w.get("name") for w in windows if w.get("name")), None
                 )
-
-        # Ignoring once lasts until the problem has gone away. Ignoring an
-        # update lasts until another version is offered (an update entity
-        # that is briefly unavailable, e.g. at startup, does not end it).
-        gone = {
-            key for key, ack in self._acks.items() if _ack_ended(ack, found.get(key))
-        }
-        for key in gone:
-            del self._acks[key]
-        if gone:
-            self._save()
 
         for key, problem in found.items():
             if (
@@ -550,9 +556,11 @@ class ProblemManager:
         """
         problems: list[Problem] = []
         bundles: dict[str, list[ConfigurationItem]] = {}
+        settled = (dt_util.utcnow() - NEW_DEVICE_GRACE).isoformat()
         for ci in cis.values():
             if (
                 ci.ha_device_id
+                or ci.first_seen > settled
                 or not ci.present_in_network
                 or ci.stale
                 or not (
@@ -677,6 +685,11 @@ class ProblemManager:
             if entry is None or entry.device_id not in ci_by_device:
                 continue
             attrs = state.attributes
+            installed = attrs.get("installed_version")
+            latest = attrs.get("latest_version")
+            if installed and latest and str(installed).strip() == str(latest).strip():
+                continue  # "on" without a newer version: nothing to install
+            summary = attrs.get("release_summary")
             problems.append(
                 Problem(
                     key=f"{RULE_UPDATE}:{state.entity_id}",
@@ -690,6 +703,9 @@ class ProblemManager:
                         "installed_version": attrs.get("installed_version"),
                         "latest_version": attrs.get("latest_version"),
                         "release_url": attrs.get("release_url"),
+                        # What the update is, in the integration's words: a
+                        # version such as "9.3.1-p2-d0" says little by itself.
+                        "release_summary": str(summary)[:300] if summary else None,
                     },
                 )
             )
@@ -984,28 +1000,34 @@ class ProblemManager:
         return problems
 
     def _check_certificates(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
-        """TLS certificates that expire soon or have expired."""
+        """TLS certificates that expire soon or have expired.
+
+        The same certificate (same fingerprint) on several CIs, such as a
+        device reachable by IP and by name, is one problem.
+        """
         checker = getattr(self.inventory, "certs", None)
         if checker is None:
             return []
-        problems: list[Problem] = []
-        for ci_id, result in checker.results.items():
+        groups: dict[str, list[tuple[str, dict[str, Any], int]]] = {}
+        for ci_id, result in sorted(checker.results.items()):
             days = checker.days_left(ci_id)
             if ci_id not in cis or days is None or days > self.cert_days:
                 continue
+            ident = result.get("fingerprint") or f"{result['host']}:{result['port']}"
+            groups.setdefault(ident, []).append((ci_id, result, days))
+        problems: list[Problem] = []
+        for members in groups.values():
+            ci_id, result, days = members[0]
             expired = days < 0
             expires = datetime.fromisoformat(result["expires"])
-            severity = (
-                SEVERITY_ERROR
-                if expired and not result.get("self_signed")
-                else SEVERITY_WARNING
-            )
+            own_ca = bool(result.get("self_signed") or result.get("private_ca"))
+            severity = SEVERITY_ERROR if expired and not own_ca else SEVERITY_WARNING
             problems.append(
                 Problem(
                     key=f"{RULE_CERTIFICATE}:{ci_id}",
                     rule=RULE_CERTIFICATE,
                     severity=severity,
-                    ci_ids=[ci_id],
+                    ci_ids=[m[0] for m in members],
                     since=(expires - timedelta(days=self.cert_days)).isoformat(),
                     details={
                         "host": result["host"],
@@ -1013,7 +1035,9 @@ class ProblemManager:
                         "date": expires.date().isoformat(),
                         "days": days,
                         "self_signed": bool(result.get("self_signed")),
+                        "private_ca": bool(result.get("private_ca")),
                         "subject": result.get("subject"),
+                        "issuer": result.get("issuer"),
                     },
                 )
             )

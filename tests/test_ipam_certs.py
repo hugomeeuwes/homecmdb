@@ -2,6 +2,7 @@
 
 import ipaddress
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -173,8 +174,20 @@ async def test_certificate_rule(hass: HomeAssistant, hass_ws_client) -> None:
     assert result["error"] == "Connection refused"
     assert result["expires"]
 
+    # Expired, from a private CA (like Proxmox's own): still a warning ...
     certs["der"] = _certificate(-3, self_signed=False)
     await checker.async_check()
+    await hass.async_block_till_done()
+    problem = manager.problems.problems[f"certificate_expiring:{ci.ci_id}"]
+    assert problem.severity == "warning"
+    assert problem.details["private_ca"] and not problem.details["self_signed"]
+
+    # ... from a public CA: an error.
+    with patch(
+        "custom_components.homecmdb.certs.public_ca_names",
+        return_value=frozenset({"CN=Home CA"}),
+    ):
+        await checker.async_check()
     await hass.async_block_till_done()
     problem = manager.problems.problems[f"certificate_expiring:{ci.ci_id}"]
     assert problem.severity == "error"

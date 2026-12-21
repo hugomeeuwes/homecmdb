@@ -710,11 +710,14 @@ class InventoryManager(ConnectionMergeMixin):
                 self._dirty = True
                 ci_by_device[device.id] = ci_id
             record = self._records[ci_id]
-            for kind, address in device.connections:
-                if kind == dr.CONNECTION_NETWORK_MAC:
-                    net_ci_id = ci_by_net_mac.pop(address.lower(), None)
-                    if net_ci_id is not None:
-                        self._absorb_record(record, self._records.pop(net_ci_id))
+            extra_macs = _extra_device_macs(device, record)
+            for address in [
+                *(a for k, a in device.connections if k == dr.CONNECTION_NETWORK_MAC),
+                *extra_macs,
+            ]:
+                net_ci_id = ci_by_net_mac.pop(address.lower(), None)
+                if net_ci_id is not None and net_ci_id != ci_id:
+                    self._absorb_record(record, self._records.pop(net_ci_id))
 
             entities = er.async_entries_for_device(ent_reg, device.id)
             area = area_reg.async_get_area(device.area_id) if device.area_id else None
@@ -727,6 +730,7 @@ class InventoryManager(ConnectionMergeMixin):
                 Interface(_CONNECTION_KINDS.get(kind, kind), address)
                 for kind, address in sorted(device.connections)
             ]
+            interfaces += [Interface("mac", mac) for mac in extra_macs]
             service = device.entry_type is dr.DeviceEntryType.SERVICE or any(
                 d == "hassio" for d, _ in device.identifiers
             )
@@ -858,7 +862,7 @@ class InventoryManager(ConnectionMergeMixin):
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 
     def _ha_last_seen(self) -> None:
-        """"Last seen" for every CI with Home Assistant devices.
+        """ "Last seen" for every CI with Home Assistant devices.
 
         The newest moment one of its entities reported (``last_reported``,
         also when the value stayed the same) while not unavailable; when all
@@ -1113,7 +1117,7 @@ class InventoryManager(ConnectionMergeMixin):
             "ci_class": None,  # below
             "manufacturer": pick(lambda p: p.device.manufacturer),
             "model": pick(lambda p: p.device.model),
-            "firmware": pick(lambda p: p.device.sw_version),
+            "firmware": pick(_firmware),
             "hardware_version": pick(lambda p: p.device.hw_version),
             "serial_number": pick(lambda p: p.device.serial_number),
             "area": pick(lambda p: p.area),
@@ -1769,6 +1773,14 @@ class InventoryManager(ConnectionMergeMixin):
                     continue
                 ci_by_mac[mac] = ap_ci_id
                 self.cis[ap_ci_id].interfaces.append(Interface("mac", mac))
+                # Remember it, so the access point keeps its MAC right after a
+                # restart, before the mesh system has reported again (else
+                # the router's view of it looked like a new device each time).
+                if (ap_record := self._records.get(ap_ci_id)) is not None:
+                    learned = ap_record.setdefault("learned_macs", [])
+                    if mac not in learned:
+                        learned.append(mac)
+                        self._dirty = True
                 # The router saw this access point under the same MAC: fold
                 # that network-only item into it (exact MAC only, so several
                 # access points of the same model stay apart).
@@ -2826,3 +2838,46 @@ def _near_mac(a: str, b: str) -> bool:
         return 0 < abs(int(a[-2:], 16) - int(b[-2:], 16)) <= NEAR_MAC_DISTANCE
     except ValueError:
         return False
+
+
+#: Integrations that put the device's protocol version ("3.3") in the
+#: software version field. It is not firmware and misled the CVE check.
+_PROTOCOL_VERSION_DOMAINS = frozenset({"tuya", "localtuya", "tuya_local"})
+_PROTOCOL_VERSION = re.compile(r"^v?\d\.\d$", re.IGNORECASE)
+
+
+def _firmware(part: _Part) -> str | None:
+    """The firmware of a HA device, without protocol versions posing as one."""
+    version = part.device.sw_version
+    if (
+        version
+        and _PROTOCOL_VERSION.match(str(version).strip())
+        and _PROTOCOL_VERSION_DOMAINS & set(part.domains)
+    ):
+        return None
+    return version
+
+
+_STRICT_MAC = re.compile(r"^(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.IGNORECASE)
+
+
+def _extra_device_macs(device: dr.DeviceEntry, record: dict[str, Any]) -> list[str]:
+    """MACs of a HA device that are not in its connections.
+
+    Some integrations (mesh Wi-Fi among them) identify a device by its MAC
+    without listing it as a connection; access point MACs learnt from the
+    mesh system are kept in the record. Only values written as a full MAC
+    (aa:bb:cc:dd:ee:ff or with dashes) count.
+    """
+    known = {a.lower() for k, a in device.connections if k == dr.CONNECTION_NETWORK_MAC}
+    found: list[str] = []
+    for value in [
+        *(str(v) for _, v in sorted(device.identifiers)),
+        *record.get("learned_macs", []),
+    ]:
+        if not _STRICT_MAC.match(value.strip()):
+            continue
+        mac = value.strip().lower().replace("-", ":")
+        if mac not in known and mac not in found:
+            found.append(mac)
+    return found

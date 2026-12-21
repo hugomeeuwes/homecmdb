@@ -6,7 +6,11 @@ HomeCMDB logs in on over https and Home Assistant's own certificate (its
 certificate file, or its external https URL), connects once a day (and on
 request), reads the certificate without trusting it and remembers when it
 expires. Home devices mostly use self-signed certificates, so the chain is
-not judged; only the expiry date and whether it is self-signed.
+not judged; only the expiry date, whether it is self-signed and whether a
+private CA (such as Proxmox's own cluster CA) issued it rather than a public
+one. One address is checked once: devices that only link to another
+device's web interface (a hypervisor's VMs and storages) do not get its
+certificate too.
 
 Only devices in the CMDB are contacted, never the internet: a web address
 an integration gives that points to the internet (a cloud device's app or
@@ -19,14 +23,18 @@ results are rebuilt after a restart.
 from __future__ import annotations
 
 import asyncio
+import functools
+import hashlib
 import ipaddress
 import logging
+import warnings
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import NameOID
 from homeassistant.core import HomeAssistant, callback
@@ -87,8 +95,51 @@ def local_host(host: str) -> bool | None:
     return None
 
 
-def describe_certificate(der: bytes) -> dict[str, Any]:
-    """Expiry, names and issuer of a DER certificate."""
+def _is_self_signed(cert: x509.Certificate) -> bool:
+    """Issued by itself: same name as issuer and subject, or signed by its key.
+
+    Names are compared as encoded bytes and as text, because some devices
+    write the same name with other string types in the two fields.
+    """
+    try:
+        if cert.issuer.public_bytes() == cert.subject.public_bytes():
+            return True
+    except (ValueError, TypeError):
+        pass
+    if cert.issuer.rfc4514_string() == cert.subject.rfc4514_string():
+        return True
+    try:
+        cert.verify_directly_issued_by(cert)
+    except (ValueError, TypeError, InvalidSignature, AttributeError):
+        return False
+    return True
+
+
+@functools.cache
+def public_ca_names() -> frozenset[str]:
+    """Subjects of the public CAs the system trusts (blocking: file read)."""
+    try:
+        import certifi
+
+        with open(certifi.where(), "rb") as file:
+            pem = file.read()
+        with warnings.catch_warnings():
+            # Some old roots have a serial number newer rules disallow.
+            warnings.simplefilter("ignore")
+            cas = x509.load_pem_x509_certificates(pem)
+        return frozenset(ca.subject.rfc4514_string() for ca in cas)
+    except (ImportError, OSError, ValueError):
+        return frozenset()
+
+
+def describe_certificate(
+    der: bytes, public_cas: frozenset[str] | None = None
+) -> dict[str, Any]:
+    """Expiry, names and issuer of a DER certificate.
+
+    With ``public_cas`` (see public_ca_names), ``private_ca`` tells that a
+    CA outside that list issued it: the device's or the owner's own CA.
+    """
     cert = x509.load_der_x509_certificate(der)
 
     def common_name(name: x509.Name) -> str | None:
@@ -101,14 +152,19 @@ def describe_certificate(der: bytes) -> dict[str, Any]:
         names += [str(v) for v in san.value.get_values_for_type(x509.IPAddress)]
     except x509.ExtensionNotFound:
         names = []
-    return {
+    self_signed = _is_self_signed(cert)
+    result: dict[str, Any] = {
         "subject": common_name(cert.subject),
         "issuer": common_name(cert.issuer),
-        "self_signed": cert.issuer == cert.subject,
+        "self_signed": self_signed,
         "not_before": cert.not_valid_before_utc.isoformat(),
         "expires": cert.not_valid_after_utc.isoformat(),
         "names": names[:10],
+        "fingerprint": hashlib.sha256(der).hexdigest(),
     }
+    if public_cas and not self_signed:
+        result["private_ca"] = cert.issuer.rfc4514_string() not in public_cas
+    return result
 
 
 def read_certificate_file(path: str) -> bytes:
@@ -214,8 +270,7 @@ class CertChecker:
             if (target := https_target(ci.configuration_url)) is not None:
                 found[ci.ci_id] = target
                 if (
-                    getattr(ci, "sources", {}).get("configuration_url")
-                    != SOURCE_MANUAL
+                    getattr(ci, "sources", {}).get("configuration_url") != SOURCE_MANUAL
                     and not local_host(target[0])
                     and target[0].lower() not in known_hosts
                 ):
@@ -237,7 +292,49 @@ class CertChecker:
             if (target := https_target(url)) is not None:
                 found[ci_id] = target
                 self._maybe_cloud.discard(ci_id)
-        return found
+        return self._one_per_address(found)
+
+    def _one_per_address(
+        self, found: dict[str, tuple[str, int]]
+    ) -> dict[str, tuple[str, int]]:
+        """Keep one CI per host:port: the one the address belongs to.
+
+        Integrations often give every device of a system the web address of
+        the system itself (a hypervisor's VMs, storages and network cards),
+        so its certificate would be listed once per child. Kept is the CI
+        with that IP or host name, else the one the others hang from, else
+        the oldest.
+        """
+        by_target: dict[tuple[str, int], list[str]] = {}
+        for ci_id, target in found.items():
+            by_target.setdefault((target[0].lower(), target[1]), []).append(ci_id)
+        cis = self.inventory.cis
+        parents: dict[str, set[str]] = {}
+        for rel in getattr(self.inventory, "relationships", None) or []:
+            parents.setdefault(rel.from_ci, set()).add(rel.to_ci)
+        result: dict[str, tuple[str, int]] = {}
+        for (host, _port), ci_ids in by_target.items():
+            if len(ci_ids) > 1:
+                owners = [
+                    c
+                    for c in ci_ids
+                    if (ci := cis.get(c)) is not None
+                    and (
+                        host in getattr(ci, "ip_addresses", [])
+                        or (getattr(ci, "hostname", None) or "").lower() == host
+                    )
+                ]
+                group = set(ci_ids)
+                roots = [c for c in ci_ids if not (parents.get(c, set()) & group)]
+                pool = owners or roots or ci_ids
+                ci_ids = [
+                    min(
+                        pool,
+                        key=lambda c: (getattr(cis.get(c), "first_seen", "") or "", c),
+                    )
+                ]
+            result[ci_ids[0]] = found[ci_ids[0]]
+        return result
 
     def own_target(self) -> tuple[str, tuple[str, int], str | None] | None:
         """(CI id, (host, port), certificate file) of Home Assistant itself.
@@ -324,6 +421,7 @@ class CertChecker:
         files = {own[0]: own[2]} if own and own[2] and own[0] in targets else {}
         limit = asyncio.Semaphore(PARALLEL)
         results: dict[str, dict[str, Any]] = {}
+        public_cas = await self.hass.async_add_executor_job(public_ca_names)
 
         maybe_cloud = set(self._maybe_cloud)
         wan_ips = {
@@ -354,7 +452,7 @@ class CertChecker:
                         )
                     else:
                         der = await self.fetch(host, port)
-                    entry.update(describe_certificate(der))
+                    entry.update(describe_certificate(der, public_cas))
                 except (OSError, TimeoutError, ValueError) as err:
                     entry["error"] = str(err) or type(err).__name__
                     old = self.results.get(ci_id)

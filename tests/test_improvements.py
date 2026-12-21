@@ -199,6 +199,7 @@ async def test_problem_sensor_lists_problems(
     manager.async_set_network(
         _snapshot(NetworkClient(mac="00:11:22:00:00:09", online=True, hostname="x"))
     )
+    freezer.tick(timedelta(minutes=6))
     manager.problems.async_evaluate()
     sensor = next(
         e.entity_id
