@@ -225,6 +225,7 @@ class OPNsenseAdapter(RouterAdapter):
             name=data.get("name") or "OPNsense",
             update_available=update_available,
             wan=parse_wan(interfaces, gateways),
+            upstream_interfaces=upstream_interfaces(interfaces, gateways),
             manufacturer="Deciso",
             model="OPNsense",
             firmware=firmware,
@@ -378,6 +379,37 @@ def parse_wan(
         result["loss_pct"] = _number(gateway.get("loss"))
         result.setdefault("gateway", gateway.get("address"))
     return {k: v for k, v in result.items() if v not in (None, "")} or None
+
+
+_WAN_NAME_RE = re.compile(r"(^|[^a-z])wan", re.IGNORECASE)
+
+
+def upstream_interfaces(
+    interfaces: list[dict[str, Any]], gateways: list[dict[str, Any]]
+) -> list[str]:
+    """Names and ids of interfaces towards the internet or a provider.
+
+    An interface counts when it has a gateway of its own (LAN interfaces
+    have none), when a monitored gateway sits on it, or when its id or name
+    says WAN (wan, opt2 "WAN_TV", ...). The ARP/NDP rows give the name
+    (intf_description) or the id (intf), so both are returned.
+    """
+    gateway_ifaces = {
+        str(g.get("interface") or "").lower() for g in gateways if g.get("interface")
+    }
+    names: list[str] = []
+    for iface in interfaces:
+        ident = str(iface.get("identifier") or "")
+        descr = str(iface.get("description") or "")
+        device = str(iface.get("device") or "")
+        if (
+            iface.get("gateways")
+            or _WAN_NAME_RE.search(ident)
+            or _WAN_NAME_RE.search(descr)
+            or {ident.lower(), descr.lower(), device.lower()} & gateway_ifaces
+        ):
+            names += [n for n in (ident, descr, device) if n and n not in names]
+    return names
 
 
 def dns_names(

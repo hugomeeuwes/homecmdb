@@ -87,6 +87,9 @@ class ConfigurationItem:
     # or watch's private address): it may change, so it is cleaned up sooner.
     random_mac: bool = False
     present_in_network: bool = False
+    # Seen by the router only on an upstream (WAN / provider) interface,
+    # such as a provider's IPTV gateway: outside the home network.
+    upstream: bool = False
     # Subnet of the first private IPv4 address (configured IPAM subnets,
     # else its /24) and the router interface the device was seen on (with
     # VLANs this is one interface per VLAN). Used to group the map.
