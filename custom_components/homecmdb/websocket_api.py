@@ -63,6 +63,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_export)
     websocket_api.async_register_command(hass, ws_add_manual)
     websocket_api.async_register_command(hass, ws_remove_manual)
+    websocket_api.async_register_command(hass, ws_remove_gone)
     websocket_api.async_register_command(hass, ws_set_overrides)
     websocket_api.async_register_command(hass, ws_set_class_icon)
     websocket_api.async_register_command(hass, ws_add_relation)
@@ -521,6 +522,18 @@ def ws_remove_manual(
 ) -> None:
     """Delete a device that was added by hand."""
     _run(hass, connection, msg, lambda m: m.async_remove_manual(msg["ci_id"]))
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/remove_gone", vol.Required("ci_id"): str}
+)
+@websocket_api.require_admin
+@callback
+def ws_remove_gone(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Delete an item that is gone from Home Assistant and the network."""
+    _run(hass, connection, msg, lambda m: m.async_remove_gone(msg["ci_id"]))
 
 
 @websocket_api.websocket_command(

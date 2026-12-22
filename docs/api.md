@@ -48,6 +48,7 @@ All commands need an administrator. Send them with `hass.callWS({type: "homecmdb
 | `homecmdb/rediscover` | One item again (`ci_id`): router and its connections, reachability, certificate |
 | `homecmdb/merge`, `homecmdb/split`, `homecmdb/dismiss_suggestion` | Merge items, split a source off, mark a suggestion as "not the same" |
 | `homecmdb/add_manual`, `homecmdb/remove_manual` | Devices added by hand |
+| `homecmdb/remove_gone` | Delete an item (`ci_id`) that is gone from Home Assistant and the network (`removable` is true) |
 | `homecmdb/set_overrides` | Own values for an item (name, class, area, purchase/warranty fields, remarks, …) |
 | `homecmdb/add_relation`, `homecmdb/remove_relation` | Own relations |
 | `homecmdb/changes` | Change history (optionally `ci_id`) |

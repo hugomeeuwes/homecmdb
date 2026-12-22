@@ -89,6 +89,8 @@ const TEXT = {
     add_mac: "MAC address (optional)",
     add_save: "Add",
     remove_manual: "Remove this device",
+    remove_gone: "Delete this item",
+    remove_gone_confirm: "Delete \"{name}\" from HomeCMDB? Your own values, uploaded documents and relations for this item are deleted too. This cannot be undone.",
     status: "Status",
     all_statuses: "Any status",
     online: "Online",
@@ -729,6 +731,8 @@ const TEXT = {
     add_mac: "MAC-adres (optioneel)",
     add_save: "Toevoegen",
     remove_manual: "Dit apparaat verwijderen",
+    remove_gone: "Dit item verwijderen",
+    remove_gone_confirm: "\"{name}\" uit HomeCMDB verwijderen? Je eigen waarden, geüploade documenten en relaties van dit item verdwijnen ook. Dit kan niet ongedaan worden gemaakt.",
     status: "Status",
     all_statuses: "Elke status",
     online: "Online",
@@ -2652,6 +2656,12 @@ class HomeCMDBPanel extends HTMLElement {
         const id = this._selected;
         this._select(null);
         this._action({ type: "homecmdb/remove_manual", ci_id: id });
+      } else if (action === "remove-gone") {
+        const id = this._selected;
+        const name = this._byId.get(id)?.name || id;
+        if (!window.confirm(this._t("remove_gone_confirm", { name }))) return;
+        this._select(null);
+        this._action({ type: "homecmdb/remove_gone", ci_id: id });
       } else if (action === "cve-set") {
         const cpe = (value || root.getElementById("cve-cpe")?.value || "").trim();
         if (cpe) this._action({ type: "homecmdb/cve/set_cpe", ci_id: this._selected, cpe });
@@ -4120,6 +4130,11 @@ class HomeCMDBPanel extends HTMLElement {
     if (ci.manual) {
       actions.push(
         `<button class="action secondary" data-action="remove-manual">${esc(this._t("remove_manual"))}</button>`,
+      );
+    }
+    if (ci.removable) {
+      actions.push(
+        `<button class="action secondary" data-action="remove-gone">${esc(this._t("remove_gone"))}</button>`,
       );
     }
     if (!SOFTWARE_CLASSES.has(ci.ci_class) || ci.ip_addresses.length) {
