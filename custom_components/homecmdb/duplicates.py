@@ -151,6 +151,35 @@ def _words(*texts: str | None) -> list[str]:
     return re.findall(r"[0-9a-z]+", " ".join(t or "" for t in texts).lower())
 
 
+def container_kind(
+    identifiers: Iterable[tuple[str, ...]],
+    name: str | None,
+    manufacturer: str | None,
+    model: str | None,
+) -> str | None:
+    """Whether an integration's device is a container or a Compose project.
+
+    Needs two signs: Docker or Podman as the maker (or in the model), and the
+    kind itself as a part of the identifier ("...:container:web"), as the
+    first word of the name or in the model. Docker itself, or a waste
+    container, has only one.
+    """
+    if not {"docker", "podman"} & set(_words(manufacturer, model)):
+        return None
+    parts = [
+        part
+        for ident in identifiers
+        for part in re.split(r"[:/]", str(ident[1]).lower())[:-1]
+    ]
+    head = (_words(name) or [""])[0]
+    for words in ([w for p in parts for w in _words(p)], [head], _words(model)):
+        if {"compose", "stack"} & set(words):
+            return KIND_STACK
+        if "container" in words:
+            return KIND_CONTAINER
+    return None
+
+
 def container_key(ci: ConfigurationItem) -> tuple[str, str] | None:
     """(kind, name) when an integration's device is a container or project.
 

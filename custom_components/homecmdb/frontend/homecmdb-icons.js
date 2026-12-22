@@ -17,6 +17,7 @@ export const CLASS_ICONS = {
   media_device: "mdi:play-box-outline",
   energy_device: "mdi:flash",
   client: "mdi:devices",
+  file_system: "mdi:harddisk",
   operating_system: "mdi:console",
   application: "mdi:application",
   service: "mdi:cog",

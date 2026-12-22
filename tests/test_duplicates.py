@@ -19,6 +19,7 @@ from custom_components.homecmdb.duplicates import (
     _same_disk,
     configured_hosts,
     container_key,
+    container_kind,
 )
 from custom_components.homecmdb.models import ConfigurationItem
 from custom_components.homecmdb.reconcile import Fragment, reconcile
@@ -135,6 +136,17 @@ def test_container_and_disk_names() -> None:
     assert not _same_disk(_ci("ACME DISK (sda1)"), "atawdxyz", disk)
 
 
+def test_container_kind_needs_two_signs() -> None:
+    """A container or project of any integration, but not Docker itself."""
+    ident = {("nas", "id1:container:web")}
+    assert container_kind(ident, "web", "Docker", "nginx:latest") == "container"
+    project = {("nas", "id1:compose_project:my-container")}
+    assert container_kind(project, "x", "Docker Compose", None) == "stack"
+    assert container_kind({("a", "b")}, "Container web", "Docker", None) == "container"
+    assert container_kind({("a", "b")}, "Docker", "Docker", "Docker Engine") is None
+    assert container_kind({("a", "b")}, "Container green", "City", "Bin") is None
+
+
 async def test_address_in_settings(hass: HomeAssistant) -> None:
     """An integration set up with the IP address of a network-only device."""
     reg = dr.async_get(hass)
@@ -199,6 +211,7 @@ async def test_container_seen_twice(
             config_entry_id=source.entry_id,
             identifiers={("nas", name)},
             name=name,
+            manufacturer="Docker" if name.startswith("C") else None,
             configuration_url=url,
             **({"via_device": ("nas", via)} if via else {}),
         )
@@ -224,6 +237,12 @@ async def test_container_seen_twice(
         (ci(server.id).ci_id, "immich_server", "same_container"),
         (ci(project.id).ci_id, "immich", "same_container"),
     }
+    # The right class from the start, on both sides.
+    assert ci(server.id).ci_class == "container"
+    assert ci(project.id).ci_class == "application"
+    assert all(
+        inv.cis[s.ci_a].ci_class == inv.cis[s.ci_b].ci_class for s in inv.suggestions
+    )
     made = {inv.cis[s.ci_b].name: s.ci_b for s in inv.suggestions}
     inv.async_set_override(made["immich_server"], "notes", "photos")
     # A relation the user made on the connection's item survives the merge.

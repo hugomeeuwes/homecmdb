@@ -123,6 +123,7 @@ CLASS_CLIENT: Final = "client"
 CLASS_HYPERVISOR: Final = "hypervisor"
 CLASS_VIRTUAL_MACHINE: Final = "virtual_machine"
 CLASS_CONTAINER: Final = "container"
+CLASS_FILE_SYSTEM: Final = "file_system"  # a partition, on a disk
 CLASS_OPERATING_SYSTEM: Final = "operating_system"
 CLASS_APPLICATION: Final = "application"
 CLASS_SERVICE: Final = "service"
@@ -139,6 +140,7 @@ CI_CLASSES: Final = (
     CLASS_HYPERVISOR,
     CLASS_VIRTUAL_MACHINE,
     CLASS_CONTAINER,
+    CLASS_FILE_SYSTEM,
     CLASS_OPERATING_SYSTEM,
     CLASS_APPLICATION,
     CLASS_SERVICE,

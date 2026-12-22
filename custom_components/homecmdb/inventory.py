@@ -94,6 +94,7 @@ from .duplicates import (
     address_suggestions,
     configured_hosts,
     connection_suggestions,
+    container_kind,
 )
 from .energy import (
     MBUS_METER_ROLES,
@@ -179,6 +180,7 @@ CONNECTION_RECORD_KEYS = (
     "pve_nic",
     "pve_disk",
     "omv_disk",
+    "omv_filesystem",
     "omv_share",
     "docker_machine",
     "docker_engine",
@@ -332,6 +334,14 @@ def classify_with_reason(
     plain hardware do the generic hints (model, name, vendor) get a say.
     """
     ci_class = classify(domains, entry_type, identifiers, entity_domains, model)
+    if ci_class not in (CLASS_VIRTUAL_MACHINE, CLASS_CONTAINER) and not any(
+        i[0] == "hassio" for i in identifiers
+    ):
+        # Before the entities get a say: a container with a restart switch
+        # is not a smart plug.
+        kind = container_kind(identifiers, name, manufacturer, model)
+        if kind:
+            return CLASS_CONTAINER if kind == "container" else CLASS_APPLICATION, None
     if ci_class != CLASS_HARDWARE:
         return ci_class, None
     if any(d == "hassio" for d, _ in identifiers) or proxmox_kind(identifiers, model):
