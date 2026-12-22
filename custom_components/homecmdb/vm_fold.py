@@ -33,6 +33,7 @@ from .const import (
     SOURCE_MANUAL,
 )
 from .models import ConfigurationItem, Member, Relationship
+from .run_state import set_run_state
 
 #: Classes that are software on a machine, never the machine itself.
 NOT_A_SYSTEM = frozenset(
@@ -183,6 +184,8 @@ def absorb(
             system.ip_addresses.append(ip)
     if system.online is None:
         system.online = vm.online
+    if vm.run_state:
+        set_run_state(system, vm.run_state)
     if vm.first_seen and (not system.first_seen or vm.first_seen < system.first_seen):
         system.first_seen = vm.first_seen
     for key in ("area", "floor", "connection", "hostname", "last_seen"):

@@ -149,6 +149,7 @@ from .reconcile import (
 )
 from .rediscover import probe_host
 from .registry import all_devices
+from .run_state import read_run_states
 from .services import derive_status, map_services
 from .vm_fold import absorb, fold_virtual_machines, retarget
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
@@ -502,6 +503,8 @@ class InventoryManager(ConnectionMergeMixin):
         self._thread_entities: dict[str, str] = {}
         self._ha_machine: str | None = None  # CI of the HA machine (host)
         self._unsubs: list[Callable[[], None]] = []
+        # Run states of VMs / containers came from HA entities (run_state.py).
+        self._ha_run_states = False
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -551,8 +554,11 @@ class InventoryManager(ConnectionMergeMixin):
 
     @callback
     def _on_wifi_tick(self, _now: Any) -> None:
-        """Pick up roaming clients; the router poll already rebuilds."""
-        if self._mesh_entries_available():
+        """Pick up roaming clients and started or stopped machines; the
+        router poll already rebuilds."""
+        if self._mesh_entries_available() or (
+            self._ha_run_states and self.router is None
+        ):
             self._debouncer.async_schedule_call()
             return
         if self.router is not None:
@@ -900,6 +906,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._clean_names()
         self._merge_proxmox(dev_reg, now)
         self._merge_connections(now)
+        self._ha_run_states = read_run_states(self.hass, self.cis.values())
         self._link_home_assistant(dev_reg)
         self._merge_mesh(dev_reg)
         self._link_extra_interfaces()
@@ -1832,6 +1839,8 @@ class InventoryManager(ConnectionMergeMixin):
                     target.sources[key] = source or SOURCE_CONNECTION
             if made.container:
                 target.container = made.container
+            if made.run_state:
+                target.online = made.online  # the engine knows best
             self._folded.setdefault(target_id, []).append(made_id)
             self._fold_into[made_id] = target_id
         self.relationships = retarget(self.relationships, into)

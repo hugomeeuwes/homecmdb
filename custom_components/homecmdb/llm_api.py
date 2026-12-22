@@ -56,6 +56,7 @@ def _ci_summary(manager: InventoryManager, ci: Any) -> dict[str, Any]:
         "mac": [i.address for i in ci.interfaces if i.kind == "mac"][:2],
         "hostname": ci.hostname,
         "online": ci.online,
+        "run_state": ci.run_state,
         "last_seen": ci.last_seen,
     }
     return {k: v for k, v in out.items() if v not in (None, "", [])}

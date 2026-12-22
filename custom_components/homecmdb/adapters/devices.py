@@ -72,6 +72,7 @@ class Guest:
     kind: str  # "vm" or "container"
     node: str
     running: bool | None = None
+    state: str | None = None  # running, stopped, paused, ...
     macs: list[str] = field(default_factory=list)  # virtual network cards
     bridges: list[str] = field(default_factory=list)  # host bridges they use
     passthrough: list[PciDevice] = field(default_factory=list)
