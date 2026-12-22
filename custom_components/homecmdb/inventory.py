@@ -924,6 +924,8 @@ class InventoryManager(ConnectionMergeMixin):
             self.outdated.async_apply(self.cis)
         self._ha_last_seen()
         self._mark_stale(now)
+        for ci in self.cis.values():
+            ci.removable = self._is_removable(ci)
         self.services = map_services(self.cis, self.relationships)
         derive_status(self.cis, self.relationships)
         self.changes.async_update(self.cis, self.relationships, dt_util.utcnow())
@@ -1391,6 +1393,67 @@ class InventoryManager(ConnectionMergeMixin):
         if record is None or not record.get("manual"):
             raise ValueError("Only devices added by hand can be removed")
         del self._records[ci_id]
+        self._dirty = True
+        self.async_rebuild()
+
+    def _is_removable(self, ci: ConfigurationItem) -> bool:
+        """Gone from Home Assistant and from the network, so it can be deleted.
+
+        Items that a source still reports would come back at the next rebuild;
+        items added by hand have their own command.
+        """
+        record = self._records.get(ci.ci_id)
+        if (
+            record is None
+            or record.get("manual")
+            or record.get("router")
+            or ci.present_in_ha
+            or ci.present_in_network
+            or ci.connection
+            or ci.online
+        ):
+            return False
+        if "mac" in record:
+            # Without an answer from the router nobody knows whether it is gone.
+            if self.router is not None and self.network is None:
+                return False
+            return ci.online is False
+        return "ha_device_id" in record
+
+    @callback
+    def async_remove_gone(self, ci_id: str) -> None:
+        """Delete an item that is gone, with everything entered for it."""
+        # Look again first: it may have come back since the last rebuild.
+        self.async_rebuild()
+        ci = self.cis.get(ci_id)
+        if ci is None:
+            raise ValueError(f"Unknown CI {ci_id}")
+        if not ci.removable:
+            raise ValueError(
+                "Only items that are gone from Home Assistant and the network"
+                " can be removed"
+            )
+        # Devices that were merged into it and are gone as well have no item
+        # of their own; do not leave their records behind.
+        gone = {ci_id} | {
+            rid
+            for rid, rec in self._records.items()
+            if rec.get("group") == ci_id
+            and "ha_device_id" in rec
+            and "mac" not in rec
+            and rid not in self.cis
+            and rid not in self._member_of
+        }
+        for rid in gone:
+            del self._records[rid]
+            for kind in DOC_KINDS:
+                async_remove_document(self.hass, kind, rid)
+        del self.cis[ci_id]
+        self._links = {p for p in self._links if not gone & set(p)}
+        self._splits = {p for p in self._splits if not gone & set(p)}
+        self._manual_relations = [
+            r for r in self._manual_relations if not gone & {r[0], r[2]}
+        ]
         self._dirty = True
         self.async_rebuild()
 

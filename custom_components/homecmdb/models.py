@@ -75,6 +75,8 @@ class ConfigurationItem:
     disabled: bool = False
     present_in_ha: bool = True
     manual: bool = False  # added by hand in the panel
+    # Gone from Home Assistant and the network: the user may delete it.
+    removable: bool = False
     # Network data from a router adapter (None = no adapter configured).
     ip_addresses: list[str] = field(default_factory=list)
     hostname: str | None = None
