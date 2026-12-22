@@ -31,6 +31,7 @@ Generic per kind of device, never per network:
 from __future__ import annotations
 
 import ipaddress
+import re
 from dataclasses import asdict
 from typing import Any
 from urllib.parse import urlparse
@@ -49,6 +50,7 @@ from .adapters.devices import (
 from .const import (
     CLASS_APPLICATION,
     CLASS_CONTAINER,
+    CLASS_FILE_SYSTEM,
     CLASS_HARDWARE,
     CLASS_HYPERVISOR,
     CLASS_NETWORK_DEVICE,
@@ -95,6 +97,18 @@ def _ip_only(address: str | None) -> str | None:
         return str(ipaddress.ip_interface(address.strip()).ip)
     except ValueError:
         return None
+
+
+def _disk_of(fs: dict[str, Any], disks: dict[str, str]) -> str | None:
+    """The CI of the disk a file system is on: as reported, else by name."""
+    if (disk := fs.get("disk")) in disks:
+        return disks[disk]
+    device = fs.get("device") or ""
+    if device in disks:
+        return disks[device]  # no partition table
+    # sda1 is on sda; nvme0n1p2 on nvme0n1.
+    base = re.sub(r"(?<=\d)p\d+$|(?<=[a-z])\d+$", "", device)
+    return disks.get(base)
 
 
 class ConnectionMergeMixin:
@@ -302,6 +316,7 @@ class ConnectionMergeMixin:
                     ],
                 }
             )
+        disks: dict[str, str] = {}  # device name -> CI id
         for disk in data.disks:
             name = (
                 " ".join(p for p in (disk.get("vendor"), disk.get("model")) if p)
@@ -329,6 +344,31 @@ class ConnectionMergeMixin:
             ci.connection = nas.connection
             self.relationships.append(
                 Relationship(ci.ci_id, nas.ci_id, REL_PART_OF, SOURCE_CONNECTION)
+            )
+            disks[disk["device"]] = ci.ci_id
+        # File systems (partitions): on their disk, or on the NAS when they
+        # span several disks or the disk is not known (RAID, LVM).
+        for fs in data.filesystems:
+            where = fs.get("mountpoint") or fs.get("device") or fs.get("label")
+            if not where:
+                continue
+            label = fs.get("label") or where
+            place = [p for p in (fs.get("device"), nas.name) if p and p != label]
+            ci = self._record_ci(
+                "omv_filesystem",
+                f"{conn_id}/{where}",
+                {
+                    "name": f"{label} ({', '.join(place)})",
+                    "ci_class": CLASS_FILE_SYSTEM,
+                },
+                now,
+                online=True,
+                storage={"filesystem": fs},
+            )
+            ci.connection = nas.connection
+            parent = _disk_of(fs, disks) or nas.ci_id
+            self.relationships.append(
+                Relationship(ci.ci_id, parent, REL_PART_OF, SOURCE_CONNECTION)
             )
         # Shared folders: a service each, running on the NAS.
         for share in data.shares:
@@ -361,7 +401,14 @@ class ConnectionMergeMixin:
         ha_containers = [
             c
             for c in self.cis.values()
-            if c.present_in_ha and c.ci_class == CLASS_CONTAINER
+            if c.present_in_ha
+            and c.ci_class == CLASS_CONTAINER
+            # Only guessed to be a container: that is a merge suggestion
+            # (duplicates.py), not a match on the name alone.
+            and (
+                c.sources.get("ci_class") == SOURCE_MANUAL
+                or DOMAIN_PROXMOX in c.integrations
+            )
         ]
         engines: dict[str, ConfigurationItem] = {}
         machines: dict[str, ConfigurationItem] = {}

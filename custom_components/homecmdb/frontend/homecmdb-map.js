@@ -22,6 +22,7 @@ const CLASS_STYLE = {
   media_device: { color: "#8e24aa", shape: "diamond", size: 20 },
   energy_device: { color: "#f9a825", shape: "star", size: 20 },
   client: { color: "#00897b", shape: "ellipse", size: 18 },
+  file_system: { color: "#78909c", shape: "barrel", size: 14 },
   operating_system: { color: "#757575", shape: "tag", size: 18 },
   application: { color: "#757575", shape: "tag", size: 16 },
   service: { color: "#9e9e9e", shape: "tag", size: 14 },

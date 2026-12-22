@@ -90,6 +90,11 @@ def parse_disks(
     return result
 
 
+def _basename(path: Any) -> str | None:
+    """ "/dev/sda1" -> "sda1"."""
+    return str(path).rsplit("/", 1)[-1] or None if path else None
+
+
 def parse_filesystems(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Mounted file systems with size and how full they are (percent)."""
     result = []
@@ -100,6 +105,12 @@ def parse_filesystems(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         result.append(
             {
                 "label": row.get("label") or row.get("devicename") or None,
+                "device": _basename(
+                    row.get("canonicaldevicefile")
+                    or row.get("devicename")
+                    or row.get("devicefile")
+                ),
+                "disk": _basename(row.get("parentdevicefile")),
                 "type": row.get("type") or None,
                 "mountpoint": row.get("mountpoint") or None,
                 "size": _int(row.get("size")),

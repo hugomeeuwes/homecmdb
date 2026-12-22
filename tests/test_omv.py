@@ -142,6 +142,8 @@ async def test_omv_storage(
     assert nas.storage["filesystems"] == [
         {
             "label": "data",
+            "device": "sda1",
+            "disk": None,
             "type": "ext4",
             "mountpoint": "/srv/dev-disk-by-uuid-1",
             "size": 3936818806784,
@@ -154,6 +156,11 @@ async def test_omv_storage(
     assert disk.storage["smart"] == "BAD_SECTOR"
     rels = {(r.from_ci, r.type, r.to_ci) for r in inv.relationships}
     assert (disk.ci_id, "part_of", nas.ci_id) in rels
+    # The partition is an item of its own, on its disk (sda1 on sda).
+    (fs,) = [c for c in inv.cis.values() if c.ci_class == "file_system"]
+    assert fs.name == "data (sda1, omv)"
+    assert fs.storage["filesystem"]["used_percent"] == 95
+    assert (fs.ci_id, "part_of", disk.ci_id) in rels
     vdisk = next(c for c in inv.cis.values() if c.serial_number == "drive-scsi0")
     assert "smart" not in vdisk.storage
     assert calls[-1] == ("Session", "logout")
@@ -196,3 +203,48 @@ async def test_omv_wrong_password(
         assert "Incorrect" in str(err)
     else:
         raise AssertionError("no error")
+
+
+def test_disk_of_file_system() -> None:
+    """The disk as reported, else from the partition's name."""
+    from custom_components.homecmdb.connection_merge import _disk_of
+
+    disks = {"sda": "a", "nvme0n1": "n", "md0": "m"}
+    assert _disk_of({"device": "dm-0", "disk": "sda"}, disks) == "a"
+    assert _disk_of({"device": "sda12"}, disks) == "a"
+    assert _disk_of({"device": "nvme0n1p2"}, disks) == "n"
+    assert _disk_of({"device": "md0"}, disks) == "m"
+    assert _disk_of({"device": "sdb1"}, disks) is None
+
+
+async def test_file_system_of_merged_disk(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A disk merged with an integration's device keeps its partitions."""
+    from homeassistant.helpers import device_registry as dr
+
+    reg = dr.async_get(hass)
+    source = MockConfigEntry(domain="nas")
+    source.add_to_hass(hass)
+    device = reg.async_get_or_create(
+        config_entry_id=source.entry_id,
+        identifiers={("nas", "x:disk:ata-WDC_WD40EFRX-68N_WD-123")},
+        name="WDC WD40EFRX-68N (sda1)",
+        configuration_url=URL,
+    )
+    _mock_omv(aioclient_mock, [])
+    entry = MockConfigEntry(domain=DOMAIN, options={"connections": [OMV]})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    inv = entry.runtime_data
+
+    def ha_disk():
+        return next(c for c in inv.cis.values() if device.id in c.ha_device_ids)
+
+    made = next(c for c in inv.cis.values() if c.serial_number == "WD-123").ci_id
+    merged = inv.async_merge([ha_disk().ci_id, made])
+    fs = next(c for c in inv.cis.values() if c.ci_class == "file_system")
+    assert made not in inv.cis and ha_disk().ci_class == "hardware"
+    rels = {(r.from_ci, r.type, r.to_ci) for r in inv.relationships}
+    assert (fs.ci_id, "part_of", merged) in rels

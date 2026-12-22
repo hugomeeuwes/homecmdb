@@ -40,6 +40,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CLASS_BUSINESS_SERVICE,
     CLASS_CONTAINER,
+    CLASS_FILE_SYSTEM,
     CLASS_SERVICE,
     CLASS_VIRTUAL_MACHINE,
     DOMAIN,
@@ -628,6 +629,7 @@ class CveChecker:
                     CLASS_SERVICE,
                     CLASS_VIRTUAL_MACHINE,
                     CLASS_CONTAINER,
+                    CLASS_FILE_SYSTEM,
                     CLASS_BUSINESS_SERVICE,
                 )
             )

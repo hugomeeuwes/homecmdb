@@ -252,6 +252,10 @@ const TEXT = {
     desc_storage_problem: "{name}",
     section_storage: "Storage",
     f_filesystems: "File systems",
+    f_fs_used: "Used",
+    f_fs_device: "Partition",
+    f_fs_type: "Type",
+    f_fs_mount: "Mounted at",
     f_disk_size: "Size",
     f_smart: "SMART health",
     f_system_disk: "System disk",
@@ -400,6 +404,7 @@ const TEXT = {
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtual machine",
     cls_container: "Container",
+    cls_file_system: "File system",
     cls_operating_system: "Operating system",
     cls_application: "Application",
     cls_service: "Service",
@@ -876,6 +881,10 @@ const TEXT = {
     desc_storage_problem: "{name}",
     section_storage: "Opslag",
     f_filesystems: "Bestandssystemen",
+    f_fs_used: "Gebruikt",
+    f_fs_device: "Partitie",
+    f_fs_type: "Type",
+    f_fs_mount: "Gekoppeld op",
     f_disk_size: "Grootte",
     f_smart: "SMART-gezondheid",
     f_system_disk: "Systeemschijf",
@@ -1024,6 +1033,7 @@ const TEXT = {
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtuele machine",
     cls_container: "Container",
+    cls_file_system: "Bestandssysteem",
     cls_operating_system: "Besturingssysteem",
     cls_application: "Applicatie",
     cls_service: "Service",
@@ -1307,6 +1317,7 @@ const SOFTWARE_CLASSES = new Set([
   "service",
   "application",
   "operating_system",
+  "file_system",
 ]);
 
 // A business service, or a service the user made depend on something (the
@@ -1343,6 +1354,7 @@ const CLASSES = [
   "hypervisor",
   "virtual_machine",
   "container",
+  "file_system",
   "operating_system",
   "application",
   "service",
@@ -2199,7 +2211,7 @@ class HomeCMDBPanel extends HTMLElement {
     const open = box.querySelector("details")?.open ? "open" : "";
     const name = (id) => {
       const ci = this._byId.get(id);
-      const sub = [ci.integrations.join(", "), ci.ip_addresses[0]].filter(Boolean).join(" · ");
+      const sub = [this._t(`cls_${ci.ci_class}`), ci.integrations.join(", "), ci.ip_addresses[0]].filter(Boolean).join(" · ");
       return `<button class="link" data-action="ci" data-value="${esc(id)}">${esc(ci.name)}</button>${
         sub ? ` <span class="sub">(${esc(sub)})</span>` : ""
       }`;
@@ -3278,6 +3290,10 @@ class HomeCMDBPanel extends HTMLElement {
     return `<h3>${esc(this._t("section_storage"))}</h3>
       <dl>
         ${fss ? `<dt>${esc(this._t("f_filesystems"))}</dt><dd class="pre">${esc(fss)}</dd>` : ""}
+        ${s.filesystem ? field("f_fs_used", `${s.filesystem.used_percent ?? "?"}% · ${size(s.filesystem.size)}`) : ""}
+        ${s.filesystem ? field("f_fs_device", s.filesystem.device) : ""}
+        ${s.filesystem ? field("f_fs_type", s.filesystem.type) : ""}
+        ${s.filesystem ? field("f_fs_mount", s.filesystem.mountpoint) : ""}
         ${field("f_disk_size", s.size != null ? size(s.size) : null)}
         ${field("f_smart", s.smart)}
         ${field("f_wearout", s.wearout != null ? `${s.wearout}%` : null)}
