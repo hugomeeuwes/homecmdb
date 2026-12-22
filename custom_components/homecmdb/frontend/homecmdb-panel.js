@@ -511,6 +511,17 @@ const TEXT = {
     f_image: "Image",
     f_tag: "Tag",
     f_state: "State",
+    f_run_state_vm: "VM status",
+    f_run_state_container: "Container status",
+    run_running: "Running",
+    run_stopped: "Stopped",
+    run_paused: "Paused",
+    run_suspended: "Suspended",
+    run_exited: "Stopped",
+    run_restarting: "Restarting",
+    run_created: "Created, not started",
+    run_dead: "Failed",
+    run_removing: "Being removed",
     f_project: "Compose project",
     f_published_ports: "Published ports",
     f_network_mode: "Network mode",
@@ -1140,6 +1151,17 @@ const TEXT = {
     f_image: "Image",
     f_tag: "Tag",
     f_state: "Status",
+    f_run_state_vm: "VM-status",
+    f_run_state_container: "Containerstatus",
+    run_running: "Draait",
+    run_stopped: "Gestopt",
+    run_paused: "Gepauzeerd",
+    run_suspended: "Slaapstand",
+    run_exited: "Gestopt",
+    run_restarting: "Herstart",
+    run_created: "Aangemaakt, niet gestart",
+    run_dead: "Mislukt",
+    run_removing: "Wordt verwijderd",
     f_project: "Compose-project",
     f_published_ports: "Gepubliceerde poorten",
     f_network_mode: "Netwerkmodus",
@@ -1422,6 +1444,9 @@ const ipKey = (ip) =>
   /^\d+\.\d+\.\d+\.\d+$/.test(ip || "")
     ? ip.split(".").map((p) => p.padStart(3, "0")).join(".")
     : `~${ip || "~"}`;
+
+// A container, also when it was merged into an item of another class.
+const isContainer = (ci) => ci.ci_class === "container" || Boolean(ci.container?.image);
 
 const statusOf = (ci) =>
   ci.online === true ? "online" : ci.online === false ? "offline" : "unknown";
@@ -2276,6 +2301,7 @@ class HomeCMDBPanel extends HTMLElement {
           ci.wifi_network,
           this._byId.get(ci.access_point)?.name,
           this._className(ci.ci_class),
+          this._runText(ci),
           ...ci.ip_addresses,
           ...ci.labels,
           ...ci.integrations,
@@ -2765,7 +2791,7 @@ class HomeCMDBPanel extends HTMLElement {
           <td class="wide">${esc(model)}</td>
           <td class="wide">${esc(ci.area || "")}</td>
           <td class="mono">${esc(ci.ip_addresses.join(", "))}</td>
-          <td class="nowrap"><span class="dot ${status}"></span>${esc(this._t(status))}</td>
+          <td class="nowrap"><span class="dot ${status}"></span>${esc(this._statusText(ci))}</td>
           <td class="wide">${esc(this._relative(ci.last_seen))}</td>
           <td class="wide">${this._sourceBadges(source)}</td>
         </tr>`;
@@ -2987,6 +3013,23 @@ class HomeCMDBPanel extends HTMLElement {
     }
   }
 
+  // Running, stopped, ... of a virtual machine or container.
+  _runText(ci) {
+    if (!ci.run_state) return "";
+    return TEXT.en[`run_${ci.run_state}`] ? this._t(`run_${ci.run_state}`) : ci.run_state;
+  }
+
+  // The run state says more than online/offline. Both are shown when a VM
+  // runs but the network does not see it.
+  _statusText(ci) {
+    const status = this._t(statusOf(ci));
+    if (!ci.run_state) return status;
+    if (ci.run_state === "running" && ci.online !== true) {
+      return `${status} (${isContainer(ci) ? this._className("container") : "VM"}: ${this._runText(ci).toLowerCase()})`;
+    }
+    return this._runText(ci);
+  }
+
   _groupLabel(mode, key) {
     if (key === "other") return this._t(`map_group_other_${mode}`);
     if (mode === "transport") return TEXT.en[`tr_${key}`] ? this._t(`tr_${key}`) : this._t("tr_other");
@@ -2996,7 +3039,7 @@ class HomeCMDBPanel extends HTMLElement {
   _mapDescribe(id) {
     const ci = this._byId.get(id);
     if (!ci) return null;
-    const status = ci.online === true ? this._t("online") : ci.online === false ? this._t("offline") : "";
+    const status = ci.online == null && !ci.run_state ? "" : this._statusText(ci);
     const sub = [this._className(ci.ci_class), ci.ip_addresses?.[0], ci.area, status].filter(Boolean).join(" · ");
     return { title: ci.name, sub };
   }
@@ -3327,7 +3370,7 @@ class HomeCMDBPanel extends HTMLElement {
       <dl>
         ${field("f_image", info.image)}
         ${field("f_tag", info.tag)}
-        ${field("f_state", info.state)}
+        ${ci.run_state ? "" : field("f_state", info.state)}
         ${field("f_project", info.project)}
         ${field("f_published_ports", (info.ports || []).join(", "))}
         ${field("f_network_mode", info.network_mode)}
@@ -4141,7 +4184,7 @@ class HomeCMDBPanel extends HTMLElement {
       <div class="detail-head">
         <div>
           <h2>${esc(ci.name)}</h2>
-          <div class="sub">${esc(this._className(ci.ci_class))}${ci.class_reason ? ` <span class="badge" title="${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))}">?</span>` : ""}${ci.stale ? ` <span class="badge" title="${esc(this._t("stale_title"))}">${esc(this._t("stale"))}</span>` : ""}${ci.transient ? ` <span class="badge" title="${esc(this._t("transient_title"))}">${esc(this._t("transient"))}</span>` : ""}${ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("previous_macs_note", { count: ci.previous_macs.length }))}">${esc(this._t("rotating_mac"))}</span>` : ""}${ci.random_mac && !ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("random_mac_title"))}">${esc(this._t("random_mac"))}</span>` : ""}${ci.upstream ? ` <span class="badge" title="${esc(this._t("upstream_title"))}">${esc(this._t("upstream"))}</span>` : ""} · <span class="dot ${status}"></span>${esc(this._t(status))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
+          <div class="sub">${esc(this._className(ci.ci_class))}${ci.class_reason ? ` <span class="badge" title="${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))}">?</span>` : ""}${ci.stale ? ` <span class="badge" title="${esc(this._t("stale_title"))}">${esc(this._t("stale"))}</span>` : ""}${ci.transient ? ` <span class="badge" title="${esc(this._t("transient_title"))}">${esc(this._t("transient"))}</span>` : ""}${ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("previous_macs_note", { count: ci.previous_macs.length }))}">${esc(this._t("rotating_mac"))}</span>` : ""}${ci.random_mac && !ci.previous_macs?.length ? ` <span class="badge" title="${esc(this._t("random_mac_title"))}">${esc(this._t("random_mac"))}</span>` : ""}${ci.upstream ? ` <span class="badge" title="${esc(this._t("upstream_title"))}">${esc(this._t("upstream"))}</span>` : ""} · <span class="dot ${status}"></span>${esc(this._statusText(ci))}${ci.last_seen ? ` · ${esc(this._relative(ci.last_seen))}` : ""}</div>
         </div>
         <button class="icon" data-action="close" title="${esc(this._t("close"))}">✕</button>
       </div>
@@ -4171,6 +4214,7 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_floor", ci.floor)}
         ${field("f_labels", ci.labels)}
         ${ci.class_reason ? `<dt>${esc(this._t("class"))}</dt><dd>${esc(this._className(ci.ci_class))} <span class="sub">(${esc(this._t("class_reason", { reason: this._t(`reason_${ci.class_reason}`) }))})</span></dd>` : ""}
+        ${field(isContainer(ci) ? "f_run_state_container" : "f_run_state_vm", this._runText(ci))}
         ${field("f_first_seen", this._absolute(ci.first_seen))}
         ${field("col_last_seen", this._lastSeenText(ci))}
         ${field("f_configuration_url", ci.configuration_url, "configuration_url")}

@@ -101,6 +101,7 @@ from .const import (
 from .history import ProblemHistory
 from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
 from .models import ConfigurationItem
+from .run_state import RUNNING
 from .suggestions import TARGET_HA, discovered_devices, find_suggestions
 
 SIGNAL_PROBLEMS_UPDATED = f"{DOMAIN}_problems_updated"
@@ -462,6 +463,8 @@ class ProblemManager:
                 continue  # a guessed network-only device: as unknown as before
             if not (ci.present_in_ha or ci.present_in_network):
                 continue
+            if ci.run_state and ci.run_state != RUNNING and not ci.present_in_network:
+                continue  # a VM or container that is off, often on purpose
             since: datetime | None = None
             source = None
             # Router: only devices that were online at some point.

@@ -35,6 +35,7 @@ CI_COLUMNS = [
     "mac_addresses",
     "hostname",
     "online",
+    "run_state",
     "last_seen",
     "first_seen",
     "transport",

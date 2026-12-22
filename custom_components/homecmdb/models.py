@@ -79,6 +79,10 @@ class ConfigurationItem:
     ip_addresses: list[str] = field(default_factory=list)
     hostname: str | None = None
     online: bool | None = None
+    # Virtual machines and containers: what the hypervisor or container engine
+    # says (running, stopped, paused, exited, ...). An item that a VM was
+    # folded into has the state of that VM.
+    run_state: str | None = None
     last_seen: str | None = None
     # Where last_seen comes from: network (router, wifi, DNS) or home_assistant
     # (the newest report of one of its entities).

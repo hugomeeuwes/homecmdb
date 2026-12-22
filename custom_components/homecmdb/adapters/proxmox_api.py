@@ -264,6 +264,8 @@ class ProxmoxApiAdapter(DeviceAdapter):
                 kind=kind,
                 node=row["node"],
                 running=row.get("status") == "running" if "status" in row else None,
+                # "unknown" while the node is away.
+                state=s if (s := row.get("status")) != "unknown" else None,
             )
             guests.append(guest)
             if guest.node in online:

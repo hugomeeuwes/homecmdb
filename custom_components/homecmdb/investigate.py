@@ -170,6 +170,7 @@ def build_brief(manager: InventoryManager, key: str, language: str) -> str:
             "connection": ci.connection_type,
             "wifi band": ci.wifi_band,
             "online": ci.online,
+            "run state": ci.run_state,
             "last seen": ci.last_seen,
             "zigbee role": ci.mesh_role,
             "zigbee link quality": ci.mesh_lqi,

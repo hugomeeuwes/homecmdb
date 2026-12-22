@@ -140,6 +140,8 @@ async def test_docker_containers(
     assert (by_name["immich_postgres"].ci_id, "part_of", stack.ci_id) in rels
     assert stack.online is True
     assert by_name["adguard"].online is False
+    assert by_name["adguard"].run_state == "exited"
+    assert server.run_state == "running"
     app = next(c for c in inv.cis.values() if c.ha_device_id == immich.id)
     assert (app.ci_id, "runs_on", server.ci_id) in rels
     assert inv.connections["dk1"].data.excess_privileges == []

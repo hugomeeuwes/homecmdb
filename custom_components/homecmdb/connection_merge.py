@@ -69,6 +69,7 @@ from .const import (
 from .cve import is_generic_model
 from .models import ConfigurationItem, Interface, Relationship
 from .proxmox import DOMAIN_PROXMOX, host_matches, same_name, url_host
+from .run_state import set_run_state
 
 # Fields a connection may fill in (never over a manual value).
 _IDENTITY = ("manufacturer", "model", "firmware", "hardware_version")
@@ -496,6 +497,7 @@ class ConnectionMergeMixin:
                         setattr(ci, key, values[key])
                         ci.sources[key] = SOURCE_CONNECTION
             ci.connection = adapter_type
+            set_run_state(ci, item.state)
             ci.container = {
                 k: v
                 for k, v in (
@@ -766,6 +768,7 @@ class ConnectionMergeMixin:
                     online=guest.running,
                 )
             ci.connection = self.connections[conn_id].adapter.adapter_type
+            set_run_state(ci, guest.state)
             guest_ci[guest.guest_id] = ci
             if node is not None and runs_on.get(ci.ci_id) != node.ci_id:
                 self._set_runs_on(ci.ci_id, node.ci_id, runs_on)

@@ -45,6 +45,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | Managed switches over SNMP | Tested against a simulated SNMP agent (all SNMP v3 security levels), not a real switch |
 | Network printers over SNMP | Supplies, page counter, status |
 | Pi-hole 6 | Network table |
+| VM and container status | Running or stopped, from the connections or from Home Assistant entities |
 | Portainer | And Docker on Synology, TrueNAS SCALE or Unraid through a socket proxy or Portainer |
 | Proxmox extras | Disks with SMART and wear, apt updates |
 | Z-Wave mesh | Routes from Z-Wave JS |
