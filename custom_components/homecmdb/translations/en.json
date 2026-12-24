@@ -68,6 +68,19 @@
           "url": "For example http://192.168.1.1, or https://192.168.1.1 for an encrypted connection"
         }
       },
+      "router_pfsense": {
+        "title": "pfSense",
+        "description": "pfSense has no REST API of its own; HomeCMDB uses the community package pfSense-pkg-RESTAPI (version 2). It only reads: version, ARP table, DHCP leases and, optional, the host name, interfaces and gateways.\n1. Install the package on pfSense (see its own documentation; after a pfSense upgrade it must be installed again).\n2. In System, REST API, turn on Read Only if nothing else needs to write through it, and add API key to the authentication methods.\n3. Make a separate user in System, User Manager, with only the read (GET) privileges for the pages above. Create an API key while logged in as that user.\n\nAfter saving HomeCMDB shows which pages the key can read, and it reports a key that can read more than needed.",
+        "data": {
+          "url": "Address",
+          "api_key": "API key",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example https://192.168.1.1",
+          "verify_ssl": "Leave off for the router's default self-signed certificate."
+        }
+      },
       "schedule": {
         "title": "Scan schedule",
         "description": "How often HomeCMDB looks by itself. Choose 'Manually' to only scan with the 'Scan now' button in the panel. Less often means less load on the Raspberry Pi; changes in Home Assistant itself (new or renamed devices) are always picked up right away.",
@@ -387,7 +400,8 @@
       "options": {
         "none": "No router",
         "opnsense": "OPNsense",
-        "openwrt": "OpenWrt"
+        "openwrt": "OpenWrt",
+        "pfsense": "pfSense"
       }
     },
     "interval": {

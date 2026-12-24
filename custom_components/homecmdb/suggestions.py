@@ -77,6 +77,14 @@ SIGNATURES: tuple[Signature, ...] = (
         per_system=True,
     ),
     Signature(
+        "pfsense",
+        HOW_ROUTER,
+        _p(r"pfsense"),
+        adapter="pfsense",
+        integrations=("pfsense",),
+        per_system=True,
+    ),
+    Signature(
         "openwrt",
         HOW_ROUTER,
         _p(r"openwrt|lede"),

@@ -20,6 +20,7 @@ from .easy_smart import EasySmartSwitchAdapter
 from .omv import OmvAdapter
 from .openwrt import OpenWrtAdapter
 from .opnsense import OPNsenseAdapter
+from .pfsense import PfSenseAdapter
 from .pihole import PiHoleAdapter
 from .proxmox_api import ProxmoxApiAdapter
 from .snmp_printer import SnmpPrinterAdapter
@@ -30,6 +31,7 @@ from .truenas import TrueNasAdapter
 ADAPTERS: dict[str, type[RouterAdapter]] = {
     OPNsenseAdapter.adapter_type: OPNsenseAdapter,
     OpenWrtAdapter.adapter_type: OpenWrtAdapter,
+    PfSenseAdapter.adapter_type: PfSenseAdapter,
 }
 
 CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
