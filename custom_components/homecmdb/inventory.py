@@ -46,6 +46,7 @@ from .const import (
     CLASS_CONTAINER,
     CLASS_ENERGY_DEVICE,
     CLASS_HARDWARE,
+    CLASS_HYPERVISOR,
     CLASS_IOT_DEVICE,
     CLASS_MEDIA_DEVICE,
     CLASS_NETWORK_DEVICE,
@@ -100,11 +101,14 @@ from .energy import (
     MBUS_METER_ROLES,
     METER_INFO_KEYS,
     METER_READER_INTEGRATIONS,
+    ROLE_BATTERY,
+    ROLE_BATTERY_GATEWAY,
     ROLE_ELECTRICITY_METER,
     ROLE_MICRO_INVERTER,
     ROLE_P1_READER,
     ROLE_SOLAR_GATEWAY,
     ROLE_SOLAR_INVERTER,
+    SOLAR_INTEGRATIONS,
     DeviceHints,
     decode_equipment_id,
     detect_role,
@@ -114,6 +118,13 @@ from .energy import (
 )
 from .energy_meters import lookup_meter, meter_code
 from .guess import guess_class, host_key, is_random_mac
+from .home_battery import (
+    BATTERY_INTEGRATION_PREFIXES,
+    BatteryEntity,
+    BatteryFacts,
+    make_key,
+    read_battery,
+)
 from .ipam import parse_subnets, subnet_of
 from .manuals import DOC_KINDS, async_remove_document, doc_field
 from .mesh import (
@@ -171,6 +182,18 @@ def _ip_sort_key(ip: str) -> tuple[int, int]:
 
 
 SIGNAL_INVENTORY_UPDATED = f"{DOMAIN}_inventory_updated"
+
+#: What these report about a battery is never a home battery.
+NO_BATTERY_CLASSES = frozenset(
+    {
+        CLASS_CLIENT,
+        CLASS_CONTAINER,
+        CLASS_HYPERVISOR,
+        CLASS_MEDIA_DEVICE,
+        CLASS_NETWORK_DEVICE,
+        CLASS_VIRTUAL_MACHINE,
+    }
+)
 # Record keys of CIs made from a connection's data.
 CONNECTION_RECORD_KEYS = (
     "connection",
@@ -878,7 +901,9 @@ class InventoryManager(ConnectionMergeMixin):
         for ci_id, record in self._records.items():
             if ci_id in cis or "mac" in record or "router" in record:
                 continue
-            if "thread_network" in record or "energy_meter" in record:
+            if any(
+                k in record for k in ("thread_network", "energy_meter", "home_battery")
+            ):
                 continue
             if "proxmox_host" in record or "app_host" in record:
                 continue
@@ -2531,7 +2556,8 @@ class InventoryManager(ConnectionMergeMixin):
         model, id or DSMR version (HomeWizard P1, SlimmeLezer, DSMR Reader,
         ...) gets the meter as a CI of its own when Home Assistant has no
         device for it, and *reads* it. Gas, water and heat meters talk to
-        the electricity meter (M-Bus) and hang off it.
+        the electricity meter (M-Bus) and hang off it. Home batteries: see
+        _link_batteries.
         """
         if not self.entry.options.get(CONF_ENERGY_ENABLED, True):
             return
@@ -2539,6 +2565,7 @@ class InventoryManager(ConnectionMergeMixin):
         roles: dict[str, str] = {}
         facts_of: dict[str, Any] = {}
         entries_of: dict[str, set[str]] = {}
+        batteries: dict[str, BatteryFacts] = {}
         for ci in list(self.cis.values()):
             if not ci.ha_device_ids or not ci.present_in_ha:
                 continue
@@ -2551,6 +2578,12 @@ class InventoryManager(ConnectionMergeMixin):
                 if device := dev_reg.async_get(device_id):
                     entry_ids.update(device_entry_ids(device))
             entries_of[ci.ci_id] = entry_ids
+            battery_entities = [self._battery_entity(e) for e in entities]
+            battery = (
+                None
+                if ci.ci_class in NO_BATTERY_CLASSES
+                else read_battery(ci.integrations, battery_entities)
+            )
             hints = DeviceHints(
                 integrations=ci.integrations,
                 name=ci.name,
@@ -2568,6 +2601,7 @@ class InventoryManager(ConnectionMergeMixin):
                     if e.domain == "sensor"
                 },
                 entity_domains={e.domain for e in entities},
+                battery=battery,
             )
             role = detect_role(hints)
             states = {
@@ -2582,6 +2616,10 @@ class InventoryManager(ConnectionMergeMixin):
             if role is None:
                 continue
             roles[ci.ci_id] = role
+            if battery is None and role == ROLE_BATTERY:
+                battery = read_battery(ci.integrations, battery_entities, sure=True)
+            if battery is not None:
+                batteries[ci.ci_id] = battery
             self._set_energy_role(ci, role)
             if role in MBUS_METER_ROLES or role == ROLE_ELECTRICITY_METER:
                 self._fix_meter_identity(ci, dev_reg)
@@ -2736,6 +2774,167 @@ class InventoryManager(ConnectionMergeMixin):
             )
             if self.cis[ci_id].transport is None:
                 self.cis[ci_id].transport = "mbus"
+
+        self._link_batteries(now, roles, batteries, entries_of, parent_of)
+
+    def _battery_entity(self, entry: er.RegistryEntry) -> BatteryEntity:
+        """What home_battery.py needs to know of one entity."""
+        state = self.hass.states.get(entry.entity_id)
+        unit = state.attributes.get("unit_of_measurement") if state else None
+        return BatteryEntity(
+            domain=entry.domain,
+            key=make_key(entry.translation_key, entry.original_name, entry.unique_id),
+            device_class=entry.device_class or entry.original_device_class,
+            unit=unit or entry.unit_of_measurement,
+            state=state.state if state else None,
+        )
+
+    def _link_batteries(
+        self,
+        now: str,
+        roles: dict[str, str],
+        batteries: dict[str, BatteryFacts],
+        entries_of: dict[str, set[str]],
+        parent_of: dict[str, str],
+    ) -> None:
+        """Home batteries: facts, those in an inverter, and what they hang on.
+
+        * A battery other batteries hang on is their gateway (or hub).
+        * An inverter that reports storage, without a battery device of its
+          own, gets the battery as a CI derived from it.
+        * A battery is connected to its inverter or gateway, and the outermost
+          of these to the smart meter, when there is exactly one.
+        """
+        found = [c for c, role in roles.items() if role == ROLE_BATTERY]
+        for ci_id in found:
+            if parent_of.get(ci_id) in found:
+                roles[parent_of[ci_id]] = ROLE_BATTERY_GATEWAY
+                self.cis[parent_of[ci_id]].energy_role = ROLE_BATTERY_GATEWAY
+        for ci_id in found:
+            if (facts := batteries.get(ci_id)) is not None:
+                self._apply_battery_facts(self.cis[ci_id], facts)
+
+        # Batteries without a known parent, next to the one inverter or
+        # gateway of the same integration entry. Only for integrations of one
+        # installation: over MQTT or Tuya unrelated devices share an entry.
+        def site(ci_id: str) -> set[str]:
+            return {
+                entry_id
+                for entry_id in entries_of.get(ci_id, set())
+                if (entry := self.hass.config_entries.async_get_entry(entry_id))
+                and (
+                    entry.domain in SOLAR_INTEGRATIONS
+                    or entry.domain.startswith(BATTERY_INTEGRATION_PREFIXES)
+                )
+            }
+
+        hubs = (ROLE_SOLAR_INVERTER, ROLE_SOLAR_GATEWAY, ROLE_BATTERY_GATEWAY)
+        inside: set[str] = set()  # inverters whose battery is known already
+        root_of: dict[str, str] = {}
+        for ci_id in found:
+            if roles[ci_id] != ROLE_BATTERY:
+                continue
+            hub = parent_of.get(ci_id)
+            if roles.get(hub or "") not in hubs:
+                near = [
+                    c
+                    for c, role in roles.items()
+                    if role in hubs and site(c) & site(ci_id)
+                ]
+                # A gateway goes before the inverters behind it.
+                near = [c for c in near if roles[c] != ROLE_SOLAR_INVERTER] or near
+                hub = near[0] if len(near) == 1 else None
+                if hub is None:
+                    # Which of several inverters is not known: do not make
+                    # the same battery again from their data.
+                    inside.update(near)
+                else:
+                    self._connect(ci_id, hub)
+            if hub is not None:
+                inside.add(hub)
+            root_of[ci_id] = hub or ci_id
+
+        records = {
+            rec["home_battery"]: rid
+            for rid, rec in self._records.items()
+            if "home_battery" in rec
+        }
+        for ci_id, facts in batteries.items():
+            if roles[ci_id] not in (ROLE_SOLAR_INVERTER, ROLE_SOLAR_GATEWAY):
+                continue
+            if ci_id in inside:
+                continue
+            made = records.get(ci_id)
+            # Once seen, a battery stays while the inverter sleeps.
+            if not facts.in_use and (made is None or facts.soc is not None):
+                continue
+            battery_id = made or self._new_record(now, home_battery=ci_id)
+            self._add_derived_battery(battery_id, self.cis[ci_id], facts)
+            roles[battery_id] = ROLE_BATTERY
+            self._connect(battery_id, ci_id)
+            root_of[battery_id] = ci_id
+
+        meters = [c for c, role in roles.items() if role == ROLE_ELECTRICITY_METER]
+        if len(meters) != 1:
+            return
+        for root in sorted(set(root_of.values())):
+            # An inverter behind a gateway: the gateway is the outermost.
+            above = parent_of.get(root, "")
+            if roles.get(above) in hubs:
+                root = above
+            self._connect(root, meters[0])
+
+    def _connect(self, from_ci: str, to_ci: str) -> None:
+        """Add a "connected to" relation, unless there is one."""
+        if from_ci == to_ci or any(
+            r.type == REL_CONNECTED_TO and r.from_ci == from_ci and r.to_ci == to_ci
+            for r in self.relationships
+        ):
+            return
+        self.relationships.append(
+            Relationship(from_ci, to_ci, REL_CONNECTED_TO, SOURCE_ENERGY)
+        )
+
+    def _add_derived_battery(
+        self, battery_id: str, inverter: ConfigurationItem, facts: BatteryFacts
+    ) -> None:
+        """A CI for the battery that only its inverter tells about."""
+        record = self._records[battery_id]
+        dutch = (self.hass.config.language or "en").lower().startswith("nl")
+        label = "Thuisbatterij" if dutch else "Home battery"
+        values: dict[str, Any] = {
+            "name": f"{label} ({inverter.name})",
+            "ci_class": CLASS_ENERGY_DEVICE,
+            "manufacturer": facts.manufacturer,
+            "model": facts.model,
+            "serial_number": facts.serial_number,
+            "firmware": facts.firmware,
+            "area": inverter.area,
+        }
+        sources = {k: SOURCE_ENERGY for k, v in values.items() if v}
+        self._apply_overrides(record, values, sources)
+        self.cis[battery_id] = ConfigurationItem(
+            ci_id=battery_id,
+            first_seen=record["first_seen"],
+            floor=inverter.floor,
+            present_in_ha=True,
+            energy_role=ROLE_BATTERY,
+            energy=facts.as_info(),
+            derived_from=inverter.ci_id,
+            integrations=list(inverter.integrations),
+            sources=sources,
+            **values,
+        )
+
+    @staticmethod
+    def _apply_battery_facts(ci: ConfigurationItem, facts: BatteryFacts) -> None:
+        """What the battery's entities add to what its device says."""
+        for key in ("manufacturer", "model", "serial_number", "firmware"):
+            value = getattr(facts, key)
+            if value and not getattr(ci, key) and ci.sources.get(key) != SOURCE_MANUAL:
+                setattr(ci, key, value)
+                ci.sources[key] = SOURCE_ENERGY
+        ci.energy.update(facts.as_info())
 
     @staticmethod
     def _set_energy_role(ci: ConfigurationItem, role: str) -> None:

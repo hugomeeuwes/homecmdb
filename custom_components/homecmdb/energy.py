@@ -13,13 +13,17 @@ What it adds to the CMDB:
   from what a P1 reader reports, as a CI of its own when Home Assistant has
   no device for the meter itself;
 * relations: the P1 reader *reads* the meter, a gas/water/heat meter talks
-  to the electricity meter over M-Bus (``connected_to``).
+  to the electricity meter over M-Bus (``connected_to``);
+* home batteries (see home_battery.py): on their own, in an inverter (then
+  a CI of their own, derived from the inverter) or behind a gateway.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+
+from .home_battery import BatteryFacts
 
 ROLE_ELECTRICITY_METER = "electricity_meter"
 ROLE_GAS_METER = "gas_meter"
@@ -31,6 +35,7 @@ ROLE_SOLAR_INVERTER = "solar_inverter"
 ROLE_MICRO_INVERTER = "micro_inverter"
 ROLE_SOLAR_GATEWAY = "solar_gateway"  # Envoy, DTU, ECU: collects inverters
 ROLE_BATTERY = "battery"  # home battery (not a device's battery level)
+ROLE_BATTERY_GATEWAY = "battery_gateway"  # controls batteries of their own
 ROLE_EV_CHARGER = "ev_charger"
 
 ENERGY_ROLES = (
@@ -44,7 +49,19 @@ ENERGY_ROLES = (
     ROLE_MICRO_INVERTER,
     ROLE_SOLAR_GATEWAY,
     ROLE_BATTERY,
+    ROLE_BATTERY_GATEWAY,
     ROLE_EV_CHARGER,
+)
+#: A battery level on these is stored energy: low is normal, not a battery
+#: to replace, and the device does not sleep to save it.
+STORAGE_ROLES = frozenset(
+    {
+        ROLE_BATTERY,
+        ROLE_BATTERY_GATEWAY,
+        ROLE_SOLAR_INVERTER,
+        ROLE_MICRO_INVERTER,
+        ROLE_SOLAR_GATEWAY,
+    }
 )
 #: Meters that hang on the electricity meter's M-Bus (DSMR).
 MBUS_METER_ROLES = frozenset({ROLE_GAS_METER, ROLE_WATER_METER, ROLE_HEAT_METER})
@@ -56,19 +73,26 @@ SOLAR_INTEGRATIONS = frozenset(
     {
         "apsystems",
         "enphase_envoy",
+        "foxess",
+        "foxess_modbus",
         "fronius",
         "goodwe",
         "growatt_server",
         "huawei_solar",
         "hoymiles",
+        "imeon_inverter",
+        "kaco_modbus",
+        "kostal_plenticore",
         "omnik_inverter",
         "opendtu",
         "sma",
         "solaredge",
         "solaredge_local",
+        "solaredge_modbus",
         "solarlog",
         "solarman",
         "solax",
+        "sofar",
         "solis",
         "sungrow",
         "sunsynk",
@@ -76,6 +100,11 @@ SOLAR_INTEGRATIONS = frozenset(
     }
 )
 BATTERY_INTEGRATIONS = frozenset({"powerwall", "sonnen", "sonnenbatterie"})
+#: Words that make "charger" something else than a car charger
+#: ("inverter/charger", "solar charger", "battery charger").
+_NOT_EV_WORDS = frozenset(
+    {"inverter", "omvormer", "solar", "mppt", "battery", "batterij", "multiplus"}
+)
 EV_CHARGER_INTEGRATIONS = frozenset(
     {
         "alfen_wallbox",
@@ -225,6 +254,7 @@ class DeviceHints:
     # (device_class, state_class) of the sensors
     sensor_classes: set[tuple[str | None, str | None]] = field(default_factory=set)
     entity_domains: set[str] = field(default_factory=set)
+    battery: BatteryFacts | None = None  # see home_battery.read_battery
 
 
 def _words(*texts: str | None) -> list[str]:
@@ -236,13 +266,25 @@ def _has_phrase(words: list[str], *phrases: str) -> bool:
     return any(f" {p} " in text for p in phrases)
 
 
+_INVERTER_WORDS = ("inverter", "omvormer", "wechselrichter")
+
+
+def _is_solar_gateway(words: list[str], solar: bool) -> bool:
+    if _has_phrase(words, "envoy", "opendtu", "ahoydtu", "iq gateway"):
+        return True
+    return solar and _has_phrase(words, "dtu", "ecu")
+
+
 def detect_role(hints: DeviceHints) -> str | None:
     """The energy role of a device, or None. Generic: names, entities."""
+    if set(hints.integrations) == {"marketplace"}:
+        return None  # the installed integration "Foo Wallbox", not a wallbox
     words = _words(hints.name, hints.model)
     model_words = _words(hints.model)
     keys = hints.translation_keys
     integrations = set(hints.integrations)
     device_classes = {dc for dc, _ in hints.sensor_classes}
+    solar = bool(integrations & SOLAR_INTEGRATIONS)
 
     # Chargers and batteries first: their names are clear and they often
     # come with solar integrations.
@@ -250,13 +292,13 @@ def detect_role(hints: DeviceHints) -> str | None:
         integrations & EV_CHARGER_INTEGRATIONS
         or _has_phrase(
             words,
-            "charger",
             "wallbox",
             "laadpaal",
             "laadpunt",
             "evse",
             "wall connector",
         )
+        or ("charger" in words and not _NOT_EV_WORDS & set(words))
     ) and "device_tracker" not in hints.entity_domains:
         return ROLE_EV_CHARGER
     if _has_phrase(
@@ -272,9 +314,14 @@ def detect_role(hints: DeviceHints) -> str | None:
         "thuisaccu",
     ) or (integrations & BATTERY_INTEGRATIONS and not hints.service):
         return ROLE_BATTERY
-    if "energy_storage" in device_classes and "device_tracker" not in (
-        hints.entity_domains
-    ):
+    # A gateway or inverter that also reports the storage behind it keeps its
+    # own role; the battery gets a CI of its own (see inventory.py).
+    if _is_solar_gateway(words, solar):
+        return ROLE_SOLAR_GATEWAY
+    if hints.battery is not None and not hints.service:
+        inverter = _has_phrase(words, *_INVERTER_WORDS)
+        if inverter or (solar and hints.battery.solar):
+            return ROLE_SOLAR_INVERTER
         return ROLE_BATTERY
 
     # Smart meter and P1 readers.
@@ -316,16 +363,11 @@ def detect_role(hints: DeviceHints) -> str | None:
         return ROLE_ENERGY_MONITOR
 
     # Solar.
-    solar = bool(integrations & SOLAR_INTEGRATIONS)
-    if _has_phrase(
-        words, "envoy", "iq gateway", "dtu", "ecu", "opendtu", "ahoydtu"
-    ) and (solar or _has_phrase(words, "envoy", "opendtu", "ahoydtu", "iq gateway")):
-        return ROLE_SOLAR_GATEWAY
     if _MICRO_MODEL.match(hints.model or "") and (solar or "inverter" in words):
         return ROLE_MICRO_INVERTER
     if _has_phrase(words, "micro inverter", "microinverter", "micro omvormer"):
         return ROLE_MICRO_INVERTER
-    if _has_phrase(words, "inverter", "omvormer", "wechselrichter") and (
+    if _has_phrase(words, *_INVERTER_WORDS) and (
         solar or not hints.entity_domains & {"climate", "water_heater", "fan"}
     ):
         return ROLE_SOLAR_INVERTER
