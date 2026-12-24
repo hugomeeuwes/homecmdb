@@ -3260,8 +3260,11 @@ class HomeCMDBPanel extends HTMLElement {
     for (const tr of this.shadowRoot.querySelectorAll("tr[data-ci]")) {
       tr.classList.toggle("selected", tr.dataset.ci === ciId);
     }
-    if (this._filters.mode === "map" && this._filters.focus) this._renderTable();
-    else this._map?.select(ciId);
+    if (this._filters.mode === "map" && this._filters.focus) {
+      // Another branch, or back to the whole map.
+      this._map?.invalidate();
+      this._renderTable();
+    } else this._map?.select(ciId);
     this._renderDetail();
   }
 
