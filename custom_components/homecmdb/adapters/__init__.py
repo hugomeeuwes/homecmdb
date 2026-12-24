@@ -14,6 +14,7 @@ from .base import (
     normalize_mac,
 )
 from .devices import DeviceAdapter, DeviceData
+from .dns_servers import AdGuardHomeAdapter, TechnitiumAdapter
 from .docker import DockerAdapter, PortainerAdapter
 from .easy_smart import EasySmartSwitchAdapter
 from .omv import OmvAdapter
@@ -35,6 +36,8 @@ CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     ProxmoxApiAdapter.adapter_type: ProxmoxApiAdapter,
     EasySmartSwitchAdapter.adapter_type: EasySmartSwitchAdapter,
     PiHoleAdapter.adapter_type: PiHoleAdapter,
+    AdGuardHomeAdapter.adapter_type: AdGuardHomeAdapter,
+    TechnitiumAdapter.adapter_type: TechnitiumAdapter,
     SnmpSwitchAdapter.adapter_type: SnmpSwitchAdapter,
     DockerAdapter.adapter_type: DockerAdapter,
     PortainerAdapter.adapter_type: PortainerAdapter,

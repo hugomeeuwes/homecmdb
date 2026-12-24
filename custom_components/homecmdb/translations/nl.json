@@ -234,6 +234,31 @@
           "url": "Bijvoorbeeld 192.168.1.2 of pi.hole"
         }
       },
+      "connection_adguard": {
+        "title": "AdGuard Home",
+        "description": "Voor AdGuard Home. HomeCMDB leest de DHCP-leases en -reserveringen (MAC, adres, hostnaam) als AdGuard Home je DHCP-server is, en de hostnamen die het bij adressen vond. Zonder de DHCP-server deelt AdGuard Home geen MAC-adressen: dan vult het alleen namen aan bij apparaten die al bekend zijn. Gebruik de gebruikersnaam en het wachtwoord van de webinterface; laat beide leeg als er geen login is. AdGuard Home kent geen login met alleen leesrechten.\n\nMet een routerkoppeling bepaalt de router of een apparaat online is; zonder telt een apparaat als online zolang de lease loopt.",
+        "data": {
+          "url": "Adres",
+          "username": "Gebruikersnaam",
+          "password": "Wachtwoord",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.2 of 192.168.1.2:3000"
+        }
+      },
+      "connection_technitium": {
+        "title": "Technitium DNS Server",
+        "description": "Voor Technitium DNS Server. HomeCMDB leest de DHCP-leases (MAC, adres, hostnaam). Dit helpt alleen als Technitium je DHCP-server is.\n\nMaak een aparte gebruiker bij Administration, Users en geef die alleen View op DhcpServer bij Administration, Permissions. Maak daarna een API-token voor die gebruiker (Administration, Sessions). HomeCMDB waarschuwt als het token ook dingen kan wijzigen.\n\nMet een routerkoppeling bepaalt de router of een apparaat online is; zonder telt een apparaat als online zolang de lease loopt.",
+        "data": {
+          "url": "Adres",
+          "token": "API-token",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.2:5380"
+        }
+      },
       "backup_report": {
         "title": "Back-up en weekrapport",
         "description": "Back-up: één zipbestand in /config/homecmdb/backups met alles wat HomeCMDB bewaart (je aanpassingen, samenvoegingen, handmatige apparaten en relaties, negeringen en uitzonderingen, historie, wijzigingen), de instellingen van HomeCMDB en desgewenst de geüploade handleidingen en facturen. De instellingen bevatten wachtwoorden en API-sleutels van je koppelingen: bewaar een gedownloade back-up veilig. Automatische back-ups worden 's nachts gemaakt; handmatig maken, downloaden of herstellen doe je in het paneel (Rapport & back-up). De map /config zit ook in de eigen back-ups van Home Assistant.\n\nWeekrapport: op de gekozen dag en het gekozen uur een samenvatting van de afgelopen week (nieuwe en verdwenen apparaten, wijzigingen, problemen, garantie, batterijen, certificaten, kwetsbaarheden, laatste back-up). Altijd te zien in het paneel en als event homecmdb_weekly_report met de aantallen (voor eigen automatiseringen, bijv. een melding op je telefoon); desgewenst ook als Home Assistant-melding.",
@@ -400,6 +425,8 @@
         "proxmox": "Proxmox VE (API-token, alleen lezen)",
         "tplink_easy_smart": "TP-Link Easy Smart-switch (TL-SG108E, ...)",
         "pihole": "Pi-hole 6 (netwerktabel, ook IPv6)",
+        "adguard": "AdGuard Home (DHCP-leases, hostnamen)",
+        "technitium": "Technitium DNS Server (DHCP-leases)",
         "snmp_switch": "Managed switch via SNMP (v2c/v3)",
         "docker": "Docker-host (Engine-API via proxy met leesrechten)",
         "portainer": "Portainer (alle Docker-omgevingen)",

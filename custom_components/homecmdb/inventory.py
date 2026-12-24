@@ -2013,7 +2013,9 @@ class InventoryManager(ConnectionMergeMixin):
         wifi = self.wifi
         neighbors = self._neighbor_sources()
         active = snapshot is not None or wifi is not None or bool(neighbors)
-        clients = self._network_clients(snapshot, wifi, neighbors)
+        clients = self._network_clients(
+            snapshot, wifi, neighbors, self._neighbor_hostnames()
+        )
 
         ci_by_mac: dict[str, str] = {}
         # Present HA devices first, so they win over removed ones.
@@ -2356,6 +2358,7 @@ class InventoryManager(ConnectionMergeMixin):
         snapshot: NetworkSnapshot | None,
         wifi: WifiSnapshot | None,
         neighbors: list[dict[str, NetworkClient]] | None = None,
+        hostnames: dict[str, str] | None = None,
     ) -> dict[str, NetworkClient]:
         """Router, wifi and neighbour clients per MAC (router data first).
 
@@ -2388,6 +2391,10 @@ class InventoryManager(ConnectionMergeMixin):
                     )
         for client in clients.values():
             client.ips.sort(key=_ip_sort_key)
+            if not client.hostname and hostnames:
+                client.hostname = next(
+                    (hostnames[ip] for ip in client.ips if ip in hostnames), None
+                )
         return clients
 
     def _neighbor_sources(self) -> list[dict[str, NetworkClient]]:
@@ -2395,8 +2402,20 @@ class InventoryManager(ConnectionMergeMixin):
         return [
             data.clients
             for _conn_id, coordinator in sorted(self.connections.items())
-            if (data := coordinator.data) is not None and data.kind == KIND_NEIGHBORS
+            if (data := coordinator.data) is not None
+            and data.kind == KIND_NEIGHBORS
+            # A DNS server that is not the DHCP server may know no devices;
+            # it then says nothing about who is online either.
+            and data.clients
         ]
+
+    def _neighbor_hostnames(self) -> dict[str, str]:
+        """Host names per address that connections know (e.g. AdGuard Home)."""
+        names: dict[str, str] = {}
+        for _conn_id, coordinator in sorted(self.connections.items()):
+            if (data := coordinator.data) is not None:
+                names = {**data.hostnames, **names}
+        return names
 
     def _merge_wifi(self, wifi: WifiSnapshot, ci_by_mac: dict[str, str]) -> None:
         """Add access point, band and network to CIs; link them to their AP.
