@@ -412,7 +412,7 @@ class ConnectionMergeMixin:
             self.relationships.append(
                 Relationship(ci.ci_id, nas.ci_id, REL_RUNS_ON, SOURCE_CONNECTION)
             )
-        # Virtual machines the NAS runs.
+        # Virtual machines and system containers (LXC, jails) the NAS runs.
         runs_on = {
             r.from_ci: r.to_ci for r in self.relationships if r.type == REL_RUNS_ON
         }
@@ -420,7 +420,12 @@ class ConnectionMergeMixin:
             ci = self._record_ci(
                 "nas_guest",
                 f"{conn_id}/{guest.guest_id}",
-                {"name": guest.name, "ci_class": CLASS_VIRTUAL_MACHINE},
+                {
+                    "name": guest.name,
+                    "ci_class": CLASS_VIRTUAL_MACHINE
+                    if guest.kind == "vm"
+                    else CLASS_CONTAINER,
+                },
                 now,
                 online=guest.running,
             )

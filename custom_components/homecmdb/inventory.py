@@ -1876,10 +1876,12 @@ class InventoryManager(ConnectionMergeMixin):
         def is_vm(ci: ConfigurationItem) -> bool:
             if ci.ci_class == CLASS_VIRTUAL_MACHINE:
                 return True
-            # A Proxmox LXC container is a whole system too (not Docker).
+            # An LXC container or jail is a whole system too (not Docker).
             return ci.ci_class == CLASS_CONTAINER and (
                 DOMAIN_PROXMOX in ci.integrations
-                or "pve_guest" in self._records.get(ci.ci_id, {})
+                or not {"pve_guest", "nas_guest"}.isdisjoint(
+                    self._records.get(ci.ci_id, {})
+                )
             )
 
         self.relationships, self._folded = fold_virtual_machines(

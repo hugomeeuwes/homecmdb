@@ -318,6 +318,21 @@
           "url": "Bijvoorbeeld 192.168.1.10 (https op poort 5001 als er niets anders staat) of http://192.168.1.10:5000.",
           "verify_ssl": "Laat uit bij het standaard zelfondertekende certificaat van DSM."
         }
+      },
+      "connection_truenas": {
+        "title": "TrueNAS",
+        "description": "HomeCMDB leest TrueNAS (SCALE / Community Edition en CORE) met een API-sleutel: versie en updates, schijven, pools met hun gezondheid en hoe vol ze zijn, gedeelde mappen, virtuele machines, systeemcontainers en apps.\n\nTrueNAS 25.04 of nieuwer, met alleen leesrechten:\n1. Credentials > Users > Add: gebruiker 'homecmdb' met TrueNAS Access en de rol 'Readonly Admin'.\n2. Kies die gebruiker > View API Keys > Add API Key. Kopieer de sleutel (wordt één keer getoond).\nEen sleutel die iets kan wijzigen, wordt gemeld.\n\nTrueNAS CORE en SCALE tot en met 24.10: maak een sleutel onder API Keys in het instellingenmenu van de webinterface. Die sleutels hebben altijd volledige rechten; HomeCMDB roept alleen leesfuncties aan.\n\nDekt een Docker- of Portainer-koppeling deze NAS al, dan komen de containers daarvandaan.",
+        "data": {
+          "url": "Adres",
+          "api_key": "API-sleutel",
+          "username": "Gebruikersnaam bij de sleutel (optioneel)",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.10. Alleen https: TrueNAS trekt een sleutel in die via http wordt verstuurd.",
+          "username": "Alleen nodig als TrueNAS de sleutel alleen niet accepteert.",
+          "verify_ssl": "Laat uit bij het standaard zelfondertekende certificaat."
+        }
       }
     },
     "error": {
@@ -390,7 +405,8 @@
         "portainer": "Portainer (alle Docker-omgevingen)",
         "snmp_printer": "Netwerkprinter via SNMP (toner, inkt, pagina's)",
         "omv": "openmediavault (schijven, opslag, updates)",
-        "synology": "Synology (schijven, opslag, VM's, containers, updates)"
+        "synology": "Synology (schijven, opslag, VM's, containers, updates)",
+        "truenas": "TrueNAS (schijven, pools, mappen, VM's, apps, updates)"
       }
     },
     "rules": {
