@@ -184,14 +184,24 @@ async def test_generic_tracker_and_mikrotik(hass: HomeAssistant) -> None:
         "asuswrt",
         "pc",
         "home",
-        {"mac": PC_MAC, "ip": "192.168.50.10", "host_name": "desktop"},
+        {
+            "source_type": "router",
+            "mac": PC_MAC,
+            "ip": "192.168.50.10",
+            "host_name": "desktop",
+        },
     )
     _tracker(
         hass,
         "mikrotik",
         "phone",
         "home",
-        {"mac": PHONE_MAC, "ip": "192.168.88.20", "ssid": "MikroTik-5G"},
+        {
+            "source_type": "router",
+            "mac": PHONE_MAC,
+            "ip": "192.168.88.20",
+            "ssid": "MikroTik-5G",
+        },
     )
     snap = read_wifi(hass, set())
     assert snap is not None and not snap.access_points
@@ -200,3 +210,99 @@ async def test_generic_tracker_and_mikrotik(hass: HomeAssistant) -> None:
     assert pc.connection_type is None
     phone = snap.clients[PHONE_MAC]
     assert phone.connection_type == "wireless" and phone.network == "MikroTik-5G"
+
+
+async def test_any_router_integration(hass: HomeAssistant) -> None:
+    """An integration HomeCMDB does not know is read by what its trackers say."""
+    router = {"source_type": "router"}
+    _tracker(
+        hass,
+        "some_brand",
+        "phone",
+        "home",
+        {**router, "mac": PHONE_MAC, "connection_type": "5 GHz"},
+    )
+    _tracker(
+        hass,
+        "some_brand",
+        "pc",
+        "home",
+        {**router, "mac": PC_MAC, "connection_type": "Wired"},
+    )
+    # No network client: no MAC, or not a router tracker.
+    _tracker(hass, "ping", "host", "home", router)
+    _tracker(
+        hass, "beacon", "tag", "home", {"source_type": "bluetooth_le", "mac": AP_MAC}
+    )
+    snap = read_wifi(hass, set())
+    assert snap is not None and set(snap.clients) == {PHONE_MAC, PC_MAC}
+    phone = snap.clients[PHONE_MAC]
+    assert (phone.connection_type, phone.band) == ("wireless", "5 GHz")
+    pc = snap.clients[PC_MAC]
+    assert (pc.connection_type, pc.band) == ("wired", None)
+    assert read_wifi(hass, {"some_brand"}) is None
+
+
+async def test_devolo_adapter_is_access_point(hass: HomeAssistant) -> None:
+    """A client seen by two adapters hangs on the one it is connected to."""
+    dev_reg, ent_reg = dr.async_get(hass), er.async_get(hass)
+    # The adapter that no longer sees the phone comes last: it must not win.
+    for serial, mac, state, attrs in (
+        ("1", AP_MAC, "home", {"wifi": "Guest", "band": "5 GHz"}),
+        ("2", REPEATER_MAC, "not_home", {}),
+    ):
+        entry = MockConfigEntry(domain="devolo_home_network", unique_id=serial)
+        entry.add_to_hass(hass)
+        dev_reg.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={("devolo_home_network", serial)},
+            connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+            name=f"Magic 2 WiFi {serial}",
+        )
+        tracker = ent_reg.async_get_or_create(
+            "device_tracker",
+            "devolo_home_network",
+            f"{serial}_{PHONE_MAC}",
+            config_entry=entry,
+        )
+        hass.states.async_set(
+            tracker.entity_id,
+            state,
+            {"source_type": "router", "mac": PHONE_MAC, **attrs},
+        )
+    snap = read_wifi(hass, set())
+    assert snap is not None
+    phone = snap.clients[PHONE_MAC]
+    assert phone.online and phone.access_point_mac == AP_MAC
+    assert (phone.connection_type, phone.band, phone.network) == (
+        "wireless",
+        "5 GHz",
+        "guest",
+    )
+    assert snap.access_points[AP_MAC].name == "Magic 2 WiFi 1"
+
+
+async def test_generic_client_is_not_a_router(hass: HomeAssistant) -> None:
+    """A device a router integration made for a client is not a router."""
+    freebox = MockConfigEntry(domain="freebox")
+    freebox.add_to_hass(hass)
+    client = dr.async_get(hass).async_get_or_create(
+        config_entry_id=freebox.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, PC_MAC)},
+        name="desktop",
+    )
+    _tracker(
+        hass,
+        "freebox",
+        "pc",
+        "home",
+        {"source_type": "router", "mac": PC_MAC, "ip": "192.168.1.30"},
+        client.id,
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="HomeCMDB")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    cis = [c for c in entry.runtime_data.cis.values() if c.name == "desktop"]
+    assert len(cis) == 1 and cis[0].ci_class != CLASS_NETWORK_DEVICE
+    assert cis[0].ip_addresses == ["192.168.1.30"]

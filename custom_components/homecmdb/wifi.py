@@ -3,17 +3,20 @@
 A wifi source reads what an existing Home Assistant integration for a mesh
 or access-point system already knows (device trackers and their
 attributes) and returns it in a vendor-neutral shape. No extra login is
-needed: if the integration is set up in HA, HomeCMDB uses it. Supporting
-another brand means writing one ``WifiSource`` subclass and registering it.
+needed: if the integration is set up in HA, HomeCMDB uses it. Integrations
+with router trackers are found by what those trackers say, not by brand; only
+a brand that tells more in its own way needs a ``WifiSource`` subclass.
 """
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
+from homeassistant.components.device_tracker import ATTR_SOURCE_TYPE, SourceType
 from homeassistant.const import STATE_HOME
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr
@@ -190,9 +193,10 @@ class TrackerSource(WifiSource):
     Most router integrations in Home Assistant (UniFi, FRITZ!Box, Omada,
     MikroTik, ASUSWRT, Netgear, ...) create a ``device_tracker`` per client
     with at least its MAC and often its IP and host name. That alone puts
-    the client on the network map, also without a router adapter. Brands
-    whose trackers also tell the access point, band or SSID override
-    ``details``.
+    the client on the network map, also without a router adapter. Band,
+    SSID and wired or wireless are read when the attributes say so in plain
+    words. Brands that tell it in their own way, or that name the access
+    point, override ``details`` or ``tracker_ap``.
     """
 
     def __init__(self, domain: str) -> None:
@@ -201,7 +205,20 @@ class TrackerSource(WifiSource):
 
     def details(self, attrs: Mapping[str, Any], online: bool) -> dict[str, Any]:
         """Access point (``ap_mac`` or ``ap_name``), connection, band, network."""
-        return {}
+        raw = str(attrs.get("connection_type") or "").strip().lower()
+        band = _plain_band(attrs.get("band")) or _plain_band(raw)
+        network = attrs.get("ssid") or None
+        if band or network:
+            connection = CONNECTION_WIRELESS
+        else:
+            connection = _CONNECTIONS.get(raw)
+        return {"connection": connection, "band": band, "network": network}
+
+    def tracker_ap(
+        self, dev_reg: dr.DeviceRegistry, entry: er.RegistryEntry
+    ) -> str | None:
+        """MAC of the access point this tracker itself belongs to, if any."""
+        return None
 
     def read(self, hass: HomeAssistant) -> WifiSnapshot | None:
         ent_reg = er.async_get(hass)
@@ -224,6 +241,9 @@ class TrackerSource(WifiSource):
             if mac is None:
                 continue
             online = state.state == STATE_HOME
+            # One tracker per access point: the one that sees the client wins.
+            if not online and (seen := clients.get(mac)) and seen.online:
+                continue
             info = self.details(attrs, online)
             name = (
                 attrs.get("host_name")
@@ -232,6 +252,8 @@ class TrackerSource(WifiSource):
                 or _name(state)
             )
             ap_mac = normalize_mac(info.get("ap_mac"))
+            if ap_mac is None and online:
+                ap_mac = self.tracker_ap(dev_reg, entry)
             if ap_mac == mac:
                 ap_mac = None
             clients[mac] = WifiClient(
@@ -297,6 +319,24 @@ class TrackerSource(WifiSource):
         return WifiSnapshot(aps, clients, self.domain)
 
 
+_CONNECTIONS = {
+    "wired": CONNECTION_WIRED,
+    "ethernet": CONNECTION_WIRED,
+    "lan": CONNECTION_WIRED,
+    "wireless": CONNECTION_WIRELESS,
+    "wifi": CONNECTION_WIRELESS,
+    "wi-fi": CONNECTION_WIRELESS,
+    "wlan": CONNECTION_WIRELESS,
+}
+_PLAIN_BAND = re.compile(r"(2\.4|5|6)\s*g(?:hz)?\b", re.IGNORECASE)
+
+
+def _plain_band(value: Any) -> str | None:
+    """Normalise a band written out ("5 GHz", "2.4G"); None for anything else."""
+    match = _PLAIN_BAND.match(str(value or "").strip())
+    return f"{match[1]} GHz" if match else None
+
+
 _UNIFI_RADIOS = {"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}
 
 
@@ -346,17 +386,32 @@ class FritzSource(TrackerSource):
         }
 
 
-class MikrotikSource(TrackerSource):
-    """MikroTik: wireless clients carry ``ssid`` (and ``interface``)."""
+class DevoloSource(TrackerSource):
+    """devolo Home Network: every adapter with wifi has its own config entry
+    and its own trackers, so the entry tells the access point; ``wifi`` is
+    Main or Guest."""
 
     def __init__(self) -> None:
-        """Read the ``mikrotik`` integration."""
-        super().__init__("mikrotik")
+        """Read the ``devolo_home_network`` integration."""
+        super().__init__("devolo_home_network")
 
     def details(self, attrs: Mapping[str, Any], online: bool) -> dict[str, Any]:
-        if not attrs.get("ssid"):
-            return {}
-        return {"connection": CONNECTION_WIRELESS, "network": attrs["ssid"]}
+        info = super().details(attrs, online)
+        network = str(attrs.get("wifi") or "").lower()
+        if network in ("main", "guest"):
+            info["network"] = network
+            info["connection"] = CONNECTION_WIRELESS
+        return info
+
+    def tracker_ap(
+        self, dev_reg: dr.DeviceRegistry, entry: er.RegistryEntry
+    ) -> str | None:
+        if entry.config_entry_id is None:
+            return None
+        for device in dr.async_entries_for_config_entry(dev_reg, entry.config_entry_id):
+            if any(identifier[0] == self.domain for identifier in device.identifiers):
+                return _device_mac(dev_reg, device.id)
+        return None
 
 
 def _device_domains(hass: HomeAssistant, device: dr.DeviceEntry) -> set[str]:
@@ -371,32 +426,39 @@ def _device_domains(hass: HomeAssistant, device: dr.DeviceEntry) -> set[str]:
     return domains
 
 
+#: Brands that tell more than the generic trackers do. They win per client.
 WIFI_SOURCES: dict[str, WifiSource] = {
     source.domain: source
-    for source in (
-        # Sources that know the access point come first: they win per client.
-        TplinkDecoSource(),
-        UnifiSource(),
-        FritzSource(),
-        MikrotikSource(),
-        TrackerSource("tplink_omada"),
-        TrackerSource("asuswrt"),
-        TrackerSource("netgear"),
-        TrackerSource("keenetic_ndms2"),
-        TrackerSource("huawei_lte"),
-        TrackerSource("ruckus_unleashed"),
-        TrackerSource("vodafone_station"),
-        TrackerSource("nmap_tracker"),
-    )
+    for source in (TplinkDecoSource(), UnifiSource(), FritzSource(), DevoloSource())
 }
+
+
+def wifi_sources(hass: HomeAssistant, excluded: set[str]) -> list[WifiSource]:
+    """Return the sources in use: known brands first, then every other
+    integration, core or custom, whose router trackers carry a MAC address."""
+    ent_reg = er.async_get(hass)
+    generic: set[str] = set()
+    for state in hass.states.async_all("device_tracker"):
+        if (
+            state.attributes.get(ATTR_SOURCE_TYPE) == SourceType.ROUTER
+            and normalize_mac(state.attributes.get("mac"))
+            and (entry := ent_reg.async_get(state.entity_id)) is not None
+        ):
+            generic.add(entry.platform)
+    return [
+        source
+        for domain, source in WIFI_SOURCES.items()
+        if domain not in excluded and hass.config_entries.async_entries(domain)
+    ] + [
+        TrackerSource(domain)
+        for domain in sorted(generic - excluded - set(WIFI_SOURCES))
+    ]
 
 
 def read_wifi(hass: HomeAssistant, excluded: set[str]) -> WifiSnapshot | None:
     """Combine all wifi sources whose integration is set up and not excluded."""
     snapshot: WifiSnapshot | None = None
-    for domain, source in WIFI_SOURCES.items():
-        if domain in excluded or not hass.config_entries.async_entries(domain):
-            continue
+    for source in wifi_sources(hass, excluded):
         data = source.read(hass)
         if data is None:
             continue
