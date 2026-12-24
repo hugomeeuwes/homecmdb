@@ -21,7 +21,7 @@ const HOSTING = new Set(["part_of", "runs_on"]);
 // The router is the top of the network: the item most others reach the
 // network through directly. It gets no anchor itself, so a router that runs
 // as a VM on a host behind that same router does not become a circle.
-const findRoot = (ids, relations, isRouter) => {
+export const findRoot = (ids, relations, isRouter) => {
   const count = new Map();
   for (const r of relations) {
     if (r.source === "router" && ids.has(r.from_ci) && ids.has(r.to_ci)) {
