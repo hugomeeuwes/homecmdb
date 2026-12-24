@@ -346,6 +346,20 @@
           "url": "For example 192.168.1.10 (https). If SSL is off under Management Access: http://192.168.1.10. The key then crosses your network unencrypted.",
           "verify_ssl": "Leave off for a self-signed certificate."
         }
+      },
+      "connection_qnap": {
+        "title": "QNAP",
+        "description": "HomeCMDB reads a QNAP (QTS or QuTS hero): version and firmware update, drives, volumes with how full they are, and shared folders.\n\nUse an account that can only look (QTS 5.1 or newer):\n1. Control Panel > Privilege > Users: create user 'homecmdb' with no access to any shared folder or application.\n2. Control Panel > Privilege > Delegated Administration: give that user the role 'System Monitoring'.\nLeave 2-step verification off for this user and log in with it once in the web interface to accept the agreements. An administrator account is reported.\n\nOlder versions of QTS need an administrator account.\n\nContainers are not read from the QNAP itself: add a Docker host or Portainer connection for those.",
+        "data": {
+          "url": "Address",
+          "username": "User name",
+          "password": "Password",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.10 (https on port 443) or http://192.168.1.10:8080. Over http the password crosses your network unencrypted.",
+          "verify_ssl": "Leave off for the default self-signed certificate."
+        }
       }
     },
     "error": {
@@ -420,7 +434,8 @@
         "omv": "openmediavault (disks, storage, updates)",
         "synology": "Synology (disks, storage, VMs, containers, updates)",
         "truenas": "TrueNAS (disks, pools, shares, VMs, apps, updates)",
-        "unraid": "Unraid (array, pools, shares, VMs, containers)"
+        "unraid": "Unraid (array, pools, shares, VMs, containers)",
+        "qnap": "QNAP (disks, volumes, shares, updates)"
       }
     },
     "rules": {
