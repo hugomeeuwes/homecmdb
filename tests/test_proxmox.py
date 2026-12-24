@@ -2,7 +2,7 @@
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.const import DOMAIN
 from custom_components.homecmdb.proxmox import host_matches, proxmox_kind
@@ -53,7 +53,7 @@ async def test_proxmox_layers(hass: HomeAssistant) -> None:
         name="OPNsense",
         model="VM",
         entry_type=dr.DeviceEntryType.SERVICE,
-        via_device=("proxmoxve", f"{pve.entry_id}_node_node/pve"),
+        via_device_id=node.id,
     )
     ct = dev_reg.async_get_or_create(
         config_entry_id=pve.entry_id,
@@ -61,7 +61,7 @@ async def test_proxmox_layers(hass: HomeAssistant) -> None:
         name="immich",
         model="Container",
         entry_type=dr.DeviceEntryType.SERVICE,
-        via_device=("proxmoxve", f"{pve.entry_id}_node_node/pve"),
+        via_device_id=node.id,
     )
     firewall = dev_reg.async_get_or_create(
         config_entry_id=opn.entry_id,

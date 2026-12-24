@@ -3,7 +3,7 @@
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.const import DOMAIN
 from custom_components.homecmdb.wifi import read_wifi
@@ -35,13 +35,13 @@ def _setup_deco(hass: HomeAssistant) -> dict[str, str]:
         identifiers={("tplink_deco", SAT_MAC)},
         name="Deco zolder",
         model="X50",
-        via_device=("tplink_deco", MAIN_MAC),
+        via_device_id=main.id,
     )
     phone = dev_reg.async_get_or_create(
         config_entry_id=mobile.entry_id,
         identifiers={("mobile_app", "phone")},
         connections={(dr.CONNECTION_NETWORK_MAC, PHONE_MAC)},
-        name="Telefoon Hugo",
+        name="Telefoon Kim",
     )
 
     def tracker(uid: str, device_id: str, state: str, attrs: dict) -> None:
@@ -171,7 +171,11 @@ async def test_wifi_merge(hass: HomeAssistant) -> None:
     assert sum(1 for r in manager.relationships if r.from_ci == sat.ci_id) == 1
 
     # Roaming: the phone moves to the main Deco.
-    state = hass.states.get("device_tracker.tplink_deco_client_phone")
+    state = hass.states.get(
+        er.async_get(hass).async_get_entity_id(
+            "device_tracker", "tplink_deco", "client_phone"
+        )
+    )
     hass.states.async_set(
         state.entity_id, "home", {**state.attributes, "deco_mac": MAIN_MAC}
     )

@@ -2,7 +2,7 @@
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.const import DOMAIN
 from custom_components.homecmdb.reconcile import Fragment, reconcile
@@ -91,14 +91,14 @@ async def test_auto_merge_and_provenance(hass: HomeAssistant) -> None:
         config_entry_id=_entry(hass, "dlna_dmr").entry_id,
         connections={(dr.CONNECTION_UPNP, f"uuid:{UDN}")},
         identifiers={("dlna_dmr", "x")},
-        name="[AV] Samsung AKG VL3",
+        name="[AV] Samsung Soundbar",
         manufacturer="Samsung",
     )
     av2 = dev_reg.async_get_or_create(
         config_entry_id=_entry(hass, "samsungtv").entry_id,
         connections={(dr.CONNECTION_UPNP, UDN.upper())},
         identifiers={("samsungtv", "y")},
-        name="[AV] Samsung AKG VL3",
+        name="[AV] Samsung Soundbar",
     )
     entry = await _setup(hass)
     manager = entry.runtime_data
@@ -124,12 +124,12 @@ async def test_manual_merge_split_and_dismiss(
     cast = dev_reg.async_get_or_create(
         config_entry_id=_entry(hass, "cast").entry_id,
         identifiers={("cast", "c1")},
-        name="DIW7022-9431B9",
+        name="ATV1000-00AB12",
     )
     remote = dev_reg.async_get_or_create(
         config_entry_id=_entry(hass, "androidtv_remote").entry_id,
         identifiers={("androidtv_remote", "r1")},
-        name="DIW7022-9431B9",
+        name="ATV1000-00AB12",
     )
     entry = await _setup(hass)
     manager = entry.runtime_data

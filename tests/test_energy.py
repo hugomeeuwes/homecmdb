@@ -4,7 +4,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.const import CONF_ENERGY_ENABLED, DOMAIN
 from custom_components.homecmdb.energy import (
@@ -147,7 +147,7 @@ async def test_p1_reader_gets_meter_and_gas_meter_hangs_off_it(
         manufacturer="HomeWizard",
         model="Wi-Fi P1 Meter",
         serial_number=b"G0012345".hex(),
-        via_device=("homewizard", "5c2faf000001"),
+        via_device_id=p1.id,
     )
 
     manager = await _setup(hass)
@@ -230,7 +230,7 @@ async def test_micro_inverters_and_module_off(hass: HomeAssistant) -> None:
         "Inverter 4821",
         manufacturer="Enphase",
         model="Inverter",
-        via_device=("enphase_envoy", "1221"),
+        via_device_id=gw.id,
     )
     manager = await _setup(hass)
     by_dev = {c.ha_device_id: c for c in manager.cis.values()}

@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.adapters import NetworkClient
 from custom_components.homecmdb.certs import describe_certificate
@@ -159,7 +159,7 @@ async def test_certificate_only_on_the_host_it_belongs_to(hass: HomeAssistant) -
         identifiers={("proxmoxve", "vm")},
         name="omv",
         configuration_url=url,
-        via_device=("proxmoxve", "node"),
+        via_device_id=node.id,
     )
     storage = dev_reg.async_get_or_create(
         config_entry_id=src.entry_id,

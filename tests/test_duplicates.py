@@ -4,8 +4,8 @@ import time
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.test_util.aiohttp import (
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import (
     AiohttpClientMocker,
 )
 
@@ -213,16 +213,16 @@ async def test_container_seen_twice(
             name=name,
             manufacturer="Docker" if name.startswith("C") else None,
             configuration_url=url,
-            **({"via_device": ("nas", via)} if via else {}),
+            via_device_id=via,
         )
 
     nas = device("NAS", url="http://192.168.100.5")
-    project = device("Compose immich", "NAS")
-    server = device("Container immich_server", "Compose immich")
-    device("Container unknown", "NAS")
+    project = device("Compose immich", nas.id)
+    server = device("Container immich_server", project.id)
+    device("Container unknown", nas.id)
     # The same name on another machine.
-    device("Other NAS", url="http://192.168.100.77")
-    device("Container immich_postgres", "Other NAS")
+    other = device("Other NAS", url="http://192.168.100.77")
+    device("Container immich_postgres", other.id)
     _mock_docker(aioclient_mock)
     entry = MockConfigEntry(domain=DOMAIN, options={"connections": [DOCKER]})
     entry.add_to_hass(hass)
