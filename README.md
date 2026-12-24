@@ -1,6 +1,6 @@
 # HomeCMDB
 
-A configuration management database (CMDB) for your home network, as a Home Assistant integration. Think of an IT operations tool such as ServiceNow ITOM, but for the house: one inventory of every device, VM and service, how they hang together, and what needs attention.
+A configuration management database (CMDB) for your home network, as a Home Assistant integration. Think of the tools IT departments use to manage their systems, but for the house: one inventory of every device, VM and service, how they hang together, and what needs attention.
 
 HomeCMDB builds the inventory from what Home Assistant already knows, adds what your router, mesh wifi and other systems see, and keeps it up to date by itself. Everything runs locally; HomeCMDB sends nothing to the internet unless you switch on a module that says so or ask an AI.
 
