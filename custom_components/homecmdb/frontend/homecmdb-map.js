@@ -8,6 +8,11 @@ const CYTOSCAPE_URL = new URL(
   import.meta.url,
 ).href;
 let cytoscapeModule = null;
+const LAYOUTS_URL = new URL(
+  `./homecmdb-map-layouts.js${new URL(import.meta.url).search}`,
+  import.meta.url,
+).href;
+const { anchors, impliedRelations, clusterLayout, treeLayout, shelves } = await import(LAYOUTS_URL);
 
 // Relations that place a CI "under" another one (child -> parent).
 const TREE_TYPES = new Set(["connected_to", "runs_on", "part_of", "passthrough_to"]);
@@ -45,18 +50,21 @@ export const GROUP_ORDER = ["wifi", "thread", "ethernet", "zigbee", "zwave", "bl
 export const LEGEND_CLASSES = Object.keys(CLASS_STYLE);
 export const classColor = (cls) => (CLASS_STYLE[cls] || CLASS_STYLE.unknown).color;
 
-// Force-directed: hubs (router, mesh nodes, coordinator, host) end up in the
-// middle of their own cluster. Tree layouts get far too wide with ~100 leaves.
-const layoutOptions = (randomize) => ({
+// How the map arranges the items (see homecmdb-map-layouts.js).
+export const ARRANGEMENTS = ["clusters", "tree", "free"];
+
+// "free": force-directed, starting from the clusters so that related items
+// begin close together and the same network gives the same picture.
+const FREE_LAYOUT = {
   name: "cose",
   animate: false,
-  randomize,
-  nodeRepulsion: () => 6000,
-  idealEdgeLength: () => 50,
-  nodeOverlap: 8,
+  randomize: false,
+  fit: false,
+  nodeRepulsion: () => 9000,
+  idealEdgeLength: () => 60,
+  nodeOverlap: 12,
   numIter: 400,
-  padding: 20,
-});
+};
 
 export class NetworkMap {
   // onSelect(id, open): select an item (open = also show its details);
@@ -74,9 +82,12 @@ export class NetworkMap {
     this._structure = "";
     this._viewKey = null;
     this._pins = {};
+    this._forgetOldPins();
     this._hidden = new Set(this._load("hidden", []));
     this._highlighted = null;
+    this._folded = new Set(this._load("folded", []));
     this.dragBranch = true;
+    this.arrangement = ARRANGEMENTS[0];
   }
 
   // Build the graph from the CIs the list would show, plus the devices on the
@@ -86,7 +97,7 @@ export class NetworkMap {
   // groupBy(ci) -> key or null: put the items in columns side by side (e.g.
   // per transport); items without a key join the column of most of their
   // children. groupLabel(key) names a column.
-  static graph(visible, byId, allRelations, severityOf, { isolated, layers, focus, groupBy, groupLabel, iconOf }) {
+  static graph(visible, byId, allRelations, severityOf, { isolated, layers, focus, groupBy, groupExact, groupLabel, iconOf }) {
     const relations = allRelations.filter((r) => layers.has(layerOf(r)));
     const children = new Map();
     // What an item needs: its parents, and (with that layer on) what it
@@ -121,10 +132,12 @@ export class NetworkMap {
     }
     const nodes = new Set(shown);
     walk(shown, needs, nodes);
+    const drawn = relations.filter((r) => nodes.has(r.from_ci) && nodes.has(r.to_ci) && r.from_ci !== r.to_ci);
+    const up = anchors(nodes, drawn, (id) => Object.keys(byId.get(id).wan || {}).length > 0);
+    const implied = impliedRelations(drawn);
     const edges = [];
     const linked = new Set();
-    for (const r of relations) {
-      if (!nodes.has(r.from_ci) || !nodes.has(r.to_ci) || r.from_ci === r.to_ci) continue;
+    for (const r of drawn) {
       // Draw from parent to child (the router is the root).
       edges.push({
         group: "edges",
@@ -132,12 +145,12 @@ export class NetworkMap {
         // Zigbee mesh: weak links (low LQI) stand out.
         classes: `t-${r.type} s-${r.source}${
           r.source === "zigbee_mesh" && (byId.get(r.from_ci)?.mesh_lqi ?? 255) < 80 ? " weak" : ""
-        }`,
+        }${up.get(r.from_ci) === r.to_ci ? "" : " cross"}${implied.has(r) ? " implied" : ""}`,
       });
       linked.add(r.from_ci);
       linked.add(r.to_ci);
     }
-    const groups = groupBy ? NetworkMap._groups(nodes, byId, children, groupBy) : null;
+    const groups = groupBy ? NetworkMap._groups(nodes, byId, children, groupBy, groupExact) : null;
     const elements = [];
     for (const id of nodes) {
       if (!isolated && !linked.has(id) && id !== focus) continue;
@@ -155,11 +168,13 @@ export class NetworkMap {
         data: {
           id,
           label,
+          name: label,
           color: picture ? "#ffffff" : style.color,
           shape: style.shape,
           size: icon ? Math.max(style.size + 8, 24) : style.size,
           icon: icon || undefined,
           group,
+          up: up.get(id),
           parent: group ? `group:${group}` : undefined,
         },
         classes: [
@@ -172,7 +187,15 @@ export class NetworkMap {
           .join(" "),
       });
     }
-    // Groups (transport, subnet, VLAN) are boxes around their members.
+    // Items with several others below them carry the overview: larger names.
+    const below = new Map();
+    for (const e of elements) if (e.data.up) below.set(e.data.up, (below.get(e.data.up) || 0) + 1);
+    for (const e of elements) if ((below.get(e.data.id) || 0) >= 3) e.classes += " hub";
+    // Lines from one box to another cross everything in between.
+    if (groups) {
+      for (const e of edges) if (groups.get(e.data.source) !== groups.get(e.data.target)) e.classes += " between";
+    }
+    // Groups (transport, subnet, VLAN, ...) are boxes around their members.
     const boxes = [];
     if (groups) {
       for (const key of new Set(elements.map((e) => e.data.group))) {
@@ -188,7 +211,7 @@ export class NetworkMap {
     return [...boxes, ...elements, ...edges];
   }
 
-  static _groups(nodes, byId, children, groupBy) {
+  static _groups(nodes, byId, children, groupBy, exact) {
     const groups = new Map();
     for (const id of nodes) {
       const key = groupBy(byId.get(id));
@@ -196,7 +219,7 @@ export class NetworkMap {
     }
     // Hubs (router, border router, host) follow most of their children;
     // repeat so a chain of hubs is filled from the bottom up.
-    for (let round = 0; round < 6; round++) {
+    for (let round = 0; round < 6 && !exact; round++) {
       let changed = false;
       for (const id of nodes) {
         if (groups.has(id)) continue;
@@ -215,18 +238,20 @@ export class NetworkMap {
     return groups;
   }
 
-  async render(elements, { selected, textColor, accent, viewKey = "" }) {
+  async render(elements, { selected, textColor, background, accent, viewKey = "" }) {
     if (!cytoscapeModule) cytoscapeModule = (await import(CYTOSCAPE_URL)).default;
     const first = !this._cy;
-    if (first) this._create(textColor, accent);
+    if (first) this._create(textColor, background, accent);
     const cy = this._cy;
     if (viewKey !== this._viewKey) {
       this._viewKey = viewKey;
-      this._pins = this._load(`pins:${viewKey}`, {});
+      this._pins = this._load(`offsets:${viewKey}`, {});
     }
     cy.resize(); // the container may just have become visible
     const structure = elements.map((e) => `${e.data.id}@${e.data.group || ""}`).sort().join(",");
     const changed = structure !== this._structure;
+    const added = [];
+    const box = cy.elements().boundingBox();
     cy.batch(() => {
       if (changed) {
         const wanted = new Set(elements.map((e) => e.data.id));
@@ -240,6 +265,7 @@ export class NetworkMap {
         if (existing.nonempty()) {
           const { parent, ...data } = el.data;
           existing.data(data);
+          if (existing.isNode() && !data.up) existing.removeData("up");
           // Keep what the user switched on (highlight, hidden, selection).
           const keep = KEEP_CLASSES.filter((c) => existing.hasClass(c));
           existing.classes([el.classes || "", ...keep].join(" "));
@@ -248,11 +274,11 @@ export class NetworkMap {
           }
         } else {
           cy.add(el);
+          if (el.group === "nodes") added.push(el.data.id);
         }
       }
-      cy.nodes().forEach((n) => {
-        n.toggleClass("hidden", this._hidden.has(n.id()));
-      });
+      this._applyHidden();
+      cy.edges().toggleClass("taxi", this.arrangement === "tree");
     });
     if (changed) {
       this._structure = structure;
@@ -263,22 +289,22 @@ export class NetworkMap {
         // Live updates must not move the map under the user's cursor: new
         // items are placed next to their parent and nothing else moves.
         // "Rearrange" lays out everything again.
-        cy.nodes(":childless").forEach((node) => {
-          if (node.position("x") !== 0 || node.position("y") !== 0) return;
+        const fresh = added.map((id) => cy.getElementById(id)).filter((n) => n.nonempty() && !n.data("title"));
+        const waiting = new Set(fresh.map((n) => n.id()));
+        const put = (node) => {
+          if (!waiting.delete(node.id())) return;
+          const anchor = this._anchor(node);
+          if (anchor) put(anchor);
           const pin = this._pins[node.id()];
-          if (pin) {
-            node.position(pin);
+          if (anchor && pin?.up === anchor.id()) {
+            node.position({ x: anchor.position("x") + pin.x, y: anchor.position("y") + pin.y });
             return;
           }
-          const parent = node.incomers("node").first();
           const angle = Math.random() * 2 * Math.PI;
-          if (parent.nonempty()) {
-            node.position({
-              x: parent.position("x") + 40 * Math.cos(angle),
-              y: parent.position("y") + 40 * Math.sin(angle),
-            });
-          }
-        });
+          const from = anchor ? anchor.position() : { x: box.x1 - 60, y: box.y1 - 60 };
+          node.position({ x: from.x + 45 * Math.cos(angle), y: from.y + 45 * Math.sin(angle) });
+        };
+        fresh.forEach(put);
       }
     }
     this._updateHiddenChip();
@@ -314,59 +340,137 @@ export class NetworkMap {
   // "Rearrange": forget where items were dragged and lay out again.
   rearrange() {
     this._pins = {};
-    this._save(`pins:${this._viewKey}`, this._pins);
-    this.relayout(true);
+    this._savePins();
+    this.relayout();
   }
 
-  relayout(randomize = true) {
+  // Another arrangement (one of ARRANGEMENTS), with its own dragged spots.
+  arrangeAs(arrangement, viewKey) {
+    this.arrangement = arrangement;
+    this._viewKey = viewKey;
+    this._pins = this._load(`offsets:${viewKey}`, {});
+    this.relayout();
+  }
+
+  relayout() {
     if (!this._cy) return;
     const cy = this._cy;
-    const titles = cy.nodes("[?title]");
-    const visible = cy.nodes(":childless").not(".hidden");
-    if (titles.empty()) {
-      visible.union(visible.edgesWith(visible)).layout(layoutOptions(randomize)).run();
+    const boxes = cy.nodes("[?title]");
+    const visible = cy.nodes(":childless").not(".hidden").not("[?title]");
+    const aspect = Math.max(0.5, cy.width() / Math.max(1, cy.height()));
+    cy.edges().toggleClass("taxi", this.arrangement === "tree");
+    if (boxes.empty()) {
+      this._place(visible, this._positions(visible, aspect));
     } else {
-      // One box per group, side by side, each laid out on its own.
-      // Known connection types in their usual order, subnets and VLANs in
-      // natural order (192.168.2.x before 192.168.10.x), "other" last.
+      // One box per group, each laid out on its own, in rows. Known
+      // connection types in their usual order, subnets and VLANs in natural
+      // order (192.168.2.x before 192.168.10.x), "other" last.
       const order = (key) => {
         if (key === "other") return GROUP_ORDER.length + 1;
         const i = GROUP_ORDER.indexOf(key);
         return i < 0 ? GROUP_ORDER.length : i;
       };
-      const keys = titles
-        .map((n) => n.data("group"))
-        .sort((a, b) => order(a) - order(b) || a.localeCompare(b, undefined, { numeric: true }));
-      let x = 0;
-      for (const key of keys) {
-        const box = cy.getElementById(`group:${key}`);
-        const members = box.children();
-        if (members.not(".hidden").empty()) continue;
-        const width = Math.max(220, Math.sqrt(members.not(".hidden").length) * 110);
-        // The layout needs the box together with everything in it.
-        const inner = members.edgesWith(members);
-        const part = box.union(members).union(inner);
-        const bounds = { boundingBox: { x1: x, y1: 0, w: width, h: width }, fit: false };
-        // Items that only link to other boxes (e.g. wifi clients of an access
-        // point in another subnet) would end up in one line: use a grid.
-        if (inner.length * 2 < members.length) {
-          const cols = Math.ceil(Math.sqrt(members.length));
-          bounds.boundingBox.h = Math.max(120, Math.ceil(members.length / cols) * 60);
-          part.layout({ name: "grid", ...bounds, avoidOverlap: true, sort: (a, b) => a.data("label").localeCompare(b.data("label")) }).run();
-        } else {
-          part.layout({ ...layoutOptions(randomize), ...bounds }).run();
-        }
-        x += width + 140;
+      const groups = boxes
+        .map((n) => ({ key: n.data("group"), label: n.data("label") }))
+        .sort((a, b) => order(a.key) - order(b.key) || a.label.localeCompare(b.label, undefined, { numeric: true }))
+        .map(({ key, label }) => ({ key, label, members: visible.filter((n) => n.data("group") === key) }))
+        .filter(({ members }) => members.nonempty());
+      for (const group of groups) {
+        group.at = this._positions(group.members, 1.3);
+        const xs = [...group.at.values()].map((p) => p.x);
+        const ys = [...group.at.values()].map((p) => p.y);
+        group.x = Math.min(...xs);
+        group.y = Math.min(...ys);
+        const width = Math.max(...xs) - group.x + 90;
+        // Room for the name above a narrow box.
+        group.w = Math.max(width, group.label.length * 20);
+        group.x -= (group.w - width) / 2;
+        group.h = Math.max(...ys) - group.y + 60;
+      }
+      const corners = shelves(groups, { aspect });
+      for (const { key, members, at, x, y } of groups) {
+        const corner = corners.get(key);
+        this._place(members, new Map([...at].map(([id, p]) => [id, { x: p.x - x + corner.x, y: p.y - y + corner.y }])));
       }
     }
-    // Items the user placed by hand stay where they were put.
+    this._applyPins();
+    this.fit();
+  }
+
+  // Map id -> position for these nodes, in the chosen arrangement.
+  _positions(nodes, aspect) {
+    const list = nodes.map((n) => ({ id: n.id(), label: n.data("label"), up: n.data("up") }));
+    if (this.arrangement === "tree") return treeLayout(list, { aspect });
+    const at = clusterLayout(list, { aspect });
+    if (this.arrangement !== "free") return at;
+    const top = [...at].find(([, p]) => p.x === 0 && p.y === 0)?.[0] ?? list[0]?.id;
+    // A headless copy: no boxes in the way, and services pull at nothing.
+    const copy = cytoscapeModule({
+      headless: true,
+      styleEnabled: true,
+      style: [{ selector: "node", style: { width: 30, height: 30 } }],
+      elements: [
+        ...list.map(({ id }) => ({ group: "nodes", data: { id }, position: { ...at.get(id) } })),
+        // Loose parts hang on the largest one, or they would drift away.
+        ...list
+          .map(({ id, up }) => ({ id, up: at.has(up) ? up : top }))
+          .filter(({ id, up }) => id !== up)
+          .map(({ id, up }) => ({ group: "edges", data: { source: up, target: id } })),
+      ],
+    });
+    copy.layout(FREE_LAYOUT).run();
+    const result = new Map(copy.nodes().map((n) => [n.id(), { ...n.position() }]));
+    copy.destroy();
+    return result;
+  }
+
+  _place(nodes, at) {
+    this._cy.batch(() => nodes.forEach((n) => void n.position(at.get(n.id()))));
+  }
+
+  // The item this one was placed under, when that is on the map.
+  _anchor(node) {
+    const up = node.data("up");
+    const anchor = up ? this._cy.getElementById(up) : null;
+    return anchor?.nonempty() ? anchor : null;
+  }
+
+  // A dragged item is remembered relative to its anchor. An absolute spot
+  // would end up far from everything else once the map is laid out again.
+  _pin(node) {
+    const from = this._anchor(node)?.position() || { x: 0, y: 0 };
+    this._pins[node.id()] = {
+      up: node.data("up") || null,
+      x: node.position("x") - from.x,
+      y: node.position("y") - from.y,
+    };
+  }
+
+  _savePins() {
+    this._save(`offsets:${this._viewKey}`, this._pins);
+  }
+
+  // From the top down: whatever hangs on a dragged item moves along.
+  _applyPins() {
+    const cy = this._cy;
+    const depth = (node) => {
+      let n = 0;
+      for (let at = this._anchor(node); at; at = this._anchor(at)) n++;
+      return n;
+    };
+    const pinned = Object.keys(this._pins)
+      .map((id) => cy.getElementById(id))
+      .filter((n) => n.nonempty() && (n.data("up") || null) === this._pins[n.id()].up)
+      .map((node) => ({ node, depth: depth(node) }))
+      .sort((a, b) => a.depth - b.depth);
     cy.batch(() => {
-      for (const [id, pos] of Object.entries(this._pins)) {
-        const node = cy.getElementById(id);
-        if (node.nonempty()) node.position(pos);
+      for (const { node } of pinned) {
+        const pin = this._pins[node.id()];
+        const from = this._anchor(node)?.position() || { x: 0, y: 0 };
+        const shift = { x: from.x + pin.x - node.position("x"), y: from.y + pin.y - node.position("y") };
+        this._branch(node).shift(shift);
       }
     });
-    this.fit();
   }
 
   fit(eles) {
@@ -428,21 +532,55 @@ export class NetworkMap {
     if (!node || node.empty()) return;
     const nodes = branch ? this._branch(node) : node;
     nodes.forEach((n) => this._hidden.add(n.id()));
-    nodes.addClass("hidden");
+    this._cy.batch(() => this._applyHidden());
     if (nodes.some((n) => n.selected())) this._onSelect(null, false);
     this._save("hidden", [...this._hidden]);
     this._updateHiddenChip();
   }
 
+  // Fold a branch into the item it hangs on ("Bridge (+80)"), or back.
+  fold(id) {
+    const node = this._cy?.getElementById(id);
+    if (!node || node.empty()) return;
+    if (!this._folded.delete(id)) this._folded.add(id);
+    this._save("folded", [...this._folded]);
+    this._cy.batch(() => this._applyHidden());
+    this.relayout();
+    this._updateHiddenChip();
+  }
+
+  _applyHidden() {
+    const cy = this._cy;
+    const inside = new Set();
+    for (const id of this._folded) {
+      const node = cy.getElementById(id);
+      if (node.empty()) continue;
+      const below = this._branch(node).not(node);
+      below.forEach((n) => void inside.add(n.id()));
+      node.data("label", `${node.data("name")}${below.length ? ` (+${below.length})` : ""}`);
+    }
+    cy.nodes().forEach((n) => {
+      if (n.data("title")) return;
+      if (!this._folded.has(n.id())) n.data("label", n.data("name"));
+      n.toggleClass("folded", this._folded.has(n.id()));
+      n.toggleClass("in-fold", inside.has(n.id()));
+      n.toggleClass("hidden", this._hidden.has(n.id()) || inside.has(n.id()));
+    });
+    // A box whose items are all hidden goes as well.
+    cy.nodes("[?title]").forEach((b) => {
+      b.toggleClass("hidden", b.children().not(".hidden").empty());
+    });
+  }
+
   showHidden() {
     this._hidden.clear();
     this._save("hidden", []);
-    this._cy?.nodes(".hidden").removeClass("hidden");
+    this._cy?.batch(() => this._applyHidden());
     this._updateHiddenChip();
   }
 
   get hiddenCount() {
-    return this._cy ? this._cy.nodes(".hidden").length : 0;
+    return this._cy ? this._cy.nodes(".hidden").not(".in-fold").not("[?title]").length : 0;
   }
 
   resize() {
@@ -459,14 +597,23 @@ export class NetworkMap {
     this._container.replaceChildren();
   }
 
-  // Everything below a node (its branch), not following "depends on".
+  // A node and everything placed below it. Follows the anchors, not every
+  // relation: the router can run on a host that is itself behind the router.
   _branch(node) {
+    const children = new Map();
+    this._cy.nodes("[up]").forEach((n) => {
+      const up = n.data("up");
+      if (!children.has(up)) children.set(up, []);
+      children.get(up).push(n);
+    });
     const seen = node.collection().merge(node);
-    let front = node;
-    while (front.nonempty()) {
-      const next = front.outgoers("edge").not(".t-depends_on").targets().difference(seen);
-      seen.merge(next);
-      front = next;
+    const stack = [node.id()];
+    while (stack.length) {
+      for (const child of children.get(stack.pop()) || []) {
+        if (seen.has(child)) continue;
+        seen.merge(child);
+        stack.push(child.id());
+      }
     }
     return seen;
   }
@@ -479,6 +626,18 @@ export class NetworkMap {
     }
   }
 
+  // Up to v0.61 dragged items were stored as absolute spots, which put them
+  // far away from everything else after the map was laid out again.
+  _forgetOldPins() {
+    try {
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith("homecmdb-map-pins:"))
+        .forEach((key) => localStorage.removeItem(key));
+    } catch {
+      // No storage, so nothing to forget.
+    }
+  }
+
   _save(key, value) {
     try {
       localStorage.setItem(`homecmdb-map-${key}`, JSON.stringify(value));
@@ -487,7 +646,7 @@ export class NetworkMap {
     }
   }
 
-  _create(textColor, accent) {
+  _create(textColor, background, accent) {
     const host = this._container;
     host.replaceChildren();
     host.insertAdjacentHTML(
@@ -553,12 +712,25 @@ export class NetworkMap {
             label: "data(label)",
             color: textColor,
             "font-size": 9,
-            "min-zoomed-font-size": 7,
+            "min-zoomed-font-size": 5,
+            "text-wrap": "wrap",
+            "text-max-width": 86,
             "text-valign": "bottom",
             "text-margin-y": 3,
             // A click on the name counts as a click on the item.
             "text-events": "yes",
             "border-width": 0,
+          },
+        },
+        {
+          selector: "node.hub",
+          style: {
+            "font-size": 15,
+            "text-max-width": 170,
+            "text-background-color": background,
+            "text-background-opacity": 0.75,
+            "text-background-padding": 2,
+            "z-index": 5,
           },
         },
         { selector: "node.st-online", style: { "border-width": 2, "border-color": "#2e7d32" } },
@@ -580,7 +752,9 @@ export class NetworkMap {
             "border-opacity": 0.5,
             shape: "round-rectangle",
             padding: 24,
-            "font-size": 16,
+            "font-size": 34,
+            "text-max-width": 600,
+            "text-background-opacity": 0,
             "font-weight": "bold",
             "text-valign": "top",
             "text-halign": "center",
@@ -597,7 +771,11 @@ export class NetworkMap {
         { selector: "node:active", style: { "overlay-color": accent, "overlay-opacity": 0.2, "overlay-padding": 8 } },
         {
           selector: "edge",
-          style: { width: 1.2, "line-color": "#9e9e9e", "curve-style": "straight", opacity: 0.8 },
+          style: { width: 1.2, "line-color": "#9e9e9e", "curve-style": "straight", opacity: 0.7 },
+        },
+        {
+          selector: "edge.taxi",
+          style: { "curve-style": "taxi", "taxi-direction": "rightward", "taxi-turn": 40, "taxi-turn-min-distance": 5 },
         },
         { selector: "edge.s-wifi", style: { "line-style": "dashed", "line-color": "#42a5f5" } },
         { selector: "edge.s-zigbee_mesh", style: { "line-style": "dashed", "line-color": "#43a047" } },
@@ -622,7 +800,13 @@ export class NetworkMap {
             "source-arrow-color": "#fb8c00",
           },
         },
-        { selector: "edge.linked", style: { width: 3, "line-color": accent, opacity: 1, "z-index": 10 } },
+        // Relations that did not decide where an item goes: thin and faint,
+        // until one of the two items is selected.
+        { selector: "edge.cross", style: { "curve-style": "straight", width: 1, opacity: 0.35 } },
+        { selector: "edge.between", style: { "curve-style": "straight", width: 1, opacity: 0.15 } },
+        { selector: "edge.implied", style: { display: "none" } },
+        { selector: "node.folded", style: { "border-width": 5, "border-style": "double", "font-weight": "bold" } },
+        { selector: "edge.linked", style: { width: 3, "line-color": accent, opacity: 1, "z-index": 10, display: "element" } },
         { selector: ".faded", style: { opacity: 0.12 } },
         { selector: ".hidden", style: { display: "none" } },
       ],
@@ -695,11 +879,15 @@ export class NetworkMap {
       // A plain click also grabs and frees: only a real move is remembered.
       const pos = ev.target.position();
       if (Math.abs(pos.x - d.start.x) < 1 && Math.abs(pos.y - d.start.y) < 1) return;
-      const moved = d.branch ? d.branch.union(d.node) : d.node;
-      moved.forEach((n) => {
-        if (!n.data("title")) this._pins[n.id()] = { ...n.position() };
-      });
-      this._save(`pins:${this._viewKey}`, this._pins);
+      if (d.node.data("title")) {
+        // A box was dragged: its items moved, so remember the top ones.
+        d.node.children().forEach((n) => void (this._anchor(n)?.data("group") === n.data("group") || this._pin(n)));
+      } else {
+        this._pin(d.node);
+        // Dragged without its branch: the items on it stay where they are.
+        if (!d.branch) cy.nodes("[up]").filter((n) => n.data("up") === d.node.id()).forEach((n) => void this._pin(n));
+      }
+      this._savePins();
     });
 
     cy.on("viewport", () => {
@@ -757,7 +945,8 @@ export class NetworkMap {
         this.hiddenCount ? ["show_hidden", "map_menu_show_hidden", { n: this.hiddenCount }] : null,
       ].filter(Boolean);
     }
-    const hasBranch = node.outgoers("edge").not(".t-depends_on").nonempty();
+    const hasBranch = this._branch(node).length > 1;
+    const folded = this._folded.has(node.id());
     return [
       ["details", "map_menu_details"],
       ["center", "map_menu_center"],
@@ -765,6 +954,7 @@ export class NetworkMap {
       ["focus", "map_menu_focus"],
       "-",
       ["hide", "map_menu_hide"],
+      hasBranch || folded ? ["fold", folded ? "map_menu_unfold" : "map_menu_fold"] : null,
       hasBranch ? ["hide_branch", "map_menu_hide_branch"] : null,
       this._pins[node.id()] ? ["unpin", "map_menu_unpin"] : null,
       ...this._extraItems(node.id()).map((item) => ["extra", item.label, null, item]),
@@ -822,12 +1012,16 @@ export class NetworkMap {
       case "hide":
         this.hide(id);
         break;
+      case "fold":
+        this.fold(id);
+        break;
       case "hide_branch":
         this.hide(id, true);
         break;
       case "unpin":
         delete this._pins[id];
-        this._save(`pins:${this._viewKey}`, this._pins);
+        this._savePins();
+        this.relayout();
         break;
       case "fit":
         this.fit();

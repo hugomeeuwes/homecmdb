@@ -581,14 +581,26 @@ const TEXT = {
     tr_bluetooth: "Bluetooth",
     tr_other: "Other",
     map_group: "Group",
-    map_group_title: "Draw boxes around items per connection type, per subnet (IP range) or per router interface (with VLANs: one per VLAN).",
+    map_group_title: "Draw boxes around items per connection type, subnet (IP range), router interface (with VLANs: one per VLAN), room, class or service.",
     map_group_none: "None",
     map_group_transport: "Connection type",
     map_group_subnet: "Subnet",
     map_group_segment: "Router interface / VLAN",
+    map_group_area: "Room",
+    map_group_ciClass: "Class",
+    map_group_service: "Service",
+    map_group_shared: "Several services",
+    map_arrange: "Arrange",
+    map_arrange_title: "Clusters: every hub in the middle of its own items. Tree: from the router to the right. Free: loosely spread, like a web.",
+    map_arrange_clusters: "Clusters",
+    map_arrange_tree: "Tree from the router",
+    map_arrange_free: "Free",
     map_group_other_transport: "Other",
     map_group_other_subnet: "No IP address",
     map_group_other_segment: "Not seen by the router",
+    map_group_other_area: "No room",
+    map_group_other_ciClass: "Other",
+    map_group_other_service: "Not part of a service",
     map_drag_branch: "Drag with branch",
     map_drag_branch_title: "Dragging an item also moves everything connected below it. Dragged items keep their place until you choose Rearrange.",
     map_zoom_in: "Zoom in",
@@ -599,6 +611,8 @@ const TEXT = {
     map_menu_focus: "Only this branch",
     map_menu_hide: "Hide",
     map_menu_hide_branch: "Hide with everything below",
+    map_menu_fold: "Fold everything below",
+    map_menu_unfold: "Unfold",
     map_menu_unpin: "Forget dragged position",
     map_menu_in_list: "Show in list",
     map_menu_clear: "Show everything again",
@@ -1236,14 +1250,26 @@ const TEXT = {
     tr_bluetooth: "Bluetooth",
     tr_other: "Overig",
     map_group: "Groeperen",
-    map_group_title: "Zet kaders om items per verbindingstype, per subnet (IP-reeks) of per routerinterface (met VLAN's: één per VLAN).",
+    map_group_title: "Zet kaders om items per verbindingstype, subnet (IP-reeks), routerinterface (met VLAN's: één per VLAN), ruimte, klasse of dienst.",
     map_group_none: "Geen",
     map_group_transport: "Verbindingstype",
     map_group_subnet: "Subnet",
     map_group_segment: "Routerinterface / VLAN",
+    map_group_area: "Ruimte",
+    map_group_ciClass: "Klasse",
+    map_group_service: "Dienst",
+    map_group_shared: "Meerdere diensten",
+    map_arrange: "Indeling",
+    map_arrange_title: "Clusters: elk knooppunt in het midden van zijn eigen items. Boom: vanaf de router naar rechts. Vrij: los verspreid, als een web.",
+    map_arrange_clusters: "Clusters",
+    map_arrange_tree: "Boom vanaf de router",
+    map_arrange_free: "Vrij",
     map_group_other_transport: "Overig",
     map_group_other_subnet: "Geen IP-adres",
     map_group_other_segment: "Niet gezien door router",
+    map_group_other_area: "Geen ruimte",
+    map_group_other_ciClass: "Overig",
+    map_group_other_service: "Niet bij een dienst",
     map_drag_branch: "Slepen met tak",
     map_drag_branch_title: "Een item slepen verplaatst ook alles wat eronder hangt. Gesleepte items houden hun plek tot je Opnieuw indelen kiest.",
     map_zoom_in: "Inzoomen",
@@ -1254,6 +1280,8 @@ const TEXT = {
     map_menu_focus: "Alleen deze tak",
     map_menu_hide: "Verbergen",
     map_menu_hide_branch: "Verbergen met alles eronder",
+    map_menu_fold: "Alles eronder inklappen",
+    map_menu_unfold: "Uitklappen",
     map_menu_unpin: "Gesleepte plek vergeten",
     map_menu_in_list: "Tonen in lijst",
     map_menu_clear: "Alles weer tonen",
@@ -1489,7 +1517,17 @@ const MAP_GROUPS = {
   transport: (ci) => ci.transport || null,
   subnet: (ci) => ci.subnet || null,
   segment: (ci) => ci.network_segment || null,
+  area: (ci) => ci.area || null,
+  ciClass: (ci) => ci.ci_class,
+  service: (ci) => {
+    if (ci.ci_class === "business_service") return ci.ci_id;
+    const services = ci.used_by_services || [];
+    return services.length > 1 ? "shared" : services[0] || null;
+  },
 };
+// Groups where an item without a value says so, instead of joining the
+// group of most items below it.
+const EXACT_GROUPS = new Set(["area", "service"]);
 
 const DEFAULT_FILTERS = {
   search: "",
@@ -1506,7 +1544,8 @@ const DEFAULT_FILTERS = {
   mode: "list",
   isolated: false,
   byTransport: false, // old setting, read once as mapGroup "transport"
-  mapGroup: "", // "", transport, subnet, segment
+  mapGroup: "", // "" or a key of MAP_GROUPS
+  mapArrange: "clusters", // clusters, tree, free (ARRANGEMENTS in homecmdb-map.js)
   dragBranch: true,
   system: "",
   layers: ["network", "devices", "hosting", "depends"],
@@ -2507,8 +2546,11 @@ class HomeCMDBPanel extends HTMLElement {
         <div class="map-tools">
           <label>${esc(this._t("map_system"))}<select id="system"></select></label>
           <label class="check"><input type="checkbox" id="focus" ${f.focus ? "checked" : ""}>${esc(this._t("map_focus"))}</label>
+          <label title="${esc(this._t("map_arrange_title"))}">${esc(this._t("map_arrange"))}<select id="mapArrange">
+            ${["clusters", "tree", "free"].map((a) => `<option value="${a}" ${f.mapArrange === a ? "selected" : ""}>${esc(this._t(`map_arrange_${a}`))}</option>`).join("")}
+          </select></label>
           <label title="${esc(this._t("map_group_title"))}">${esc(this._t("map_group"))}<select id="mapGroup">
-            ${["", "transport", "subnet", "segment"].map((g) => `<option value="${g}" ${f.mapGroup === g ? "selected" : ""}>${esc(this._t(`map_group_${g || "none"}`))}</option>`).join("")}
+            ${["", ...Object.keys(MAP_GROUPS)].map((g) => `<option value="${g}" ${f.mapGroup === g ? "selected" : ""}>${esc(this._t(`map_group_${g || "none"}`))}</option>`).join("")}
           </select></label>
           <label class="check" title="${esc(this._t("map_drag_branch_title"))}"><input type="checkbox" id="dragBranch" ${f.dragBranch ? "checked" : ""}>${esc(this._t("map_drag_branch"))}</label>
           <button class="action secondary" id="map-relayout">${esc(this._t("map_relayout"))}</button>
@@ -2587,6 +2629,11 @@ class HomeCMDBPanel extends HTMLElement {
     });
     root.getElementById("map-relayout").addEventListener("click", () => this._map?.rearrange());
     root.getElementById("mapGroup").addEventListener("change", (ev) => this._setFilter("mapGroup", ev.target.value));
+    root.getElementById("mapArrange").addEventListener("change", (ev) => {
+      this._filters.mapArrange = ev.target.value;
+      this._saveFilters();
+      this._map?.arrangeAs(ev.target.value, this._mapViewKey());
+    });
     root.getElementById("dragBranch").addEventListener("change", (ev) => {
       this._filters.dragBranch = ev.target.checked;
       this._saveFilters();
@@ -3069,6 +3116,7 @@ class HomeCMDBPanel extends HTMLElement {
         layers: new Set(this._filters.layers),
         focus: this._filters.focus ? this._selected : null,
         groupBy: MAP_GROUPS[this._filters.mapGroup] || null,
+        groupExact: EXACT_GROUPS.has(this._filters.mapGroup),
         groupLabel: (key) => this._groupLabel(this._filters.mapGroup, key),
         iconOf: (ci) => icons.ciIconUrl(ci, this._classIcons),
       },
@@ -3089,12 +3137,14 @@ class HomeCMDBPanel extends HTMLElement {
       });
     }
     this._map.dragBranch = this._filters.dragBranch;
+    this._map.arrangement = this._filters.mapArrange;
     const css = getComputedStyle(this);
     try {
       await this._map.render(elements, {
         selected: this._selected,
-        viewKey: this._filters.mapGroup || "plain",
+        viewKey: this._mapViewKey(),
         textColor: css.getPropertyValue("--primary-text-color").trim() || "#212121",
+        background: css.getPropertyValue("--card-background-color").trim() || "#ffffff",
         accent: css.getPropertyValue("--primary-color").trim() || "#03a9f4",
       });
     } catch (err) {
@@ -3121,9 +3171,16 @@ class HomeCMDBPanel extends HTMLElement {
     return this._runText(ci);
   }
 
+  // Dragged positions are remembered per combination.
+  _mapViewKey() {
+    return `${this._filters.mapArrange}:${this._filters.mapGroup || "plain"}`;
+  }
+
   _groupLabel(mode, key) {
     if (key === "other") return this._t(`map_group_other_${mode}`);
     if (mode === "transport") return TEXT.en[`tr_${key}`] ? this._t(`tr_${key}`) : this._t("tr_other");
+    if (mode === "ciClass") return this._className(key);
+    if (mode === "service") return key === "shared" ? this._t("map_group_shared") : this._byId.get(key)?.name || key;
     return key;
   }
 
