@@ -1,4 +1,4 @@
-"""Run the JavaScript tests of the map layouts, when Node.js is available."""
+"""Run the JavaScript tests of the network map, when Node.js is available."""
 
 import shutil
 import subprocess
@@ -6,14 +6,15 @@ from pathlib import Path
 
 import pytest
 
-TEST_FILE = Path(__file__).parent / "js" / "map_layouts.test.mjs"
+TEST_FILES = sorted((Path(__file__).parent / "js").glob("*.test.mjs"))
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
 def test_map_layouts() -> None:
-    """The layouts place every item, without overlap."""
+    """Every item gets its own place, also after changing the view."""
+    assert TEST_FILES
     result = subprocess.run(
-        ["node", "--test", str(TEST_FILE)],
+        ["node", "--test", *map(str, TEST_FILES)],
         capture_output=True,
         text=True,
         timeout=120,
