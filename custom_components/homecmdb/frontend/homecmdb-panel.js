@@ -432,6 +432,15 @@ const TEXT = {
     rel_part_of: "part of",
     rel_passthrough_to: "passed through to",
     rel_depends_on: "depends on",
+    rel_only_advised: "Show only recommended relations",
+    rel_advised: "Recommended",
+    rel_others: "Other",
+    rel_help_runs_on: "This item runs on the chosen item, such as an application on a virtual machine.",
+    rel_help_part_of: "This item is a part of the chosen item, such as a disk in a computer.",
+    rel_help_passthrough_to: "This piece of hardware is given directly to one virtual machine or container, which then uses it alone. For example a network card passed through to the router VM.",
+    rel_help_connected_to: "This item is connected to the chosen item, by cable or wireless, such as a computer to a switch.",
+    rel_help_depends_on: "This item does not work without the chosen item, such as a service without its application.",
+    rel_help_reads: "This item reads data from the chosen item, such as a computer from a smart meter.",
     add_relation: "Add relation",
     remove_relation: "Remove relation",
     section_members: "Merged from",
@@ -1078,6 +1087,15 @@ const TEXT = {
     rel_part_of: "onderdeel van",
     rel_passthrough_to: "doorgegeven aan (passthrough)",
     rel_depends_on: "afhankelijk van",
+    rel_only_advised: "Toon alleen aangeraden relaties",
+    rel_advised: "Aangeraden",
+    rel_others: "Overige",
+    rel_help_runs_on: "Dit item draait op het gekozen item, zoals een applicatie op een virtuele machine.",
+    rel_help_part_of: "Dit item is een onderdeel van het gekozen item, zoals een schijf in een computer.",
+    rel_help_passthrough_to: "Dit stuk hardware is rechtstreeks aan één virtuele machine of container gegeven, die het dan als enige gebruikt. Bijvoorbeeld een netwerkkaart die is doorgegeven aan de router-VM.",
+    rel_help_connected_to: "Dit item is verbonden met het gekozen item, via een kabel of draadloos, zoals een computer met een switch.",
+    rel_help_depends_on: "Dit item werkt niet zonder het gekozen item, zoals een dienst zonder zijn applicatie.",
+    rel_help_reads: "Dit item leest gegevens uit het gekozen item, zoals een computer uit een slimme meter.",
     add_relation: "Relatie toevoegen",
     remove_relation: "Relatie verwijderen",
     section_members: "Samengevoegd uit",
@@ -1389,6 +1407,46 @@ const SYSTEM_NAMES = {
 // Relation types a user can add by hand.
 const REL_TYPES = ["runs_on", "part_of", "passthrough_to", "connected_to", "depends_on", "reads"];
 
+// Relations that make sense by hand: class of the item -> relation type ->
+// classes of the other item. The first type is the default. Only advice: the
+// form can show the rest too, and a class without an entry gets everything.
+const DEVICES = ["hardware", "network_device", "iot_device", "media_device", "energy_device", "client"];
+const HOSTS = ["virtual_machine", "container", "hypervisor", "operating_system", "hardware", "network_device", "media_device", "client"];
+const SOFTWARE = ["application", "service", "container"];
+const DEVICE_RELS = {
+  connected_to: ["network_device", "hardware", "iot_device", "hypervisor"],
+  part_of: DEVICES,
+};
+const SOFTWARE_RELS = {
+  runs_on: [...HOSTS, "application"],
+  depends_on: [...SOFTWARE, "virtual_machine", "file_system", ...DEVICES],
+  part_of: ["application", "service"],
+};
+const HARDWARE_RELS = {
+  ...DEVICE_RELS,
+  part_of: [...DEVICES, "hypervisor"],
+  passthrough_to: ["virtual_machine", "container"],
+  reads: ["energy_device", "iot_device"],
+};
+const ADVISED_RELS = {
+  business_service: {
+    depends_on: ["business_service", ...SOFTWARE, "virtual_machine", "hypervisor", "operating_system", "file_system", ...DEVICES],
+  },
+  service: SOFTWARE_RELS,
+  application: { ...SOFTWARE_RELS, reads: ["energy_device", "iot_device"] },
+  container: SOFTWARE_RELS,
+  operating_system: { runs_on: ["virtual_machine", "hypervisor", "hardware", "network_device", "media_device", "client"] },
+  file_system: { part_of: ["hardware", "virtual_machine", "hypervisor"] },
+  virtual_machine: { runs_on: ["hypervisor", "hardware", "application"], depends_on: ["service", "file_system", "virtual_machine"] },
+  hypervisor: { runs_on: ["hardware", "network_device"], connected_to: ["network_device"] },
+  hardware: HARDWARE_RELS,
+  network_device: HARDWARE_RELS,
+  iot_device: DEVICE_RELS,
+  media_device: DEVICE_RELS,
+  energy_device: DEVICE_RELS,
+  client: DEVICE_RELS,
+};
+
 // All CI classes, for the "add device" form.
 const CLASSES = [
   "hardware",
@@ -1454,6 +1512,7 @@ const DEFAULT_FILTERS = {
   layers: ["network", "devices", "hosting", "depends"],
   focus: false,
   mapMore: false,
+  relAdvised: true, // relation form: only the recommended choices
   problemsOpen: null, // null: folded (the default at every load)
 };
 
@@ -2605,6 +2664,7 @@ class HomeCMDBPanel extends HTMLElement {
       const kind = ev.target.dataset?.docKind;
       if (kind && ev.target.files?.length) this._uploadDoc(kind, ev.target.files[0]);
       if (ev.target.id === "icon-file") this._onIconFile(ev.target);
+      if (["rel-type", "rel-target", "rel-advised"].includes(ev.target.id)) this._onRelationChange(ev.target);
     });
     root.getElementById("detail").addEventListener("input", (ev) => {
       if (ev.target.id !== "icon-text") return;
@@ -2668,6 +2728,7 @@ class HomeCMDBPanel extends HTMLElement {
         const to = root.getElementById("rel-target")?.value;
         const type = root.getElementById("rel-type")?.value;
         if (!to) return;
+        if (this._relForm) this._relForm.target = "";
         this._action({ type: "homecmdb/add_relation", from_ci: this._selected, rel_type: type, to_ci: to });
       } else if (action === "remove-relation") {
         const [from, type, to] = JSON.parse(value);
@@ -4176,6 +4237,67 @@ class HomeCMDBPanel extends HTMLElement {
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
 
+  // Add a relation: the recommended types and items for this class, or all
+  // of them with the recommended ones first.
+  _relationForm(ci) {
+    if (this._relForm?.ci !== ci.ci_id) this._relForm = { ci: ci.ci_id, type: null, target: "" };
+    const form = this._relForm; // what was chosen, kept over live updates
+    const advised = ADVISED_RELS[ci.ci_class] || {};
+    const only = this._filters.relAdvised;
+    const options = (list, isAdvised, option) => {
+      const first = list.filter(isAdvised);
+      const rest = list.filter((x) => !isAdvised(x));
+      if (!first.length || !rest.length) return list.map(option).join("");
+      if (only) return first.map(option).join("");
+      return [["rel_advised", first], ["rel_others", rest]]
+        .map(([label, group]) => `<optgroup label="${esc(this._t(label))}">${group.map(option).join("")}</optgroup>`)
+        .join("");
+    };
+
+    const firstType = isService(ci) ? "depends_on" : Object.keys(advised)[0] || REL_TYPES[0];
+    // A choice that the checkbox hides would be sent unseen: back to the default.
+    if (!form.type || (only && Object.keys(advised).length && !advised[form.type])) form.type = firstType;
+    const types = options(
+      REL_TYPES,
+      (t) => Boolean(advised[t]),
+      (t) => `<option value="${t}"${t === form.type ? " selected" : ""}>${esc(this._t(`rel_${t}`))}</option>`,
+    );
+    const targets = options(
+      this._cis
+        .filter((o) => o.ci_id !== ci.ci_id && sourceOf(o) !== "removed")
+        .sort((a, b) => (a.name || "").localeCompare(b.name || "")),
+      (o) => (advised[form.type] || []).includes(o.ci_class),
+      (o) =>
+        `<option value="${esc(o.ci_id)}"${o.ci_id === form.target ? " selected" : ""}>${esc(`${o.name} (${this._className(o.ci_class)})`)}</option>`,
+    );
+    return `<div class="merge">
+        <select id="rel-type">${types}</select>
+        <select id="rel-target"><option value=""></option>${targets}</select>
+        <button class="action" data-action="add-relation">${esc(this._t("add_relation"))}</button>
+      </div>
+      <p class="sub">${esc(this._t(`rel_help_${form.type}`))}</p>
+      ${
+        Object.keys(advised).length
+          ? `<label class="sub"><input type="checkbox" id="rel-advised"${only ? " checked" : ""}> ${esc(this._t("rel_only_advised"))}</label>`
+          : ""
+      }`;
+  }
+
+  _onRelationChange(target) {
+    const ci = this._byId.get(this._selected);
+    if (!ci || !this._relForm) return;
+    if (target.id === "rel-advised") {
+      this._filters.relAdvised = target.checked;
+      this._saveFilters();
+    } else if (target.id === "rel-type") this._relForm.type = target.value;
+    const root = this.shadowRoot;
+    this._relForm.target = root.getElementById("rel-target").value;
+    root.getElementById("rel-form").innerHTML = this._relationForm(ci);
+    // An item that is no longer in the list is not chosen any more.
+    this._relForm.target = root.getElementById("rel-target").value;
+    root.getElementById(target.id)?.focus();
+  }
+
   _renderDetail() {
     const root = this.shadowRoot;
     const panel = root.getElementById("detail");
@@ -4253,13 +4375,6 @@ class HomeCMDBPanel extends HTMLElement {
         </div>
       </li>`,
     );
-    const relOptions = this._cis
-      .filter((o) => o.ci_id !== ci.ci_id && sourceOf(o) !== "removed")
-      .sort((a, b) => (a.name || "").localeCompare(b.name || ""))
-      .map((o) => `<option value="${esc(o.ci_id)}">${esc(`${o.name} (${this._className(o.ci_class)})`)}</option>`)
-      .join("");
-    // A service depends on what it uses; anything else mostly runs on something.
-    const defaultRel = isService(ci) ? "depends_on" : "runs_on";
     const mergeOptions = this._cis
       .filter(
         (o) =>
@@ -4363,11 +4478,7 @@ class HomeCMDBPanel extends HTMLElement {
       ${members.length ? `<h3>${esc(this._t("section_members"))}</h3><ul class="members">${members.join("")}</ul>` : ""}
       <h3>${esc(this._t("section_relations"))}</h3>
       ${relations.length ? `<ul class="relations">${relations.join("")}</ul>` : `<p class="sub">${esc(this._t("no_relations"))}</p>`}
-      <div class="merge">
-        <select id="rel-type">${REL_TYPES.map((t) => `<option value="${t}"${t === defaultRel ? " selected" : ""}>${esc(this._t(`rel_${t}`))}</option>`).join("")}</select>
-        <select id="rel-target"><option value=""></option>${relOptions}</select>
-        <button class="action" data-action="add-relation">${esc(this._t("add_relation"))}</button>
-      </div>
+      <div id="rel-form">${this._relationForm(ci)}</div>
       ${
         SOFTWARE_CLASSES.has(ci.ci_class) || sourceOf(ci) === "removed"
           ? ""
