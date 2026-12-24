@@ -51,6 +51,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | Z-Wave mesh | Routes from Z-Wave JS |
 | Thread and Matter | Thread networks and border routers |
 | Energy devices | Other meters and energy devices than the DSMR meter above |
+| Home batteries | Simulated entities of HomeWizard, Enphase, Powerwall, GoodWe, Indevolt and Marstek, made from their source code or documentation; never seen with a real battery (new in 0.63) |
 | Docker image updates and end of life | Container registries and endoflife.date |
 | Purchase, warranty and documents | Fields, manual and invoice upload |
 | IP overview and certificates | IP addresses per subnet, certificate expiry |
