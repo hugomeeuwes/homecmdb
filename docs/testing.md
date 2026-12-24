@@ -39,12 +39,14 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 
 | Area | Notes |
 | --- | --- |
+| pfSense router adapter | Through the REST API package; built from its published API description, not tried on a real pfSense |
 | OpenWrt router adapter | Including the read-only ACL in [Sources](sources.md#openwrt-read-only-user) |
 | OPNsense extras | Unbound/dnsmasq host overrides, IPv6 neighbours (NDP), WAN/internet status, firmware updates |
-| Wifi through other Home Assistant integrations | Ubiquiti UniFi, AVM FRITZ!Box, MikroTik, TP-Link Omada and the other tracker integrations |
+| Wifi through other Home Assistant integrations | Ubiquiti UniFi, AVM FRITZ!Box, devolo, MikroTik, TP-Link Omada and every other integration with router trackers; for Omada the access point comes from the integration's own lists |
 | Managed switches over SNMP | Tested against a simulated SNMP agent (all SNMP v3 security levels), not a real switch |
 | Network printers over SNMP | Supplies, page counter, status |
 | Pi-hole 6 | Network table |
+| AdGuard Home, Technitium DNS Server | DHCP leases, host names |
 | Duplicate suggestions from set-up addresses, Zigbee addresses, containers and disks | New in 0.56 |
 | File systems as items of their own | New in 0.57 |
 | VM and container status | Running or stopped, from the connections or from Home Assistant entities |
@@ -57,6 +59,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | Thread and Matter | Thread networks and border routers |
 | Energy devices | Other meters and energy devices than the DSMR meter above |
 | Home batteries | Simulated entities of HomeWizard, Enphase, Powerwall, GoodWe, Fronius, Sofar, Indevolt and Marstek, made from their source code or documentation; never seen with a real battery (new in 0.63) |
+| UPS, more EV chargers, inverters and meter readers | Simulated entities of NUT, APC UPS Daemon, IOmeter and others, made from their source code (new in 0.67) |
 | Docker image updates and end of life | Container registries and endoflife.date |
 | Purchase, warranty and documents | Fields, manual and invoice upload |
 | IP overview and certificates | IP addresses per subnet, certificate expiry |

@@ -77,6 +77,14 @@ SIGNATURES: tuple[Signature, ...] = (
         per_system=True,
     ),
     Signature(
+        "pfsense",
+        HOW_ROUTER,
+        _p(r"pfsense"),
+        adapter="pfsense",
+        integrations=("pfsense",),
+        per_system=True,
+    ),
+    Signature(
         "openwrt",
         HOW_ROUTER,
         _p(r"openwrt|lede"),
@@ -89,6 +97,21 @@ SIGNATURES: tuple[Signature, ...] = (
         _p(r"pi-?hole"),
         adapter="pihole",
         integrations=("pi_hole",),
+        per_system=True,
+    ),
+    Signature(
+        "adguard",
+        HOW_CONNECTION,
+        _p(r"adguard(?: ?home)?"),
+        adapter="adguard",
+        integrations=("adguard",),
+        per_system=True,
+    ),
+    Signature(
+        "technitium",
+        HOW_CONNECTION,
+        _p(r"technitium"),
+        adapter="technitium",
         per_system=True,
     ),
     Signature(

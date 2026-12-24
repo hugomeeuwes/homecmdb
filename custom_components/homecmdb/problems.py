@@ -98,7 +98,7 @@ from .const import (
     scan_interval,
     transient_days,
 )
-from .energy import STORAGE_ROLES
+from .energy import ROLE_UPS, STORAGE_ROLES
 from .history import ProblemHistory
 from .home_battery import BatteryEntity, is_level, make_key
 from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
@@ -456,7 +456,11 @@ class ProblemManager:
         """
         problems: list[Problem] = []
         unavailable = self._unavailable_devices(cis, now)
-        sleepy = {b["ci_id"] for b in self.batteries if not b["storage"]}
+        sleepy = {
+            b["ci_id"]
+            for b in self.batteries
+            if not b["storage"] and cis[b["ci_id"]].energy_role != ROLE_UPS
+        }
         away: dict[str, datetime] = {}
         for ci in cis.values():
             if ci.disabled or ci.stale or ci.ci_class in OFFLINE_SKIP_CLASSES:

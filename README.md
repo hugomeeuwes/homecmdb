@@ -1,6 +1,6 @@
 # HomeCMDB
 
-A configuration management database (CMDB) for your home network, as a Home Assistant integration. Think of an IT operations tool such as ServiceNow ITOM, but for the house: one inventory of every device, VM and service, how they hang together, and what needs attention.
+A configuration management database (CMDB) for your home network, as a Home Assistant integration. Think of the tools IT departments use to manage their systems, but for the house: one inventory of every device, VM and service, how they hang together, and what needs attention.
 
 HomeCMDB builds the inventory from what Home Assistant already knows, adds what your router, mesh wifi and other systems see, and keeps it up to date by itself. Everything runs locally; HomeCMDB sends nothing to the internet unless you switch on a module that says so or ask an AI.
 
@@ -8,7 +8,7 @@ HomeCMDB builds the inventory from what Home Assistant already knows, adds what 
 
 ## Highlights
 
-- **One inventory** of configuration items (CIs) from the HA device registry, your router, wifi system and optional logins (Proxmox VE, openmediavault, Docker, Portainer, switches, printers, Pi-hole). The same device seen by several integrations becomes one item.
+- **One inventory** of configuration items (CIs) from the HA device registry, your router, wifi system and optional logins (Proxmox VE, openmediavault, Docker, Portainer, switches, printers, Pi-hole, AdGuard Home, Technitium). The same device seen by several integrations becomes one item.
 - **Relations and a network map**: router → mesh nodes and switches → devices, Zigbee and Thread meshes, host → hypervisor → VMs → apps. Arrange it as clusters or as a tree, and group it per room, class, subnet or service.
 - **Services**: say what your household uses (Photos, Internet, Heating) and what it depends on, and see whether it works, needs attention, is limited or is disrupted.
 - **Problems with priorities**: offline (with a longer grace for sleepy battery devices), IP conflicts, updates, low batteries, expiring certificates and warranties, known vulnerabilities (optional). Ignore once, add exceptions (also on a schedule or HA state) and plan maintenance windows.
@@ -54,7 +54,7 @@ After an update: restart Home Assistant and reload the browser (Ctrl+Shift+R) so
 
 1. Add the integration (**Settings → Devices & services → Add integration → HomeCMDB**). The inventory fills right away from Home Assistant's registries; a **HomeCMDB** page appears in the sidebar.
 2. Optional: **Configure → Router** to read the ARP table and DHCP leases (IP addresses, online status, devices HA does not know).
-3. Optional: **Configure → Connections** to log in, read only, on Proxmox VE, openmediavault, Docker, Portainer, switches, printers or Pi-hole. The panel suggests where that helps.
+3. Optional: **Configure → Connections** to log in, read only, on Proxmox VE, openmediavault, Docker, Portainer, switches, printers, Pi-hole, AdGuard Home or Technitium. The panel suggests where that helps.
 4. **Configure → Modules and disk use** to switch parts on or off, with the disk use of each.
 5. Add the card `custom:homecmdb-card` to a dashboard for problems and updates at a glance.
 

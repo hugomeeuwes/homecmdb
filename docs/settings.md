@@ -134,6 +134,20 @@ For Pi-hole 6 or newer. HomeCMDB reads the network table (devices that ask Pi-ho
 
 With a router connection the router decides whether a device is online; Pi-hole only adds addresses (such as IPv6) and devices the router does not show.
 
+### Connection: AdGuard Home
+
+For AdGuard Home. HomeCMDB reads the DHCP leases and reservations (MAC, address, host name) when AdGuard Home is your DHCP server, and the host names it found for addresses. Without its DHCP server AdGuard Home does not share MAC addresses: it then only adds names to devices that are already known. Use the user name and password of the web interface; leave both empty if it has no login. AdGuard Home has no read-only login.
+
+With a router connection the router decides whether a device is online; without one, a device counts as online while its lease runs.
+
+### Connection: Technitium DNS Server
+
+For Technitium DNS Server. HomeCMDB reads the DHCP leases (MAC, address, host name). This only helps when Technitium is your DHCP server.
+
+Make a separate user in Administration, Users and give it only View on DhcpServer in Administration, Permissions. Then create an API token for that user (Administration, Sessions). HomeCMDB warns when the token can also change things.
+
+With a router connection the router decides whether a device is online; without one, a device counts as online while its lease runs.
+
 ### Connection: openmediavault
 
 Address, user and password of an openmediavault administrator. The NAS's CI (found by MAC, IP or host name, else made) gets the version, its file systems (size and how full) and pending package updates. Each disk becomes a hardware CI (vendor, model, serial number, size, SMART health) that is part of the NAS. Each shared folder becomes a service CI running on the NAS, with its path, file system, how it is shared (SMB, NFS), guest access, read-only and NFS clients. A file system at 90% or more is a warning (95%: an error), and a disk whose SMART health is not good is an error (*Storage problem*). Proxmox VE connections add the host's physical disks the same way (part of the host, with SMART health and, for SSDs, the life left; 10% or less is a warning); the PVEAuditor role (Sys.Audit) is enough.
