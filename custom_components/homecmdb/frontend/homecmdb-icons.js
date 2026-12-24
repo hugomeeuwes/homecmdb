@@ -103,7 +103,7 @@ const firstRule = (ci, text) => {
 };
 
 export function guessIcon(ci) {
-  if (ci.energy_role === "battery") return "mdi:home-battery";
+  if (["battery", "battery_gateway"].includes(ci.energy_role)) return "mdi:home-battery";
   const found = firstRule(ci, ownText(ci)) || firstRule(ci, sourceText(ci));
   if (found) return found;
   if (ci.mesh_role === "coordinator") return "mdi:usb-flash-drive";

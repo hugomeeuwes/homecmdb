@@ -42,6 +42,9 @@ CI_COLUMNS = [
     "energy_role",
     "energy_protocol",
     "energy_equipment_id",
+    "battery_capacity_kwh",
+    "battery_health",
+    "battery_cycles",
     "connection_type",
     "access_point",
     "wifi_band",
@@ -88,6 +91,9 @@ def build_sheets(manager: InventoryManager) -> list[Sheet]:
         data["in_network"] = ci.present_in_network
         data["energy_protocol"] = ci.energy.get("protocol")
         data["energy_equipment_id"] = ci.energy.get("equipment_id")
+        data["battery_capacity_kwh"] = ci.energy.get("battery_capacity")
+        data["battery_health"] = ci.energy.get("battery_health")
+        data["battery_cycles"] = ci.energy.get("battery_cycles")
         ci_rows.append([_text(data.get(col)) for col in CI_COLUMNS])
 
     rel_rows = [
