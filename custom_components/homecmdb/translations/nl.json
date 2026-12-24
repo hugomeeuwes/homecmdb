@@ -333,6 +333,19 @@
           "username": "Alleen nodig als TrueNAS de sleutel alleen niet accepteert.",
           "verify_ssl": "Laat uit bij het standaard zelfondertekende certificaat."
         }
+      },
+      "connection_unraid": {
+        "title": "Unraid",
+        "description": "HomeCMDB leest Unraid 7.2 of nieuwer met een API-sleutel: versie, schijven, de array en pools met hun gezondheid en hoe vol ze zijn, gedeelde mappen, virtuele machines en containers. Schijven die slapen, blijven slapen.\n\nMaak een sleutel met alleen leesrechten: Settings > Management Access > API Keys > Create API Key, naam 'homecmdb', rol 'Viewer', geen extra rechten. Een sleutel die iets kan wijzigen, wordt gemeld.\n\nDekt een Docker- of Portainer-koppeling deze server al, dan komen de containers daarvandaan.",
+        "data": {
+          "url": "Adres",
+          "api_key": "API-sleutel",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.10 (https). Staat SSL uit onder Management Access: http://192.168.1.10. De sleutel gaat dan onversleuteld over je netwerk.",
+          "verify_ssl": "Laat uit bij een zelfondertekend certificaat."
+        }
       }
     },
     "error": {
@@ -406,7 +419,8 @@
         "snmp_printer": "Netwerkprinter via SNMP (toner, inkt, pagina's)",
         "omv": "openmediavault (schijven, opslag, updates)",
         "synology": "Synology (schijven, opslag, VM's, containers, updates)",
-        "truenas": "TrueNAS (schijven, pools, mappen, VM's, apps, updates)"
+        "truenas": "TrueNAS (schijven, pools, mappen, VM's, apps, updates)",
+        "unraid": "Unraid (array, pools, mappen, VM's, containers)"
       }
     },
     "rules": {

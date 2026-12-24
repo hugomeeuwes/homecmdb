@@ -333,6 +333,19 @@
           "username": "Only needed when TrueNAS does not accept the key alone.",
           "verify_ssl": "Leave off for the default self-signed certificate."
         }
+      },
+      "connection_unraid": {
+        "title": "Unraid",
+        "description": "HomeCMDB reads Unraid 7.2 or newer with an API key: version, drives, the array and pools with their health and how full they are, shares, virtual machines and containers. Drives that are asleep stay asleep.\n\nCreate a read-only key: Settings > Management Access > API Keys > Create API Key, name 'homecmdb', role 'Viewer', no extra permissions. A key that can change things is reported.\n\nIf a Docker or Portainer connection already covers this server, containers come from there.",
+        "data": {
+          "url": "Address",
+          "api_key": "API key",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.10 (https). If SSL is off under Management Access: http://192.168.1.10. The key then crosses your network unencrypted.",
+          "verify_ssl": "Leave off for a self-signed certificate."
+        }
       }
     },
     "error": {
@@ -406,7 +419,8 @@
         "snmp_printer": "Network printer via SNMP (toner, ink, pages)",
         "omv": "openmediavault (disks, storage, updates)",
         "synology": "Synology (disks, storage, VMs, containers, updates)",
-        "truenas": "TrueNAS (disks, pools, shares, VMs, apps, updates)"
+        "truenas": "TrueNAS (disks, pools, shares, VMs, apps, updates)",
+        "unraid": "Unraid (array, pools, shares, VMs, containers)"
       }
     },
     "rules": {
