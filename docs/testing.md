@@ -24,7 +24,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | Inventory from Home Assistant | Devices, entities, areas from the registries; classes; live updates |
 | Panel and dashboard | List, filters, details, editing fields, problems |
 | Merging duplicates | Automatic merges on MAC and other identifiers, manual merge and split |
-| Network map | Map with filters and sub-views |
+| Network map | Map with filters and sub-views (the arrangements of 0.62 not yet, see below) |
 | OPNsense router adapter | ARP table, DHCP leases, a separate API user with limited rights and the privilege test |
 | TP-Link Deco | Through the `tplink_deco` Home Assistant integration: access point, band and network per client |
 | TP-Link Easy Smart switches | Login (including the newer firmware with a session cookie), ports and link state |
@@ -45,19 +45,24 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | Managed switches over SNMP | Tested against a simulated SNMP agent (all SNMP v3 security levels), not a real switch |
 | Network printers over SNMP | Supplies, page counter, status |
 | Pi-hole 6 | Network table |
+| Duplicate suggestions from set-up addresses, Zigbee addresses, containers and disks | New in 0.56 |
+| File systems as items of their own | New in 0.57 |
 | VM and container status | Running or stopped, from the connections or from Home Assistant entities |
 | Portainer | And Docker on Synology, TrueNAS SCALE or Unraid through a socket proxy or Portainer |
 | Proxmox extras | Disks with SMART and wear, apt updates |
 | Z-Wave mesh | Routes from Z-Wave JS |
 | Thread and Matter | Thread networks and border routers |
 | Energy devices | Other meters and energy devices than the DSMR meter above |
-| Home batteries | Simulated entities of HomeWizard, Enphase, Powerwall, GoodWe, Indevolt and Marstek, made from their source code or documentation; never seen with a real battery (new in 0.63) |
+| Home batteries | Simulated entities of HomeWizard, Enphase, Powerwall, GoodWe, Fronius, Sofar, Indevolt and Marstek, made from their source code or documentation; never seen with a real battery (new in 0.63) |
 | Docker image updates and end of life | Container registries and endoflife.date |
 | Purchase, warranty and documents | Fields, manual and invoice upload |
 | IP overview and certificates | IP addresses per subnet, certificate expiry |
 | Weekly report and back-ups | Including restoring a back-up |
 | Change history | |
-| Services | Business services, dependencies and their status (new in 0.51) |
+| Services | Business services and dependencies (new in 0.49), the four states (new in 0.60) |
+| Recommended relations when adding one by hand | New in 0.61 |
+| Deleting an item that is gone | New in 0.59 |
+| Devices on the provider's side of the router | Marked as provider network, not reported as new (new in 0.55) |
 | Ask AI and the MCP tools | Analysis through an AI set up in Home Assistant, tools for Claude through Home Assistant's MCP server |
 | REST API | `/api/homecmdb/v1` |
 | Last seen, Rediscover, private MAC bundling, cloud certificates | New in 0.53 |
@@ -75,4 +80,4 @@ ruff check custom_components tests
 pytest
 ```
 
-The same tests and `hassfest` run on every pull request (GitHub Actions).
+This needs Python 3.14. The tests run on every pull request against the oldest supported and the newest Home Assistant, together with `hassfest` and the checks of the Marketplace catalog (GitHub Actions).

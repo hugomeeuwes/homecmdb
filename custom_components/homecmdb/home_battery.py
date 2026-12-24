@@ -1,8 +1,8 @@
 """Home batteries: recognised by what they measure, not by brand.
 
 A home battery (or power station) reports a state of charge *and* something
-a phone or a door sensor does not: energy charged and discharged, or a
-storage capacity in kWh. That holds for nearly every integration, so a new
+a phone or a door sensor does not: energy charged and discharged, a storage
+capacity in kWh, or battery power next to solar power. That holds for nearly every integration, so a new
 brand needs no code. Only when an integration gives nothing but a state of
 charge do the name prefixes in ``BATTERY_INTEGRATION_PREFIXES`` help.
 
@@ -23,6 +23,7 @@ BATTERY_INTEGRATION_PREFIXES = (
     "anker_solix",
     "e3dc",
     "foxess",
+    "homevolt",
     "indevolt",
     "marstek",
     "omnibattery",
@@ -32,6 +33,7 @@ BATTERY_INTEGRATION_PREFIXES = (
     "sigen",
     "sonnen",
     "zendure",
+    "zinvolt",
 )
 #: Devices with one of these are a car, phone, robot, camera, ...
 _OTHER_DEVICE_DOMAINS = frozenset(
@@ -64,7 +66,7 @@ _UPS = _re(r"ups")
 # A setting or limit, not the level itself.
 _LIMIT = _re(
     r"reserve|reserved|backup|min|minimum|max|maximum|limit|target|cutoff|cut_off"
-    r"|threshold|low|warning|restart|configured|stop|until"
+    r"|threshold|low|warning|restart|configured|stop|until|start|recovery|load"
 )
 _SOC = _re(
     r"soc|state_of_charge|charge_level|battery_level|battery_percentage"
@@ -74,6 +76,9 @@ _SOH = _re(r"soh|state_of_health|battery_health|health")
 _CYCLES = _re(r"cycles?|cycle_count|full_cycles")
 _CHARGED = _re(r"charged?|charging|battery_import(?:ed)?|battery_in")
 _DISCHARGED = _re(r"discharged?|discharging|battery_export(?:ed)?|battery_out")
+_IMPORTED = _re(r"import(?:ed)?")
+_EXPORTED = _re(r"export(?:ed)?")
+_POWER = _re(r"battery_power")
 _CAPACITY = _re(r"capacity|total_pack_energy|battery_total_energy|rated_energy")
 _STORED = _re(r"remaining|available|left|stored")
 _RATED = _re(r"rated|nominal|designed?|installed")
@@ -208,9 +213,15 @@ def _first(
 
 
 def read_battery(
-    integrations: Iterable[str], entities: list[BatteryEntity]
+    integrations: Iterable[str],
+    entities: list[BatteryEntity],
+    *,
+    sure: bool = False,
 ) -> BatteryFacts | None:
-    """Facts of the home battery in this device, or None if it has none."""
+    """Facts of the home battery in this device, or None if it has none.
+
+    ``sure``: its name or model says already that it is a home battery.
+    """
     integrations = list(integrations)
     sensors = [e for e in entities if e.domain == "sensor"]
     levels = [e for e in sensors if is_level(e)]
@@ -222,7 +233,7 @@ def read_battery(
     ]
     if not levels and not stored:
         return None
-    if excluded(integrations, entities):
+    if not sure and excluded(integrations, entities):
         return None
     energy = [
         e
@@ -232,6 +243,11 @@ def read_battery(
     energy = [e for e in energy if e not in stored]
     out = [e for e in energy if _DISCHARGED.search(e.key)]
     into = [e for e in energy if _CHARGED.search(e.key) and e not in out]
+    solar = any(_PV.search(e.key) for e in sensors)
+    if levels and not (into or out) and not solar:
+        # A plug-in battery counts what it takes from and gives to the socket.
+        into = [e for e in energy if _IMPORTED.search(e.key)]
+        out = [e for e in energy if _EXPORTED.search(e.key)]
 
     capacities = [
         e
@@ -247,14 +263,20 @@ def read_battery(
         level=bool(levels),
         flows=bool(into and out),
         storage=bool(stored),
-        solar=any(_PV.search(e.key) for e in sensors),
+        solar=solar,
         capacity=capacity,
     )
-    if capacity is not None and capacity < MIN_CAPACITY:
+    if not sure and capacity is not None and capacity < MIN_CAPACITY:
         return None
-    known = any(i.startswith(BATTERY_INTEGRATION_PREFIXES) for i in integrations)
+    known = sure or any(
+        i.startswith(BATTERY_INTEGRATION_PREFIXES) for i in integrations
+    )
+    # A laptop knows the power of its battery too, but has no solar panels.
+    power = solar and any(
+        e.device_class == "power" and _POWER.search(e.key) for e in sensors
+    )
     if not (
-        (levels and (facts.flows or facts.storage or known))
+        (levels and (facts.flows or facts.storage or known or power))
         or (facts.storage and (facts.flows or known))
     ):
         return None

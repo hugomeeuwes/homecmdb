@@ -1,7 +1,7 @@
 """Tests for the OpenWrt router adapter (ubus over HTTP)."""
 
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.test_util.aiohttp import (
+from pytest_homeassistant.test_util.aiohttp import (
     AiohttpClientMocker,
     AiohttpClientMockResponse,
 )
@@ -164,7 +164,7 @@ async def test_openwrt_options_flow(
 ) -> None:
     """OpenWrt has its own settings step; root is flagged before saving."""
     from homeassistant.data_entry_flow import FlowResultType
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.homecmdb.const import DOMAIN
 

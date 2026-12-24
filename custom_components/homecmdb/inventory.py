@@ -2577,12 +2577,11 @@ class InventoryManager(ConnectionMergeMixin):
                 if device := dev_reg.async_get(device_id):
                     entry_ids.update(device_entry_ids(device))
             entries_of[ci.ci_id] = entry_ids
+            battery_entities = [self._battery_entity(e) for e in entities]
             battery = (
                 None
                 if ci.ci_class in NO_BATTERY_CLASSES
-                else read_battery(
-                    ci.integrations, [self._battery_entity(e) for e in entities]
-                )
+                else read_battery(ci.integrations, battery_entities)
             )
             hints = DeviceHints(
                 integrations=ci.integrations,
@@ -2616,6 +2615,8 @@ class InventoryManager(ConnectionMergeMixin):
             if role is None:
                 continue
             roles[ci.ci_id] = role
+            if battery is None and role == ROLE_BATTERY:
+                battery = read_battery(ci.integrations, battery_entities, sure=True)
             if battery is not None:
                 batteries[ci.ci_id] = battery
             self._set_energy_role(ci, role)

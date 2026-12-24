@@ -7,8 +7,8 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.test_util.aiohttp import (
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import (
     AiohttpClientMocker,
 )
 
@@ -32,7 +32,7 @@ from custom_components.homecmdb.guess import guess_class
         ({"hostname": "DESKTOP-AB12CD"}, ("client", "hostname")),
         ({"hostname": "Apple-Watch-van-Kim"}, ("client", "hostname")),
         ({"hostname": "ESP_3A1B2C"}, ("iot_device", "hostname")),
-        ({"hostname": "GE Security_4A05"}, ("iot_device", "hostname")),
+        ({"hostname": "GE Security_00AB"}, ("iot_device", "hostname")),
         ({"hostname": "LGwebOSTV"}, ("media_device", "hostname")),
         ({"hostname": "BRN3C2AF4"}, None),
         ({"vendor": "Espressif Inc."}, ("iot_device", "vendor")),
@@ -483,10 +483,10 @@ def test_cpe_picking_is_strict() -> None:
     )
     assert chosen is None and cands == []
     # A user label in the model: the model is shortened from the end.
-    plan = cve_mod.search_plan("Samsung", "SmartTag 2b skis")
+    plan = cve_mod.search_plan("Samsung", "SmartTag 2b keys")
     assert [p[0] for p in plan] == [
-        "samsung smarttag 2b skis",
-        "smarttag 2b skis",
+        "samsung smarttag 2b keys",
+        "smarttag 2b keys",
         "samsung smarttag 2b",
         "samsung smarttag",
     ]

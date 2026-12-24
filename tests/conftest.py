@@ -4,10 +4,10 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Enable loading custom_components in every test."""
-    yield
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Write back-ups and documents to a temporary folder, not to the repo."""
+    return hass_tmp_config_dir
 
 
 @pytest.fixture(autouse=True)

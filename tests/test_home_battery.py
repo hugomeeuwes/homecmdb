@@ -9,7 +9,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.const import DOMAIN
 from custom_components.homecmdb.energy import DeviceHints, detect_role
@@ -30,7 +30,17 @@ PLUG_IN = [  # homewizard, HWE-BAT
 ENCHARGE = [
     S("soc", "%", "81", "battery"),
     S("temperature", "°C", "20", "temperature"),
-    S("max_capacity", "Wh", "3500", "energy_storage"),
+]
+STORAGE = [  # fronius, a battery behind a SolarNet inverter
+    S("state_of_charge", "%", "81", "battery"),
+    S("capacity_designed", "Wh", "3500", "energy_storage"),
+]
+SOFAR = [  # health, power and level, no energy or capacity
+    S("battery_power_total", "kW", "1.2", "power"),
+    S("battery_state_of_charge_total", "%", "60", "battery"),
+    S("battery_state_of_health_total", "%", "99"),
+    S("off_grid_recovery_soc", "%", "20"),
+    S("pv_power_total", "kW", "3", "power"),
 ]
 MARSTEK = [  # no device classes, numbers per the entity reference
     S("battery_soc", "%", "55"),
@@ -57,13 +67,13 @@ HYBRID = [  # goodwe: names only
 
 
 def test_facts() -> None:
-    facts = read_battery(["homewizard"], [*PLUG_IN, S("max_capacity", "kWh", "2.7")])
-    assert facts.as_info() == {
-        "battery_soc": "64",
-        "battery_capacity": "2.7",
-        "battery_cycles": "33",
-    }
-    facts = read_battery(["enphase_envoy"], ENCHARGE)
+    facts = read_battery(["homewizard"], PLUG_IN)
+    assert facts.as_info() == {"battery_soc": "64", "battery_cycles": "33"}
+    assert read_battery(["enphase_envoy"], ENCHARGE) is None
+    assert read_battery(["enphase_envoy"], ENCHARGE, sure=True).soc == 81
+    facts = read_battery(["sofar"], SOFAR)
+    assert (facts.soc, facts.health, facts.solar) == (60, 99, True)
+    facts = read_battery(["fronius"], STORAGE)
     assert (facts.soc, facts.capacity) == (81, 3.5)
     facts = read_battery(["marstek_modbus"], MARSTEK)
     assert (facts.soc, facts.cycles, facts.firmware) == (55, 41, "154")
@@ -88,6 +98,11 @@ def test_facts() -> None:
             ],
         ),
         (["zha"], [S("battery", "%", "90", "battery")]),
+        # Laptop.
+        (
+            ["system_bridge"],
+            [S("battery", "%", "90", "battery"), S("battery_power", "W", "9", "power")],
+        ),
         (["shelly"], [S("battery", "%", "90", "battery"), S("t", "°C", "20")]),
         # Car: level, stored energy and charged energy.
         (
@@ -155,10 +170,12 @@ def _hints(integrations, name, model, entities):
         ((["marstek_modbus"], "Kelder", "Venus E", MARSTEK), "battery"),
         ((["brand_new"], "Kelder", "X1", MARSTEK), "battery"),
         ((["sessy"], "DAEP", "Sessy", [S("soc", "%", "5", "battery")]), "battery"),
-        ((["fronius"], "BYD HV", "BYD HV", ENCHARGE), "battery"),
+        ((["fronius"], "BYD HV", "BYD HV", STORAGE), "battery"),
+        ((["zinvolt"], "Kelder", None, ENCHARGE), "battery"),
+        ((["sofar"], "HYD 10KTL", "HYD 10KTL", SOFAR), "solar_inverter"),
         ((["goodwe"], "Zolder", "GW10K-ET", HYBRID), "solar_inverter"),
         ((["mqtt"], "Hybrid inverter", None, HYBRID), "solar_inverter"),
-        ((["enphase_envoy"], "Envoy 1", "IQ Gateway", ENCHARGE), "solar_gateway"),
+        ((["enphase_envoy"], "Envoy 1", "IQ Gateway", STORAGE), "solar_gateway"),
         ((["mqtt"], "MultiPlus Inverter Charger", None, []), "solar_inverter"),
         ((["easee"], "Garage charger", None, []), "ev_charger"),
         ((["marketplace"], "Some Wallbox", "integration", []), None),
@@ -275,7 +292,7 @@ async def test_batteries_behind_gateways(hass: HomeAssistant) -> None:
         "enphase_envoy",
         "1",
         "Envoy 1",
-        [S("aggregated_soc", "%", "80", "battery"), ENCHARGE[2]],
+        [S("aggregated_soc", "%", "80", "battery"), STORAGE[1]],
         model="IQ Gateway",
     )
     encharge = home.device(
@@ -286,7 +303,7 @@ async def test_batteries_behind_gateways(hass: HomeAssistant) -> None:
         manufacturer="Enphase",
         model="Encharge",
         sw_version="2.6",
-        via_device=("enphase_envoy", "1"),
+        via_device_id=envoy.id,
     )
     gateway = home.device(
         "powerwall",
@@ -306,7 +323,7 @@ async def test_batteries_behind_gateways(hass: HomeAssistant) -> None:
             S("battery_export", "kWh", "800", "energy"),
         ],
         model="PowerWall 2 (2012170)",
-        via_device=("powerwall", "g"),
+        via_device_id=gateway.id,
     )
     manager, by_dev, rels = await home.setup()
     roles = [by_dev[d.id].energy_role for d in (envoy, encharge, gateway, pack)]

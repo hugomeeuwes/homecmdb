@@ -12,12 +12,17 @@ HomeCMDB is built to stay local and to read only.
 
 | Connection | When | What |
 | --- | --- | --- |
-| Your router, switches, hypervisor, Pi-hole | Only for the sources you set up | Read-only API calls on your own network |
+| Your router, switches, printers, hypervisor, NAS, Docker host, Portainer, Pi-hole | Only for the sources you set up | Read-only API calls on your own network |
 | Your devices' web servers | Certificate watch (on by default, can be switched off) | Opens a TLS connection to read the certificate of devices with an `https://` web address on your network (addresses on the internet that an integration gives are skipped) |
 | An item's own IP addresses | *Rediscover* button in an item's details | Tries a TCP connection on a few common ports (80, 443, 22, ...), sends nothing |
 | NVD (NIST), CISA KEV, FIRST EPSS | Only with the vulnerability module (off by default) | Product names (manufacturer, model, CPE) and CVE ids. No names, addresses or other details of your devices |
+| Container registries (Docker Hub, ghcr.io, Quay, ...) | Only with the module *Newer Docker images* (off by default) | Anonymous requests with the names and tags of your container images. This includes a registry of your own if an image comes from there |
+| endoflife.date | Only with the module *End of support* (off by default) | Requests for the release cycles of the products it recognises (e.g. `proxmox-ve`), no versions or device details |
+| TP-Link's download site | Only with the module *Firmware at the manufacturer* (off by default) | Requests for the download page of a model and hardware version |
 | The AI you chose in Home Assistant | Only when you click *Ask AI* on a problem | A short brief of that one problem: the device's name, class, model, firmware, IP address, host name, what it hangs off, recent changes and earlier problems. The AI can only answer; it gets no tools and cannot change anything. Whether it leaves your network depends on the AI (a local model stays local) |
 | An AI app connected through Home Assistant's MCP server (e.g. Claude) | Only when you connect it and ask a question | What the HomeCMDB read-only tools return: problems, and device names, addresses, models and relations. You choose this by connecting the app; see [ai.md](ai.md) |
+
+As with any web request, the servers on the internet in this table also see your public IP address.
 
 ## Credentials
 
