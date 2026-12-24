@@ -12,7 +12,7 @@ const LAYOUTS_URL = new URL(
   `./homecmdb-map-layouts.js${new URL(import.meta.url).search}`,
   import.meta.url,
 ).href;
-const { anchors, impliedRelations, clusterLayout, treeLayout, shelves } = await import(LAYOUTS_URL);
+const { anchors, findRoot, impliedRelations, clusterLayout, treeLayout, shelves } = await import(LAYOUTS_URL);
 
 // Relations that place a CI "under" another one (child -> parent).
 const TREE_TYPES = new Set(["connected_to", "runs_on", "part_of", "passthrough_to"]);
@@ -99,6 +99,7 @@ export class NetworkMap {
   // children. groupLabel(key) names a column.
   static graph(visible, byId, allRelations, severityOf, { isolated, layers, focus, groupBy, groupExact, groupLabel, iconOf }) {
     const relations = allRelations.filter((r) => layers.has(layerOf(r)));
+    const isRouter = (id) => Object.keys(byId.get(id).wan || {}).length > 0;
     const children = new Map();
     // What an item needs: its parents, and (with that layer on) what it
     // depends on, so a service brings its whole chain onto the map.
@@ -128,12 +129,18 @@ export class NetworkMap {
     let shown = new Set(visible.map((ci) => ci.ci_id));
     if (focus && byId.has(focus)) {
       shown = new Set([focus]);
+      // The router is never part of the branch of the host it runs on:
+      // everything on the network would come along.
+      const root = findRoot(new Set(byId.keys()), relations, isRouter);
+      if (root !== focus) {
+        for (const [id, list] of children) children.set(id, list.filter((child) => child !== root));
+      }
       walk([focus], children, shown);
     }
     const nodes = new Set(shown);
     walk(shown, needs, nodes);
     const drawn = relations.filter((r) => nodes.has(r.from_ci) && nodes.has(r.to_ci) && r.from_ci !== r.to_ci);
-    const up = anchors(nodes, drawn, (id) => Object.keys(byId.get(id).wan || {}).length > 0);
+    const up = anchors(nodes, drawn, isRouter);
     const implied = impliedRelations(drawn);
     const edges = [];
     const linked = new Set();
@@ -282,8 +289,10 @@ export class NetworkMap {
     });
     if (changed) {
       this._structure = structure;
-      if (first || this._needsLayout) {
-        this._needsLayout = false;
+      // Many items at once is another view (back from a single branch, a
+      // filter), not a live update: next to their anchors they would pile up.
+      const kept = elements.filter((e) => e.group === "nodes").length - added.length;
+      if (first || this._needsLayout || added.length > Math.max(10, kept / 4)) {
         this.relayout(true);
       } else {
         // Live updates must not move the map under the user's cursor: new
@@ -307,6 +316,7 @@ export class NetworkMap {
         fresh.forEach(put);
       }
     }
+    this._needsLayout = false;
     this._updateHiddenChip();
     this.select(selected);
     this._scheduleScrollbars();
