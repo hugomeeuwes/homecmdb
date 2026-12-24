@@ -318,6 +318,21 @@
           "url": "For example 192.168.1.10 (https on port 5001 when nothing else is given) or http://192.168.1.10:5000.",
           "verify_ssl": "Leave off for DSM's default self-signed certificate."
         }
+      },
+      "connection_truenas": {
+        "title": "TrueNAS",
+        "description": "HomeCMDB reads TrueNAS (SCALE / Community Edition and CORE) with an API key: version and updates, drives, pools with their health and how full they are, shares, virtual machines, system containers and apps.\n\nTrueNAS 25.04 or newer, with read-only rights:\n1. Credentials > Users > Add: user 'homecmdb' with TrueNAS Access and the role 'Readonly Admin'.\n2. Select that user > View API Keys > Add API Key. Copy the key (shown once).\nA key that can change things is reported.\n\nTrueNAS CORE and SCALE up to 24.10: create a key under API Keys in the settings menu of the web interface. Those keys always have full rights; HomeCMDB only calls read methods.\n\nIf a Docker or Portainer connection already covers this NAS, containers come from there.",
+        "data": {
+          "url": "Address",
+          "api_key": "API key",
+          "username": "User name of the key (optional)",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.10. Only https: TrueNAS revokes a key that is sent over http.",
+          "username": "Only needed when TrueNAS does not accept the key alone.",
+          "verify_ssl": "Leave off for the default self-signed certificate."
+        }
       }
     },
     "error": {
@@ -390,7 +405,8 @@
         "portainer": "Portainer (all Docker environments)",
         "snmp_printer": "Network printer via SNMP (toner, ink, pages)",
         "omv": "openmediavault (disks, storage, updates)",
-        "synology": "Synology (disks, storage, VMs, containers, updates)"
+        "synology": "Synology (disks, storage, VMs, containers, updates)",
+        "truenas": "TrueNAS (disks, pools, shares, VMs, apps, updates)"
       }
     },
     "rules": {

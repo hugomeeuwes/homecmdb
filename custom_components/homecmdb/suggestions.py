@@ -102,8 +102,16 @@ SIGNATURES: tuple[Signature, ...] = (
     Signature(
         "docker_nas",
         HOW_CONNECTION,
-        _p(r"truenas|unraid"),
+        _p(r"unraid"),
         adapter="docker",
+        per_system=True,
+    ),
+    Signature(
+        "truenas",
+        HOW_CONNECTION,
+        _p(r"truenas|freenas"),
+        adapter="truenas",
+        integrations=("truenas",),
         per_system=True,
     ),
     Signature(

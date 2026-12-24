@@ -80,7 +80,7 @@ Other applications can read the CMDB (items, relations, changes since a date, pr
 
 ## Built with AI
 
-HomeCMDB was built with AI: the code, tests and documentation were written by Claude (Anthropic) on the maintainer's requests and feedback, and the maintainer runs it in their own Home Assistant. Not every part has been used on real hardware yet. Inventory, panel, network map, OPNsense, TP-Link Deco and Easy Smart switches, Proxmox VE, openmediavault, Docker, the Zigbee mesh, a DSMR smart meter and the vulnerability check were tested in a real installation. Other adapters, such as OpenWrt, UniFi, FRITZ!Box, MikroTik, SNMP switches and printers, Pi-hole, Portainer, Synology and Z-Wave, were added so HomeCMDB works on more networks and are so far covered by automated tests only. See [docs/testing.md](docs/testing.md) for the full list; reports of what works on your network are welcome.
+HomeCMDB was built with AI: the code, tests and documentation were written by Claude (Anthropic) on the maintainer's requests and feedback, and the maintainer runs it in their own Home Assistant. Not every part has been used on real hardware yet. Inventory, panel, network map, OPNsense, TP-Link Deco and Easy Smart switches, Proxmox VE, openmediavault, Docker, the Zigbee mesh, a DSMR smart meter and the vulnerability check were tested in a real installation. Other adapters, such as OpenWrt, UniFi, FRITZ!Box, MikroTik, SNMP switches and printers, Pi-hole, Portainer, Synology, TrueNAS and Z-Wave, were added so HomeCMDB works on more networks and are so far covered by automated tests only. See [docs/testing.md](docs/testing.md) for the full list; reports of what works on your network are welcome.
 
 <!-- ha-marketplace:exclude-start -->
 ## Development
