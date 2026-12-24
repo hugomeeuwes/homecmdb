@@ -1,5 +1,8 @@
 """Tests for router/access point integrations read through their trackers."""
 
+from types import SimpleNamespace
+
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -306,3 +309,59 @@ async def test_generic_client_is_not_a_router(hass: HomeAssistant) -> None:
     cis = [c for c in entry.runtime_data.cis.values() if c.name == "desktop"]
     assert len(cis) == 1 and cis[0].ci_class != CLASS_NETWORK_DEVICE
     assert cis[0].ip_addresses == ["192.168.1.30"]
+
+
+async def test_omada_lists_name_the_access_point(hass: HomeAssistant) -> None:
+    """The Omada integration's own lists tell AP, SSID and band."""
+
+    def coordinator(*items: dict) -> SimpleNamespace:
+        return SimpleNamespace(
+            data={i["mac"]: SimpleNamespace(raw_data=i) for i in items}
+        )
+
+    omada = MockConfigEntry(domain="tplink_omada", state=ConfigEntryState.LOADED)
+    omada.add_to_hass(hass)
+    omada.runtime_data = SimpleNamespace(
+        devices_coordinator=coordinator(
+            {
+                "mac": "F0-9F-C2-00-00-01",
+                "type": "ap",
+                "name": "EAP650 attic",
+                "statusCategory": 1,
+            },
+            {"mac": "F0-9F-C2-00-00-02", "type": "switch", "name": "Switch"},
+        ),
+        clients_coordinator=coordinator(
+            {
+                "mac": "AA-BB-CC-00-00-01",
+                "name": "AA-BB-CC-00-00-01",
+                "hostName": "phone",
+                "ip": "192.168.1.60",
+                "apMac": "F0-9F-C2-00-00-01",
+                "radioId": 1,
+                "ssid": "Home",
+                "active": True,
+            }
+        ),
+    )
+    # A tracker of a device that is away now.
+    _tracker(
+        hass,
+        "tplink_omada",
+        "pc",
+        "not_home",
+        {"source_type": "router", "mac": PC_MAC},
+    )
+    snap = read_wifi(hass, set())
+    assert snap is not None and set(snap.access_points) == {AP_MAC}
+    assert snap.access_points[AP_MAC].online
+    phone = snap.clients[PHONE_MAC]
+    assert phone.access_point_mac == AP_MAC and phone.online
+    assert (phone.name, phone.band, phone.network) == ("phone", "5 GHz", "Home")
+    assert not snap.clients[PC_MAC].online
+
+    # Another shape in a later version: the trackers still count.
+    omada.runtime_data = object()
+    snap = read_wifi(hass, set())
+    assert snap is not None and set(snap.clients) == {PC_MAC}
+    omada.mock_state(hass, ConfigEntryState.NOT_LOADED)

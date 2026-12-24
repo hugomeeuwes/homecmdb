@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from homeassistant.components.device_tracker import ATTR_SOURCE_TYPE, SourceType
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_HOME
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr
@@ -414,6 +415,93 @@ class DevoloSource(TrackerSource):
         return None
 
 
+_OMADA_RADIOS = {0: "2.4 GHz", 1: "5 GHz", 2: "5 GHz", 3: "6 GHz"}
+
+
+class OmadaSource(TrackerSource):
+    """TP-Link Omada: the integration's own client and device lists.
+
+    Its trackers only carry MAC, IP and host name and start switched off, but
+    the lists it already keeps in memory name the access point, SSID and
+    radio of every wifi client. Nothing extra is asked of the controller.
+    Wired clients are not in there; SNMP on the switch tells their port.
+    """
+
+    def __init__(self) -> None:
+        """Read the ``tplink_omada`` integration."""
+        super().__init__("tplink_omada")
+
+    def read(self, hass: HomeAssistant) -> WifiSnapshot | None:
+        dev_reg = dr.async_get(hass)
+        aps: dict[str, AccessPoint] = {}
+        clients: dict[str, WifiClient] = {}
+        for entry in hass.config_entries.async_entries(self.domain):
+            if entry.state is not ConfigEntryState.LOADED:
+                continue
+            for raw in _omada_list(entry.runtime_data, "devices_coordinator"):
+                mac = normalize_mac(raw.get("mac"))
+                if mac is None or raw.get("type") != "ap":
+                    continue
+                device = dev_reg.async_get_device(
+                    connections={(dr.CONNECTION_NETWORK_MAC, mac)}
+                )
+                aps[mac] = AccessPoint(
+                    mac=mac,
+                    name=raw.get("name") or mac,
+                    ha_device_id=device.id if device else None,
+                    main=True,
+                    online=raw.get("statusCategory") == 1,
+                )
+            for raw in _omada_list(entry.runtime_data, "clients_coordinator"):
+                if (mac := normalize_mac(raw.get("mac"))) is None:
+                    continue
+                clients[mac] = WifiClient(
+                    mac=mac,
+                    access_point_mac=normalize_mac(raw.get("apMac")),
+                    connection_type=CONNECTION_WIRELESS,
+                    band=_OMADA_RADIOS.get(raw.get("radioId")),
+                    network=raw.get("ssid") or ("guest" if raw.get("guest") else None),
+                    # The controller fills in the MAC when there is no name.
+                    name=next(
+                        (
+                            name
+                            for key in ("hostName", "name")
+                            if (name := raw.get(key))
+                            and name != "--"
+                            and normalize_mac(name) != mac
+                        ),
+                        None,
+                    ),
+                    ip=raw.get("ip") or None,
+                    online=raw.get("active", True),
+                )
+        # Trackers add the devices that are not connected now.
+        trackers = super().read(hass)
+        if not aps and not clients:
+            return trackers
+        snapshot = WifiSnapshot(aps, clients, self.domain)
+        if trackers is not None:
+            snapshot.merge(trackers)
+            for mac, client in clients.items():
+                if (tracked := trackers.clients.get(mac)) is not None:
+                    client.ha_device_id = tracked.ha_device_id
+        for mac in aps:
+            snapshot.clients.pop(mac, None)
+        return snapshot
+
+
+def _omada_list(controller: Any, name: str) -> list[dict[str, Any]]:
+    """Raw items of one of the integration's lists; [] when it changed shape."""
+    data = getattr(getattr(controller, name, None), "data", None)
+    if not isinstance(data, Mapping):
+        return []
+    return [
+        raw
+        for item in data.values()
+        if isinstance(raw := getattr(item, "raw_data", None), dict)
+    ]
+
+
 def _device_domains(hass: HomeAssistant, device: dr.DeviceEntry) -> set[str]:
     domains = {d for d, _ in device.identifiers}
     if hasattr(type(device), "config_entry_id"):  # newer HA: one entry
@@ -429,7 +517,13 @@ def _device_domains(hass: HomeAssistant, device: dr.DeviceEntry) -> set[str]:
 #: Brands that tell more than the generic trackers do. They win per client.
 WIFI_SOURCES: dict[str, WifiSource] = {
     source.domain: source
-    for source in (TplinkDecoSource(), UnifiSource(), FritzSource(), DevoloSource())
+    for source in (
+        TplinkDecoSource(),
+        UnifiSource(),
+        FritzSource(),
+        DevoloSource(),
+        OmadaSource(),
+    )
 }
 
 
