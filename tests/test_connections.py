@@ -3,8 +3,8 @@ interfaces, passthrough NICs, connection suggestions and the privilege test."""
 
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.test_util.aiohttp import (
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import (
     AiohttpClientMocker,
 )
 
@@ -490,6 +490,7 @@ async def test_router_privilege_test(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["router"]["adapter"] == "opnsense"
+    await hass.async_block_till_done()  # the reload after saving
 
 
 async def test_switch_login_variants(

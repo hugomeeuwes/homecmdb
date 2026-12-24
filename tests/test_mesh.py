@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.const import DOMAIN
 from custom_components.homecmdb.mesh import (
@@ -93,18 +93,18 @@ async def test_mesh_on_inventory(hass: HomeAssistant) -> None:
     src.add_to_hass(hass)
     reg = dr.async_get(hass)
 
-    def device(ieee: str, name: str, via=None):
+    def device(ieee: str, name: str, via: str | None = None):
         return reg.async_get_or_create(
             config_entry_id=src.entry_id,
             identifiers={("zha", ieee)},
             connections={(dr.CONNECTION_ZIGBEE, ieee)},
             name=name,
-            via_device=via,
+            via_device_id=via,
         )
 
-    device(C, "Coordinator")
+    coordinator = device(C, "Coordinator")
     for ieee, name in ((R1, "Plug 1"), (R2, "Plug 2"), (E, "Sensor")):
-        device(ieee, name, via=("zha", C))
+        device(ieee, name, via=coordinator.id)
 
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)

@@ -4,7 +4,7 @@ import re
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from pytest_homeassistant_custom_component.test_util.aiohttp import (
+from pytest_homeassistant.test_util.aiohttp import (
     AiohttpClientMocker,
     AiohttpClientMockResponse,
 )
@@ -238,7 +238,7 @@ async def test_apply(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -
 
 async def test_module_setup(hass: HomeAssistant) -> None:
     """The modules switch the checker on; unloading stops its timers."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.homecmdb.const import DOMAIN
 

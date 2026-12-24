@@ -132,4 +132,4 @@ Adapters are small classes; nothing in HomeCMDB is specific to one brand outside
 | Device you log in on | `DeviceAdapter` (`adapters/devices.py`) | `CONNECTION_ADAPTERS` | return `DeviceData` with ports, nodes, guests or clients |
 | Wifi / tracker integration in HA | `TrackerSource` or `WifiSource` (`wifi.py`) | `WIFI_SOURCES` | map the integration's entities to access point, band and network |
 
-Add the texts for the settings to `strings.json` and `translations/*.json`, and a test with recorded API answers under `tests/`.
+Add the texts for the settings to `translations/en.json` (complete, it is the fallback) and `translations/nl.json`, and a test with recorded API answers under `tests/`.
