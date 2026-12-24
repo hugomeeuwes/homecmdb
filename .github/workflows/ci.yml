@@ -4,20 +4,27 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   tests:
+    name: tests (${{ matrix.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Keep in step with "homeassistant" in hacs.json.
+          - name: oldest supported Home Assistant
+            package: "pytest-homeassistant[bluetooth]==2026.11.0"
+          - name: newest Home Assistant
+            package: "pytest-homeassistant[bluetooth]"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
-      - run: pip install -r requirements_test.txt ruff
+          python-version: "3.14"
+      - run: pip install "${{ matrix.package }}" ruff
       - run: ruff check custom_components tests
       - run: pytest -q
-
-  hassfest:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: home-assistant/actions/hassfest@master

@@ -213,7 +213,7 @@ def search_plan(
 
     After the full model, the model is shortened from the end (at most
     MAX_TRIMS times), because some integrations put a user label in it
-    ("SmartTag 2b skis"). A hit on a shortened model is only offered as a
+    ("SmartTag 2b keys"). A hit on a shortened model is only offered as a
     candidate, never chosen by itself."""
     plan = [(t, model or "", False) for t in search_terms(manufacturer, model)]
     model_words = words(model)

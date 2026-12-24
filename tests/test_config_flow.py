@@ -3,7 +3,7 @@
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.const import CONF_EXCLUDED_INTEGRATIONS, DOMAIN
 
@@ -47,7 +47,7 @@ async def test_options_flow(hass: HomeAssistant) -> None:
 
 async def test_options_rules(hass) -> None:
     """The rules step stores disabled rules, grace periods and history."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     entry = MockConfigEntry(domain="homecmdb")
     entry.add_to_hass(hass)

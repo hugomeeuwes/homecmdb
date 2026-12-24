@@ -1,8 +1,10 @@
 {
   "domain": "homecmdb",
   "name": "HomeCMDB",
+  "categories": ["computers_network.monitoring", "computers_network.routers_network"],
   "codeowners": ["@hugomeeuwes"],
   "config_flow": true,
+  "connectivity": ["network"],
   "dependencies": ["frontend", "http", "panel_custom", "persistent_notification", "websocket_api"],
   "documentation": "https://github.com/hugomeeuwes/homecmdb",
   "integration_type": "service",
@@ -10,5 +12,5 @@
   "issue_tracker": "https://github.com/hugomeeuwes/homecmdb/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.62.0"
+  "version": "0.62.1"
 }

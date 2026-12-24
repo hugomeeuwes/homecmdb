@@ -6,7 +6,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
 from homeassistant.helpers import label_registry as lr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.const import (
     CONF_EXCLUDED_INTEGRATIONS,
@@ -55,7 +55,7 @@ async def test_devices_become_cis(hass: HomeAssistant) -> None:
         model="LCT015",
         sw_version="1.2.3",
         name="Lamp",
-        via_device=("zha", "coordinator"),
+        via_device_id=coordinator.id,
     )
     dev_reg.async_update_device(lamp.id, area_id=area.id, labels={label.label_id})
     router = dev_reg.async_get_or_create(
@@ -143,7 +143,7 @@ async def test_live_updates_and_removed_devices(hass: HomeAssistant, freezer) ->
     dev_reg.async_update_device(device.id, name_by_user="Keukensensor")
     freezer.tick(11)
     await hass.async_block_till_done()
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from pytest_homeassistant.common import async_fire_time_changed
 
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -220,20 +220,20 @@ async def test_websocket_inventory(hass: HomeAssistant, hass_ws_client) -> None:
 async def test_home_assistant_machine_links(hass: HomeAssistant) -> None:
     """Supervisor devices stack on the host; the Zigbee stick hangs off it."""
     from homeassistant.helpers import device_registry as dr
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.homecmdb.const import DOMAIN
 
     dev_reg = dr.async_get(hass)
 
-    def device(domain: str, ident: str, name: str, via=None):
+    def device(domain: str, ident: str, name: str, via: str | None = None):
         src = MockConfigEntry(domain=domain)
         src.add_to_hass(hass)
         return dev_reg.async_get_or_create(
             config_entry_id=src.entry_id,
             identifiers={(domain, ident)},
             name=name,
-            via_device=via,
+            via_device_id=via,
         )
 
     host = device("hassio", "host", "Home Assistant Host")
@@ -243,7 +243,7 @@ async def test_home_assistant_machine_links(hass: HomeAssistant) -> None:
         "homeassistant_sky_connect", "serial1", "Home Assistant Connect ZBT-1"
     )
     coord = device("zha", "00:11", "ZBT-1 coordinator")
-    bulb = device("zha", "00:22", "Bulb", via=("zha", "00:11"))
+    bulb = device("zha", "00:22", "Bulb", via=coord.id)
 
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
@@ -262,7 +262,7 @@ async def test_home_assistant_machine_links(hass: HomeAssistant) -> None:
 async def test_names_are_cleaned(hass: HomeAssistant) -> None:
     """Control characters and extra spaces are removed from names."""
     from homeassistant.helpers import device_registry as dr
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.homecmdb.const import DOMAIN
 
