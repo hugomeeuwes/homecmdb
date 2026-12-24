@@ -49,13 +49,14 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | File systems as items of their own | New in 0.57 |
 | VM and container status | Running or stopped, from the connections or from Home Assistant entities |
 | Synology NAS | Written from Synology's API guides (login, File Station, Virtual Machine Manager) and, for storage, packages and containers, from open-source clients of the undocumented API; simulated answers only |
+| TrueNAS | Written from the TrueNAS API documentation: JSON-RPC over WebSocket (25.04 and newer) and REST (CORE, SCALE up to 24.10); simulated answers only |
 | Portainer | And Docker on Synology, TrueNAS SCALE or Unraid through a socket proxy or Portainer |
 | Proxmox extras | Disks with SMART and wear, apt updates |
 | Z-Wave mesh | Routes from Z-Wave JS |
 | Thread and Matter | Thread networks and border routers |
 | Energy devices | Other meters and energy devices than the DSMR meter above |
 | Home batteries | Simulated entities of HomeWizard, Enphase, Powerwall, GoodWe, Fronius, Sofar, Indevolt and Marstek, made from their source code or documentation; never seen with a real battery (new in 0.63) |
-| UPS, more EV chargers, inverters and meter readers | Simulated entities of NUT, APC UPS Daemon, IOmeter and others, made from their source code (new in 0.65) |
+| UPS, more EV chargers, inverters and meter readers | Simulated entities of NUT, APC UPS Daemon, IOmeter and others, made from their source code (new in 0.67) |
 | Docker image updates and end of life | Container registries and endoflife.date |
 | Purchase, warranty and documents | Fields, manual and invoice upload |
 | IP overview and certificates | IP addresses per subnet, certificate expiry |

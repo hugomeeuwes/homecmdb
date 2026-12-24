@@ -144,6 +144,12 @@ Address (https on port 5001 when nothing else is given), user and password of a 
 
 The result is the same as for openmediavault: drives are part of the NAS, volumes are file systems with their RAID type, shared folders are services running on the NAS. A volume that is degraded or crashed, a drive whose health is not normal or that passed DSM's limit for bad sectors or life left is a *Storage problem*. Virtual machines (Virtual Machine Manager) run on the NAS, and containers (Container Manager) run on *Docker (<name>)* on the NAS, unless a Docker or Portainer connection already covers this NAS.
 
+### Connection: TrueNAS
+
+Address (https), an API key and, only when TrueNAS does not accept the key alone, the name of the user it belongs to. HomeCMDB uses the WebSocket API when the NAS has it (25.04 and newer) and the REST API otherwise (CORE, SCALE up to 24.10).
+
+Drives are part of the NAS. Pools (and the boot pool) are file systems with their RAID layout; how full a pool is comes from its root dataset, as in the TrueNAS web interface. The health of a drive is its state in the pool when that is bad (for example `FAULTED`), else an active SMART alert, else its last SMART test (TrueNAS 25.10 and newer have no test results). A degraded pool and an unhealthy drive are a *Storage problem*. Virtual machines, LXC containers and jails run on the NAS. The containers of apps run on *Docker (<name>)* on the NAS, one application per app, unless a Docker or Portainer connection already covers this NAS; an app that is stopped has no containers. Apps with a newer version count as package updates.
+
 ### Connection: Docker host
 
 The Docker Engine API of one host, through a read-only proxy (for example `tecnativa/docker-socket-proxy` with `CONTAINERS=1` and `INFO=1`). Address: `host:2375` (http when no scheme is given). Each container becomes a CI that runs on *Docker (<host>)*, which runs on the machine with that address (the CI with that IP, host name or web address, else one is made). Containers of one Compose project are part of an application CI with the project's name. A CI whose web address is that machine with a port a container publishes (for example an app's Home Assistant integration) runs on that container. Containers on a macvlan network with their own MAC are linked to what the network sees under that MAC.

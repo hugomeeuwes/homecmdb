@@ -24,6 +24,7 @@ from .proxmox_api import ProxmoxApiAdapter
 from .snmp_printer import SnmpPrinterAdapter
 from .snmp_switch import SnmpSwitchAdapter
 from .synology import SynologyAdapter
+from .truenas import TrueNasAdapter
 
 ADAPTERS: dict[str, type[RouterAdapter]] = {
     OPNsenseAdapter.adapter_type: OPNsenseAdapter,
@@ -40,6 +41,7 @@ CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     SnmpPrinterAdapter.adapter_type: SnmpPrinterAdapter,
     OmvAdapter.adapter_type: OmvAdapter,
     SynologyAdapter.adapter_type: SynologyAdapter,
+    TrueNasAdapter.adapter_type: TrueNasAdapter,
 }
 
 __all__ = [
