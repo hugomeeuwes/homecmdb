@@ -123,10 +123,11 @@ SIGNATURES: tuple[Signature, ...] = (
         per_system=True,
     ),
     Signature(
-        "docker_nas",
+        "unraid",
         HOW_CONNECTION,
         _p(r"unraid"),
-        adapter="docker",
+        adapter="unraid",
+        integrations=("unraid",),
         per_system=True,
     ),
     Signature(

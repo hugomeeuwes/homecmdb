@@ -780,6 +780,13 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         self._connection_type = "truenas"
         return await self.async_step_connection_settings(user_input)
 
+    async def async_step_connection_unraid(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Unraid API key."""
+        self._connection_type = "unraid"
+        return await self.async_step_connection_settings(user_input)
+
     async def async_step_connection_remove(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:

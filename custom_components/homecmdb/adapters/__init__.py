@@ -27,6 +27,7 @@ from .snmp_printer import SnmpPrinterAdapter
 from .snmp_switch import SnmpSwitchAdapter
 from .synology import SynologyAdapter
 from .truenas import TrueNasAdapter
+from .unraid import UnraidAdapter
 
 ADAPTERS: dict[str, type[RouterAdapter]] = {
     OPNsenseAdapter.adapter_type: OPNsenseAdapter,
@@ -47,6 +48,7 @@ CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     OmvAdapter.adapter_type: OmvAdapter,
     SynologyAdapter.adapter_type: SynologyAdapter,
     TrueNasAdapter.adapter_type: TrueNasAdapter,
+    UnraidAdapter.adapter_type: UnraidAdapter,
 }
 
 __all__ = [

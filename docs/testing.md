@@ -52,6 +52,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | VM and container status | Running or stopped, from the connections or from Home Assistant entities |
 | Synology NAS | Written from Synology's API guides (login, File Station, Virtual Machine Manager) and, for storage, packages and containers, from open-source clients of the undocumented API; simulated answers only |
 | TrueNAS | Written from the TrueNAS API documentation: JSON-RPC over WebSocket (25.04 and newer) and REST (CORE, SCALE up to 24.10); simulated answers only |
+| Unraid | Written from the Unraid API documentation (keys and roles) and, for the fields, an open-source client of the API; simulated answers only |
 | Portainer | And Docker on Synology, TrueNAS SCALE or Unraid through a socket proxy or Portainer |
 | Proxmox extras | Disks with SMART and wear, apt updates |
 | Z-Wave mesh | Routes from Z-Wave JS |
