@@ -209,6 +209,7 @@ CONNECTION_RECORD_KEYS = (
     "omv_disk",
     "omv_filesystem",
     "omv_share",
+    "nas_guest",
     "docker_machine",
     "docker_engine",
     "docker_container",

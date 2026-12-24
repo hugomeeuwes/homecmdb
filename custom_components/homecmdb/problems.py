@@ -908,17 +908,29 @@ class ProblemManager:
         return problems
 
     def _check_storage(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
-        """Nearly full file systems and disks whose SMART health is not good."""
+        """Full or degraded file systems, disks whose health is not good."""
         problems: list[Problem] = []
         now = dt_util.utcnow().isoformat()
         for ci in cis.values():
             if ci.stale or not ci.storage:
                 continue
             for fs in ci.storage.get("filesystems") or []:
+                name = fs.get("label") or fs.get("mountpoint") or "?"
+                if fs.get("health"):
+                    problems.append(
+                        Problem(
+                            key=f"{RULE_STORAGE}:{ci.ci_id}:"
+                            f"{fs.get('mountpoint') or name}:health",
+                            rule=RULE_STORAGE,
+                            severity=SEVERITY_ERROR,
+                            ci_ids=[ci.ci_id],
+                            since=now,
+                            details={"name": f"{name}: {fs['health']}"},
+                        )
+                    )
                 used = fs.get("used_percent")
                 if used is None or used < STORAGE_WARN:
                     continue
-                name = fs.get("label") or fs.get("mountpoint") or "?"
                 problems.append(
                     Problem(
                         key=f"{RULE_STORAGE}:{ci.ci_id}:{fs.get('mountpoint') or name}",
@@ -1103,14 +1115,22 @@ class ProblemManager:
             data = coordinator.data
             if data is None or not data.excess_privileges:
                 continue
+            adapter = coordinator.adapter
+            read = [
+                ci
+                for ci in self.inventory.cis.values()
+                if ci.connection == adapter.adapter_type
+            ]
+            # The device itself; for Docker the first item read from it.
             ci_id = next(
                 (
                     ci.ci_id
-                    for ci in self.inventory.cis.values()
-                    if ci.connection == coordinator.adapter.adapter_type
-                    and ci.ci_class in ("hypervisor", "network_device")
+                    for ci in read
+                    if ci.ci_class in ("hypervisor", "network_device")
+                    or adapter.host in ci.ip_addresses
+                    or (ci.hostname and ci.hostname == adapter.host)
                 ),
-                None,
+                read[0].ci_id if read else None,
             )
             if ci_id is None:
                 continue

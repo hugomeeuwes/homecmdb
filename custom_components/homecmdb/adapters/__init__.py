@@ -23,6 +23,7 @@ from .pihole import PiHoleAdapter
 from .proxmox_api import ProxmoxApiAdapter
 from .snmp_printer import SnmpPrinterAdapter
 from .snmp_switch import SnmpSwitchAdapter
+from .synology import SynologyAdapter
 
 ADAPTERS: dict[str, type[RouterAdapter]] = {
     OPNsenseAdapter.adapter_type: OPNsenseAdapter,
@@ -38,6 +39,7 @@ CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     PortainerAdapter.adapter_type: PortainerAdapter,
     SnmpPrinterAdapter.adapter_type: SnmpPrinterAdapter,
     OmvAdapter.adapter_type: OmvAdapter,
+    SynologyAdapter.adapter_type: SynologyAdapter,
 }
 
 __all__ = [

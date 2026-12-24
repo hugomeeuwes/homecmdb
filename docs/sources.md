@@ -74,8 +74,9 @@ In HomeCMDB pick router *OpenWrt* with user `homecmdb` and that password. The pr
 | Proxmox VE | API token (`user@pve!token`). Make a user `homecmdb@pve`, an API token for it (privilege separation on), and give both the user and the token the role *PVEAuditor* on `/` (with privilege separation a token only gets what both may do). Only `.Audit` rights: it can read, never change. |
 | TP-Link Easy Smart switch | Web interface login (admin; these switches have no read-only user). HomeCMDB logs out after each read. Plain HTTP: use on a trusted network only. |
 | openmediavault | Admin login of the web interface (openmediavault has no read-only administrator; HomeCMDB only calls read methods and logs out after each read). Reads version, pending package updates, disks with SMART health and file systems with how full they are, and the shared folders with their SMB/NFS shares. |
+| Synology (DSM 6 and 7) | Account that is a member of *administrators* (DSM shows storage to nobody else), with *No access* to every shared folder and *Deny* for every application, exempt from 2-step verification. Reads the model, DSM version, drives with health and SSD life left, volumes with RAID type and how full they are, shared folders, waiting DSM and package updates (the NAS asks Synology's servers at most twice a day), virtual machines (Virtual Machine Manager) and containers (Container Manager). Logs out after each read. |
 | Docker host | The Docker Engine API through a read-only proxy, never the socket itself (that is root on the host). For example `tecnativa/docker-socket-proxy` with `CONTAINERS=1`, `INFO=1` and `POST=0` (default) on port 2375. Reads containers (image, version, state, published ports, Compose project) and the engine version. HomeCMDB checks whether writes get through (by starting a container that does not exist) and reports it. |
-| NAS with Docker (Synology Container Manager, TrueNAS SCALE apps, Unraid, OMV compose) | These all run Docker: use a *Docker host* connection to a read-only socket proxy running on the NAS, or Portainer. Hardware, disks and volumes come from the NAS's own Home Assistant integration. |
+| NAS with Docker (Synology Container Manager, TrueNAS SCALE apps, Unraid, OMV compose) | These all run Docker: use a *Docker host* connection to a read-only socket proxy running on the NAS, or Portainer. When the NAS is connected itself as well and reports its containers, the Docker or Portainer connection wins, so nothing is listed twice. |
 | Portainer | Access token (My account → Access tokens) of a user with as few rights as possible. Reads every Docker environment (socket, agent, Edge agent). An administrator token is reported. |
 | Network printer (SNMP) | Any network printer with the standard Printer-MIB (HP, Brother, Canon, Epson, Xerox, Kyocera, Ricoh, Lexmark, ...). Reads model, serial number, page counter, status and the level of each supply (toner, ink, drum, waste toner); a supply at or below 10% is reported (rule *Printer supply low*). Same login options as the SNMP switch: a read-only community, or SNMP v3 where the printer supports it. |
 | Managed switch (SNMP) | Any switch that speaks SNMP v2c or v3 (Cisco, HPE/Aruba, Netgear, TP-Link JetStream/Omada, Zyxel, D-Link, MikroTik, UniFi, ...). Reads IF-MIB (ports, state, speed), BRIDGE-MIB / Q-BRIDGE-MIB (which MAC was learned on which port, so devices are placed on their port) and LLDP-MIB (the neighbour on each port, when LLDP is on). Use a read-only community, or better an SNMP v3 user with a read-only view, SHA-2 authentication and AES privacy. Supported: v3 authentication MD5, SHA-1, SHA-224/256/384/512; privacy AES-128. No extra Python packages. |
@@ -107,6 +108,7 @@ Any integration whose trackers name the access point can be added: subclass `Tra
 | TP-Link Easy Smart | Admin login (no read-only user exists) | Logs out after each read; backs off after a refused login |
 | Pi-hole 6 | App password | Logs out after each read |
 | openmediavault | Admin login (no read-only admin exists) | Logs out after each read |
+| Synology | Member of *administrators*, denied every application and shared folder | Yes: explains when the account is not an administrator, and reports an account that can open files |
 | Docker host | A read-only API proxy (containers and info only) | Yes: reports an API that allows writes |
 | Portainer | Access token of a non-administrator user | Yes: reports an administrator token |
 | Network printer (SNMP) | Read-only community (v2c) or a v3 user | No (as for switches) |
@@ -118,7 +120,7 @@ Passwords, tokens and API keys are stored in the HomeCMDB config entry (like any
 
 ## Suggestions
 
-HomeCMDB suggests where a source would help: devices that look like a Proxmox host, an Easy Smart switch, OPNsense, OpenWrt or Pi-hole, devices a Home Assistant integration supports but that are not set up (Home Assistant's own discovery and DHCP matchers), and systems such as Synology, UniFi, FRITZ!Box or printers that Home Assistant does not know yet. Suggestions are not counted as problems and can be ignored.
+HomeCMDB suggests where a source would help: devices that look like a Proxmox host, an Easy Smart switch, OPNsense, OpenWrt, Pi-hole, openmediavault or a Synology, devices a Home Assistant integration supports but that are not set up (Home Assistant's own discovery and DHCP matchers), and systems such as UniFi, FRITZ!Box or printers that Home Assistant does not know yet. Suggestions are not counted as problems and can be ignored.
 
 ## Adding an adapter
 
