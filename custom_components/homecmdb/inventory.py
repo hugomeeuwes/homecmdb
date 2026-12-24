@@ -101,13 +101,15 @@ from .energy import (
     MBUS_METER_ROLES,
     METER_INFO_KEYS,
     METER_READER_INTEGRATIONS,
+    READER_ROLES,
     ROLE_BATTERY,
     ROLE_BATTERY_GATEWAY,
     ROLE_ELECTRICITY_METER,
+    ROLE_METER_READER,
     ROLE_MICRO_INVERTER,
-    ROLE_P1_READER,
     ROLE_SOLAR_GATEWAY,
     ROLE_SOLAR_INVERTER,
+    ROLE_UPS,
     SOLAR_INTEGRATIONS,
     DeviceHints,
     decode_equipment_id,
@@ -162,6 +164,7 @@ from .rediscover import probe_host
 from .registry import all_devices
 from .run_state import read_run_states
 from .services import derive_status, map_services
+from .ups import read_ups
 from .vm_fold import absorb, fold_virtual_machines, retarget
 from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
 
@@ -2604,6 +2607,11 @@ class InventoryManager(ConnectionMergeMixin):
                 },
                 entity_domains={e.domain for e in entities},
                 battery=battery,
+                ups=(
+                    None
+                    if ci.ci_class in NO_BATTERY_CLASSES
+                    else read_ups(ci.integrations, battery_entities)
+                ),
             )
             role = detect_role(hints)
             states = {
@@ -2618,6 +2626,8 @@ class InventoryManager(ConnectionMergeMixin):
             if role is None:
                 continue
             roles[ci.ci_id] = role
+            if hints.ups is not None and role == ROLE_UPS:
+                ci.energy.update(hints.ups.as_info())
             if battery is None and role == ROLE_BATTERY:
                 battery = read_battery(ci.integrations, battery_entities, sure=True)
             if battery is not None:
@@ -2671,7 +2681,7 @@ class InventoryManager(ConnectionMergeMixin):
                 # The meter device itself reports these facts.
                 self._apply_meter_facts(reader, facts)
                 continue
-            if roles.get(reader_id) != ROLE_P1_READER and reader.ci_class != (
+            if roles.get(reader_id) not in READER_ROLES and reader.ci_class != (
                 CLASS_SERVICE
             ):
                 continue
@@ -2716,7 +2726,7 @@ class InventoryManager(ConnectionMergeMixin):
                 energy=facts.as_info(),
                 derived_from=reader_id,
                 integrations=list(reader.integrations),
-                transport="p1",
+                transport="p1" if roles.get(reader_id) != ROLE_METER_READER else None,
                 sources=sources,
                 **values,
             )

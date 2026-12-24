@@ -56,6 +56,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | Thread and Matter | Thread networks and border routers |
 | Energy devices | Other meters and energy devices than the DSMR meter above |
 | Home batteries | Simulated entities of HomeWizard, Enphase, Powerwall, GoodWe, Fronius, Sofar, Indevolt and Marstek, made from their source code or documentation; never seen with a real battery (new in 0.63) |
+| UPS, more EV chargers, inverters and meter readers | Simulated entities of NUT, APC UPS Daemon, IOmeter and others, made from their source code (new in 0.67) |
 | Docker image updates and end of life | Container registries and endoflife.date |
 | Purchase, warranty and documents | Fields, manual and invoice upload |
 | IP overview and certificates | IP addresses per subnet, certificate expiry |

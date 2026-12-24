@@ -425,6 +425,13 @@ const TEXT = {
     f_battery_health: "Battery health",
     f_battery_cycles: "Charge cycles",
     role_ev_charger: "EV charger",
+    role_meter_reader: "Smart meter reader",
+    role_ups: "UPS",
+    f_ups_status: "Status",
+    f_ups_runtime: "Runtime on battery",
+    f_ups_load: "Load",
+    f_ups_rating: "Rated power",
+    f_ups_battery_date: "Battery date",
     cls_client: "Phone / computer",
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtual machine",
@@ -1102,6 +1109,13 @@ const TEXT = {
     f_battery_health: "Batterijgezondheid",
     f_battery_cycles: "Laadcycli",
     role_ev_charger: "Laadpaal",
+    role_meter_reader: "Uitlezer van slimme meter",
+    role_ups: "Noodstroom (UPS)",
+    f_ups_status: "Status",
+    f_ups_runtime: "Tijd op accu",
+    f_ups_load: "Belasting",
+    f_ups_rating: "Vermogen",
+    f_ups_battery_date: "Datum accu",
     cls_client: "Telefoon / computer",
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtuele machine",
@@ -3478,6 +3492,11 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_battery_capacity", unit(info.battery_capacity, " kWh"))}
         ${field("f_battery_health", unit(info.battery_health, "%"))}
         ${field("f_battery_cycles", unit(info.battery_cycles, ""))}
+        ${field("f_ups_status", info.ups_status)}
+        ${field("f_ups_runtime", unit(info.ups_runtime, " min"))}
+        ${field("f_ups_load", unit(info.ups_load, "%"))}
+        ${field("f_ups_rating", unit(info.ups_rating, " W"))}
+        ${field("f_ups_battery_date", info.ups_battery_date)}
         ${from ? `<dt>${esc(this._t("f_derived_from"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(from.ci_id)}">${esc(from.name)}</button></dd>` : ""}
       </dl>`;
   }
