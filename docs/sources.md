@@ -97,8 +97,9 @@ HomeCMDB also reads mesh wifi and access point systems through the Home Assistan
 | TP-Link Deco | [ha-tplink-deco](https://github.com/amosyuen/ha-tplink-deco) (`tplink_deco`, custom) | Uses the device trackers it creates for Decos and clients. |
 | Ubiquiti UniFi | UniFi Network (`unifi`) | Access point (`ap_mac`), band, SSID, guest; wired clients. |
 | AVM FRITZ!Box | FRITZ!Box Tools (`fritz`) | Box or repeater a client is on (mesh), LAN/WLAN, SSID. |
+| TP-Link Omada | TP-Link Omada (`tplink_omada`) | Access point, SSID and band of every wifi client, also when its trackers are switched off. Wired clients: add the switch over SNMP (*Connections*, managed switch) to see the port each device is on. No login on the controller by HomeCMDB itself. |
 | devolo | devolo Home Network (`devolo_home_network`) | The adapter a client is on, band, main or guest. |
-| Any other router or access point integration, for example MikroTik, TP-Link Omada, ASUSWRT, AsusRouter, Netgear, Keenetic, Huawei LTE, Ruckus, Vodafone Station, Freebox, Swisscom, Sky Hub, Meraki, OpenWrt (luci, ubus), Fing, Nmap Tracker | core or custom | MAC, IP, host name and online, also without a router adapter. SSID, band and wired or wireless when the trackers say so. The access point is not known. |
+| Any other router or access point integration, for example MikroTik, ASUSWRT, AsusRouter, Netgear, Keenetic, Huawei LTE, Ruckus, Vodafone Station, Freebox, Swisscom, Sky Hub, Meraki, OpenWrt (luci, ubus), Fing, Nmap Tracker | core or custom | MAC, IP, host name and online, also without a router adapter. SSID, band and wired or wireless when the trackers say so. The access point is not known. |
 
 The last row is not a fixed list: HomeCMDB reads every integration whose `device_tracker` entities have source type `router` and a MAC address. Two limits: trackers that are switched off in Home Assistant (many integrations add them switched off) cannot be read, so switch on the ones you want; and old scanners set up in `configuration.yaml` (DD-WRT, Tomato, Cisco IOS and others) do not share a MAC address, so use SNMP or an integration with a set-up screen for those.
 

@@ -42,7 +42,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | pfSense router adapter | Through the REST API package; built from its published API description, not tried on a real pfSense |
 | OpenWrt router adapter | Including the read-only ACL in [Sources](sources.md#openwrt-read-only-user) |
 | OPNsense extras | Unbound/dnsmasq host overrides, IPv6 neighbours (NDP), WAN/internet status, firmware updates |
-| Wifi through other Home Assistant integrations | Ubiquiti UniFi, AVM FRITZ!Box, devolo, MikroTik, TP-Link Omada and every other integration with router trackers |
+| Wifi through other Home Assistant integrations | Ubiquiti UniFi, AVM FRITZ!Box, devolo, MikroTik, TP-Link Omada and every other integration with router trackers; for Omada the access point comes from the integration's own lists |
 | Managed switches over SNMP | Tested against a simulated SNMP agent (all SNMP v3 security levels), not a real switch |
 | Network printers over SNMP | Supplies, page counter, status |
 | Pi-hole 6 | Network table |
