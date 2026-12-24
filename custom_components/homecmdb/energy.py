@@ -15,7 +15,8 @@ What it adds to the CMDB:
 * relations: the P1 reader *reads* the meter, a gas/water/heat meter talks
   to the electricity meter over M-Bus (``connected_to``);
 * home batteries (see home_battery.py): on their own, in an inverter (then
-  a CI of their own, derived from the inverter) or behind a gateway.
+  a CI of their own, derived from the inverter) or behind a gateway;
+* UPSes (see ups.py).
 """
 
 from __future__ import annotations
@@ -24,12 +25,14 @@ import re
 from dataclasses import dataclass, field
 
 from .home_battery import BatteryFacts
+from .ups import UpsFacts
 
 ROLE_ELECTRICITY_METER = "electricity_meter"
 ROLE_GAS_METER = "gas_meter"
 ROLE_WATER_METER = "water_meter"
 ROLE_HEAT_METER = "heat_meter"
 ROLE_P1_READER = "p1_reader"
+ROLE_METER_READER = "meter_reader"  # reads the meter's LED, IR port or pulses
 ROLE_ENERGY_MONITOR = "energy_monitor"  # sub-meter, energy socket, clamp
 ROLE_SOLAR_INVERTER = "solar_inverter"
 ROLE_MICRO_INVERTER = "micro_inverter"
@@ -37,6 +40,7 @@ ROLE_SOLAR_GATEWAY = "solar_gateway"  # Envoy, DTU, ECU: collects inverters
 ROLE_BATTERY = "battery"  # home battery (not a device's battery level)
 ROLE_BATTERY_GATEWAY = "battery_gateway"  # controls batteries of their own
 ROLE_EV_CHARGER = "ev_charger"
+ROLE_UPS = "ups"
 
 ENERGY_ROLES = (
     ROLE_ELECTRICITY_METER,
@@ -44,6 +48,7 @@ ENERGY_ROLES = (
     ROLE_WATER_METER,
     ROLE_HEAT_METER,
     ROLE_P1_READER,
+    ROLE_METER_READER,
     ROLE_ENERGY_MONITOR,
     ROLE_SOLAR_INVERTER,
     ROLE_MICRO_INVERTER,
@@ -51,6 +56,7 @@ ENERGY_ROLES = (
     ROLE_BATTERY,
     ROLE_BATTERY_GATEWAY,
     ROLE_EV_CHARGER,
+    ROLE_UPS,
 )
 #: A battery level on these is stored energy: low is normal, not a battery
 #: to replace, and the device does not sleep to save it.
@@ -65,6 +71,8 @@ STORAGE_ROLES = frozenset(
 )
 #: Meters that hang on the electricity meter's M-Bus (DSMR).
 MBUS_METER_ROLES = frozenset({ROLE_GAS_METER, ROLE_WATER_METER, ROLE_HEAT_METER})
+#: Devices that read the meter, and may tell which meter it is.
+READER_ROLES = frozenset({ROLE_P1_READER, ROLE_METER_READER})
 METER_ROLES = MBUS_METER_ROLES | {ROLE_ELECTRICITY_METER}
 
 #: Integrations for solar inverters (their devices are inverters unless the
@@ -72,6 +80,9 @@ METER_ROLES = MBUS_METER_ROLES | {ROLE_ELECTRICITY_METER}
 SOLAR_INTEGRATIONS = frozenset(
     {
         "apsystems",
+        "aurora_abb_powerone",
+        "autarco",
+        "envertech_evt800",
         "enphase_envoy",
         "foxess",
         "foxess_modbus",
@@ -82,9 +93,11 @@ SOLAR_INTEGRATIONS = frozenset(
         "hoymiles",
         "imeon_inverter",
         "kaco_modbus",
+        "kaco_rs485",
         "kostal_plenticore",
         "omnik_inverter",
         "opendtu",
+        "saj",
         "sma",
         "solaredge",
         "solaredge_local",
@@ -94,8 +107,11 @@ SOLAR_INTEGRATIONS = frozenset(
         "solax",
         "sofar",
         "solis",
+        "solis_modbus",
+        "solax_modbus",
         "sungrow",
         "sunsynk",
+        "zeversolar",
         "fronius_solarweb",
     }
 )
@@ -108,16 +124,36 @@ _NOT_EV_WORDS = frozenset(
 EV_CHARGER_INTEGRATIONS = frozenset(
     {
         "alfen_wallbox",
+        "blue_current",
         "easee",
+        "exicom_spin_ble",
         "go_echarger",
         "goecharger",
+        "greencell",
+        "keba",
+        "lektrico",
+        "nexblue",
         "ohme",
+        "openevse",
         "peblar",
+        "silla_prism",
+        "technove",
         "tesla_wall_connector",
+        "v2c",
         "wallbox",
         "zaptec",
         "nrgkick",
     }
+)
+#: Readers on the meter's infrared port, LED or pulse output.
+OPTICAL_READER_INTEGRATIONS = frozenset(
+    {"edl21", "energieleser", "iometer", "powerfox_local", "wattwaechter", "youless"}
+)
+#: Readers on the P1 port.
+P1_READER_INTEGRATIONS = frozenset({"earn_e_p1", "pure_energie"})
+#: Meters and clamps of the house itself, next to the utility's meter.
+MONITOR_INTEGRATIONS = frozenset(
+    {"emonitor", "iammeter", "iotawatt", "iskra", "sense", "smappee"}
 )
 #: Integrations that read a smart meter (their meter devices are the meter's).
 METER_READER_INTEGRATIONS = frozenset(
@@ -126,7 +162,9 @@ METER_READER_INTEGRATIONS = frozenset(
 
 #: Entities a P1 reader has that describe the meter it reads.
 METER_MODEL_KEYS = frozenset({"meter_model"})
-METER_ID_KEYS = frozenset({"unique_meter_id", "equipment_identifier"})
+METER_ID_KEYS = frozenset(
+    {"unique_meter_id", "equipment_identifier", "meter_number", "electricity_id"}
+)
 METER_VERSION_KEYS = frozenset({"dsmr_version", "smr_version"})
 METER_INFO_KEYS = METER_MODEL_KEYS | METER_ID_KEYS | METER_VERSION_KEYS
 #: Entities without a translation key (ESPHome DSMR / SlimmeLezer): the end
@@ -255,6 +293,7 @@ class DeviceHints:
     sensor_classes: set[tuple[str | None, str | None]] = field(default_factory=set)
     entity_domains: set[str] = field(default_factory=set)
     battery: BatteryFacts | None = None  # see home_battery.read_battery
+    ups: UpsFacts | None = None  # see ups.read_ups
 
 
 def _words(*texts: str | None) -> list[str]:
@@ -288,6 +327,11 @@ def detect_role(hints: DeviceHints) -> str | None:
 
     # Chargers and batteries first: their names are clear and they often
     # come with solar integrations.
+    if hints.ups is not None and not hints.service:
+        return ROLE_UPS
+    # Some charger brands also sell the meter that goes with it.
+    if integrations & EV_CHARGER_INTEGRATIONS and {"meter", "em", "3em"} & set(words):
+        return ROLE_ENERGY_MONITOR
     if (
         integrations & EV_CHARGER_INTEGRATIONS
         or _has_phrase(
@@ -297,6 +341,9 @@ def detect_role(hints: DeviceHints) -> str | None:
             "laadpunt",
             "evse",
             "wall connector",
+            "charge point",
+            "charging station",
+            "zappi",
         )
         or ("charger" in words and not _NOT_EV_WORDS & set(words))
     ) and "device_tracker" not in hints.entity_domains:
@@ -328,10 +375,19 @@ def detect_role(hints: DeviceHints) -> str | None:
     # A device that reports the meter's model/id reads a meter. A network
     # device doing so is a P1 reader (dongle); a service (DSMR Reader, P1
     # Monitor) or the meter device itself is not.
-    if keys & METER_INFO_KEYS and (
-        hints.has_mac or _has_phrase(words, "p1", "p1 meter", "slimmelezer")
+    if (
+        keys & METER_INFO_KEYS
+        and not integrations & OPTICAL_READER_INTEGRATIONS
+        and (hints.has_mac or _has_phrase(words, "p1", "p1 meter", "slimmelezer"))
     ):
         return ROLE_P1_READER
+    if not hints.service:
+        if integrations & P1_READER_INTEGRATIONS:
+            return ROLE_P1_READER
+        if integrations & OPTICAL_READER_INTEGRATIONS:
+            return ROLE_METER_READER
+        if integrations & MONITOR_INTEGRATIONS:
+            return ROLE_ENERGY_MONITOR
     if any(_ELECTRICITY_KEY.match(k) for k in keys) and not hints.has_mac:
         return ROLE_ELECTRICITY_METER
     if any(_GAS_KEY.match(k) for k in keys) and not hints.has_mac:
@@ -371,6 +427,9 @@ def detect_role(hints: DeviceHints) -> str | None:
         solar or not hints.entity_domains & {"climate", "water_heater", "fan"}
     ):
         return ROLE_SOLAR_INVERTER
+    # A backup switch or meter of a solar brand is no inverter.
+    if solar and {"enpower", "collar", "meter", "controller"} & set(model_words):
+        return None
     if solar and not hints.service and model_words:
         return ROLE_SOLAR_INVERTER
     return None
