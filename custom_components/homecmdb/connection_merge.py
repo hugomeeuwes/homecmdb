@@ -20,6 +20,10 @@ Generic per kind of device, never per network:
   router data; the application itself is the CI whose web interface is at
   the connection's address (e.g. from its HA integration), else one is made.
   It gets that address and runs on the machine with that address.
+* Storage (a NAS): its CI gets the file systems and updates; disks are part
+  of it, shared folders and virtual machines run on it. Containers a NAS
+  reports itself are merged like those of a Docker connection, unless a
+  Docker or Portainer connection already covers that machine.
 * Containers (Docker, Portainer): ``container -> runs_on -> Docker engine
   -> runs_on -> machine`` (the CI with the engine's address, else one is
   made). Containers of one Compose project / stack are ``part_of`` one
@@ -123,6 +127,7 @@ class ConnectionMergeMixin:
     def _merge_connections(self, now: str) -> None:
         """Merge the latest data of every connection."""
         switches: list[tuple[ConfigurationItem, DeviceData]] = []
+        nas_containers: list[tuple[str, DeviceData, ConfigurationItem]] = []
         for conn_id, coordinator in sorted(self.connections.items()):
             data: DeviceData | None = coordinator.data
             if data is None:
@@ -141,7 +146,9 @@ class ConnectionMergeMixin:
             elif data.kind == KIND_CONTAINERS:
                 self._merge_containers(conn_id, data, now)
             elif data.kind == KIND_STORAGE:
-                self._merge_storage(conn_id, data, now)
+                nas = self._merge_storage(conn_id, data, now)
+                if data.docker_hosts:
+                    nas_containers.append((conn_id, data, nas))
             elif data.kind == KIND_PRINTER:
                 ci = self._connection_ci(conn_id, data, CLASS_HARDWARE, now)
                 if (
@@ -153,6 +160,10 @@ class ConnectionMergeMixin:
                 ci.supplies = data.supplies
                 ci.page_count = data.page_count
                 ci.printer_status = data.printer_status
+        # After every Docker and Portainer connection: those tell more.
+        for conn_id, data, nas in nas_containers:
+            if not self._has_container_connection(nas, data.host):
+                self._merge_containers(conn_id, data, now, machine=nas)
         if switches:
             self._place_on_switch_ports(switches)
 
@@ -297,13 +308,22 @@ class ConnectionMergeMixin:
 
     # --- Storage (NAS) -----------------------------------------------------
 
-    def _merge_storage(self, conn_id: str, data: DeviceData, now: str) -> None:
+    def _merge_storage(
+        self, conn_id: str, data: DeviceData, now: str
+    ) -> ConfigurationItem:
         """A NAS: its file systems and updates; its disks as hardware CIs."""
         nas = self._connection_ci(conn_id, data, CLASS_HARDWARE, now)
         nas.storage = {"filesystems": data.filesystems} if data.filesystems else {}
+        if data.serial_number and nas.sources.get("serial_number") != SOURCE_MANUAL:
+            nas.serial_number = data.serial_number
+            nas.sources["serial_number"] = SOURCE_CONNECTION
         nas.pending_updates = [
-            u for u in nas.pending_updates if u.get("source") != "packages"
+            u
+            for u in nas.pending_updates
+            if u.get("source") not in ("packages", "system")
         ]
+        if data.system_update:
+            nas.pending_updates.append({"source": "system", **data.system_update})
         if data.updates:
             nas.pending_updates.append(
                 {
@@ -338,7 +358,14 @@ class ConnectionMergeMixin:
                 online=True,
                 storage={
                     k: disk.get(k)
-                    for k in ("device", "size", "smart", "system_disk")
+                    for k in (
+                        "device",
+                        "size",
+                        "smart",
+                        "wearout",
+                        "type",
+                        "system_disk",
+                    )
                     if disk.get(k) is not None
                 },
             )
@@ -385,11 +412,60 @@ class ConnectionMergeMixin:
             self.relationships.append(
                 Relationship(ci.ci_id, nas.ci_id, REL_RUNS_ON, SOURCE_CONNECTION)
             )
+        # Virtual machines the NAS runs.
+        runs_on = {
+            r.from_ci: r.to_ci for r in self.relationships if r.type == REL_RUNS_ON
+        }
+        for guest in data.guests:
+            ci = self._record_ci(
+                "nas_guest",
+                f"{conn_id}/{guest.guest_id}",
+                {"name": guest.name, "ci_class": CLASS_VIRTUAL_MACHINE},
+                now,
+                online=guest.running,
+            )
+            ci.connection = nas.connection
+            set_run_state(ci, guest.state)
+            self._set_runs_on(ci.ci_id, nas.ci_id, runs_on)
+            self._link_guest_macs(guest, ci, runs_on)
+        return nas
+
+    def _has_container_connection(
+        self, nas: ConfigurationItem, host: str | None
+    ) -> bool:
+        """Whether a Docker or Portainer connection covers this machine.
+
+        By the engine it reported there, or by its address (also when that
+        connection could not be read yet).
+        """
+        for coordinator in self.connections.values():
+            adapter = coordinator.adapter
+            if adapter.kind == KIND_CONTAINERS and (
+                (host and adapter.host == host)
+                or host_matches(adapter.host, nas.ip_addresses, nas.hostname)
+            ):
+                return True
+        return any(
+            r.to_ci == nas.ci_id
+            and r.type == REL_RUNS_ON
+            and "docker_engine" in self._records.get(r.from_ci, {})
+            for r in self.relationships
+        )
 
     # --- Containers ---------------------------------------------------------
 
-    def _merge_containers(self, conn_id: str, data: DeviceData, now: str) -> None:
-        """Docker engines, their containers and Compose projects."""
+    def _merge_containers(
+        self,
+        conn_id: str,
+        data: DeviceData,
+        now: str,
+        machine: ConfigurationItem | None = None,
+    ) -> None:
+        """Docker engines, their containers and Compose projects.
+
+        ``machine``: where the engines run, when already known (a NAS).
+        """
+        known_machine = machine
         adapter_type = self.connections[conn_id].adapter.adapter_type
         runs_on = {
             r.from_ci: r.to_ci for r in self.relationships if r.type == REL_RUNS_ON
@@ -430,17 +506,21 @@ class ConnectionMergeMixin:
                 and _url_address(c.configuration_url) in published
             }
             machine = (
-                self._find_device_ci(
-                    host.address, None, exclude=software | in_container
+                known_machine
+                or (
+                    self._find_device_ci(
+                        host.address, None, exclude=software | in_container
+                    )
+                    if host.address
+                    else None
                 )
-                if host.address
-                else None
-            ) or self._record_ci(
-                "docker_machine",
-                f"{conn_id}/{host.key}",
-                {"name": host.name, "ci_class": CLASS_HARDWARE},
-                now,
-                ip_addresses=[ip] if (ip := _ip_only(host.address)) else [],
+                or self._record_ci(
+                    "docker_machine",
+                    f"{conn_id}/{host.key}",
+                    {"name": host.name, "ci_class": CLASS_HARDWARE},
+                    now,
+                    ip_addresses=[ip] if (ip := _ip_only(host.address)) else [],
+                )
             )
             engine = self._record_ci(
                 "docker_engine",

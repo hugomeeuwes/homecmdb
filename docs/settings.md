@@ -138,6 +138,12 @@ With a router connection the router decides whether a device is online; Pi-hole 
 
 Address, user and password of an openmediavault administrator. The NAS's CI (found by MAC, IP or host name, else made) gets the version, its file systems (size and how full) and pending package updates. Each disk becomes a hardware CI (vendor, model, serial number, size, SMART health) that is part of the NAS. Each shared folder becomes a service CI running on the NAS, with its path, file system, how it is shared (SMB, NFS), guest access, read-only and NFS clients. A file system at 90% or more is a warning (95%: an error), and a disk whose SMART health is not good is an error (*Storage problem*). Proxmox VE connections add the host's physical disks the same way (part of the host, with SMART health and, for SSDs, the life left; 10% or less is a warning); the PVEAuditor role (Sys.Audit) is enough.
 
+### Connection: Synology DSM
+
+Address (https on port 5001 when nothing else is given), user and password of a DSM account in the *administrators* group. Give that account *No access* to every shared folder and *Deny* for every application: DSM still shows it the storage information, and HomeCMDB reports an account that can open files. 2-step verification is not supported, so exempt the account from it.
+
+The result is the same as for openmediavault: drives are part of the NAS, volumes are file systems with their RAID type, shared folders are services running on the NAS. A volume that is degraded or crashed, a drive whose health is not normal or that passed DSM's limit for bad sectors or life left is a *Storage problem*. Virtual machines (Virtual Machine Manager) run on the NAS, and containers (Container Manager) run on *Docker (<name>)* on the NAS, unless a Docker or Portainer connection already covers this NAS.
+
 ### Connection: Docker host
 
 The Docker Engine API of one host, through a read-only proxy (for example `tecnativa/docker-socket-proxy` with `CONTAINERS=1` and `INFO=1`). Address: `host:2375` (http when no scheme is given). Each container becomes a CI that runs on *Docker (<host>)*, which runs on the machine with that address (the CI with that IP, host name or web address, else one is made). Containers of one Compose project are part of an application CI with the project's name. A CI whose web address is that machine with a port a container publishes (for example an app's Home Assistant integration) runs on that container. Containers on a macvlan network with their own MAC are linked to what the network sees under that MAC.

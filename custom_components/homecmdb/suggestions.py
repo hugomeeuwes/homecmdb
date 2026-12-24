@@ -108,9 +108,11 @@ SIGNATURES: tuple[Signature, ...] = (
     ),
     Signature(
         "synology",
-        HOW_INTEGRATION,
+        HOW_CONNECTION,
         _p(r"synology|diskstation|ds\d{3,4}\+?"),
-        integration="synology_dsm",
+        adapter="synology",
+        integrations=("synology_dsm",),
+        per_system=True,
     ),
     Signature(
         "openmediavault",

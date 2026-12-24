@@ -304,6 +304,20 @@
         "data_description": {
           "url": "Bijvoorbeeld 192.168.1.10"
         }
+      },
+      "connection_synology": {
+        "title": "Synology DSM",
+        "description": "HomeCMDB leest de Synology (DSM 6 of 7): versie, schijven met hun gezondheid, volumes en hoe vol ze zijn, gedeelde mappen, wachtende updates van DSM en pakketten, virtuele machines en containers. Het roept alleen leesfuncties aan en logt na elke keer lezen uit.\n\nDSM toont opslag alleen aan beheerders. Gebruik daarom een apart account met zo min mogelijk rechten:\n1. Configuratiescherm > Gebruiker en groep > Maken: gebruiker 'homecmdb' met een lang wachtwoord, lid van de groep 'administrators'.\n2. Machtigingen voor gedeelde mappen: 'Geen toegang' voor elke map.\n3. Machtigingen voor toepassingen: 'Weigeren' voor elke toepassing. HomeCMDB kan de opslaginformatie dan nog steeds lezen.\n4. Is verificatie in 2 stappen verplicht voor beheerders, maak dan een uitzondering voor dit account.\n\nKan het account bestanden openen, dan meldt HomeCMDB dat. Dekt een Docker- of Portainer-koppeling deze NAS al, dan komen de containers daarvandaan.",
+        "data": {
+          "url": "Adres",
+          "username": "Gebruikersnaam",
+          "password": "Wachtwoord",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.10 (https op poort 5001 als er niets anders staat) of http://192.168.1.10:5000.",
+          "verify_ssl": "Laat uit bij het standaard zelfondertekende certificaat van DSM."
+        }
       }
     },
     "error": {
@@ -375,7 +389,8 @@
         "docker": "Docker-host (Engine-API via proxy met leesrechten)",
         "portainer": "Portainer (alle Docker-omgevingen)",
         "snmp_printer": "Netwerkprinter via SNMP (toner, inkt, pagina's)",
-        "omv": "openmediavault (schijven, opslag, updates)"
+        "omv": "openmediavault (schijven, opslag, updates)",
+        "synology": "Synology (schijven, opslag, VM's, containers, updates)"
       }
     },
     "rules": {
