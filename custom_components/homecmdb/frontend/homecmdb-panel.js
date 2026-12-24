@@ -66,6 +66,9 @@ const TEXT = {
   en: {
     title: "HomeCMDB",
     refresh: "Refresh",
+    more_actions: "More actions",
+    filters: "Filters",
+    filters_active: "Filters ({count})",
     scan_now: "Scan now",
     scanning: "Scanning…",
     scan_router_failed: "Scan done, but the router could not be reached.",
@@ -754,6 +757,9 @@ const TEXT = {
   nl: {
     title: "HomeCMDB",
     refresh: "Vernieuwen",
+    more_actions: "Meer acties",
+    filters: "Filters",
+    filters_active: "Filters ({count})",
     scan_now: "Nu scannen",
     scanning: "Bezig met scannen…",
     scan_router_failed: "Scan klaar, maar de router was niet bereikbaar.",
@@ -2504,15 +2510,20 @@ class HomeCMDBPanel extends HTMLElement {
       <style>${STYLE}</style>
       <div class="header">
         <ha-menu-button></ha-menu-button>
-        <div class="title">${esc(this._t("title"))}</div>
-        <span class="count" id="count"></span>
-        <button class="scan" id="add" title="${esc(this._t("add_title"))}">${esc(this._t("add_device"))}</button>
-        <button class="scan" id="export-xlsx" title="${esc(this._t("export_title"))}">${esc(this._t("export_xlsx"))}</button>
-        <button class="scan" id="export-csv" title="${esc(this._t("export_title"))}">${esc(this._t("export_csv"))}</button>
+        <div class="titles">
+          <div class="title">${esc(this._t("title"))}</div>
+          <span class="count" id="count"></span>
+        </div>
+        <div class="head-actions" id="head-actions">
+          <button class="scan" id="add" title="${esc(this._t("add_title"))}">${esc(this._t("add_device"))}</button>
+          <button class="scan" id="export-xlsx" title="${esc(this._t("export_title"))}">${esc(this._t("export_xlsx"))}</button>
+          <button class="scan" id="export-csv" title="${esc(this._t("export_title"))}">${esc(this._t("export_csv"))}</button>
+          <button class="icon" id="refresh" title="${esc(this._t("refresh"))}">⟳<span class="phone-only"> ${esc(this._t("refresh"))}</span></button>
+        </div>
         <button class="scan" id="scan">${esc(this._t("scan_now"))}</button>
-        <button class="icon" id="refresh" title="${esc(this._t("refresh"))}">⟳</button>
+        <button class="icon phone-only" id="more" title="${esc(this._t("more_actions"))}" aria-label="${esc(this._t("more_actions"))}" aria-controls="head-actions" aria-expanded="false">⋮</button>
       </div>
-      <div class="toolbar">
+      <div class="toolbar" id="toolbar">
         <div class="seg" id="mode">
           <button data-mode="list" class="${f.mode === "list" ? "on" : ""}">${esc(this._t("mode_list"))}</button>
           <button data-mode="map" class="${f.mode === "map" ? "on" : ""}">${esc(this._t("mode_map"))}</button>
@@ -2524,42 +2535,45 @@ class HomeCMDBPanel extends HTMLElement {
           <button data-mode="report" class="${f.mode === "report" ? "on" : ""}">${esc(this._t("mode_report"))}</button>
         </div>
         <input id="search" type="search" placeholder="${esc(this._t("search"))}" value="${esc(f.search)}">
-        <label>${esc(this._t("view"))}
-          <select id="view">
-            ${opt("devices", this._t("view_devices"), f.view)}
-            ${opt("all", this._t("view_all"), f.view)}
-            ${opt("software", this._t("view_software"), f.view)}
-          </select>
-        </label>
-        <label>${esc(this._t("class"))}<select id="ciClass"></select></label>
-        <label>${esc(this._t("source"))}
-          <select id="source">
-            ${opt("", this._t("all_sources"), f.source)}
-            ${opt("both", this._t("source_both"), f.source)}
-            ${opt("ha", this._t("source_ha"), f.source)}
-            ${opt("router", this._t("source_router"), f.source)}
-            ${opt("manual", this._t("source_manual"), f.source)}
-            ${opt("connection", this._t("source_connection"), f.source)}
-          </select>
-        </label>
-        <label>${esc(this._t("status"))}
-          <select id="status">
-            ${opt("", this._t("all_statuses"), f.status)}
-            ${opt("online", this._t("online"), f.status)}
-            ${opt("offline", this._t("offline"), f.status)}
-            ${opt("unknown", this._t("unknown"), f.status)}
-            ${opt("problems", this._t("with_problems"), f.status)}
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" id="showDisabled" ${f.showDisabled ? "checked" : ""}>${esc(this._t("show_disabled"))}</label>
-        <label>${esc(this._t("transport"))}
-          <select id="transport">
-            ${opt("", this._t("all_transports"), f.transport)}
-            ${TRANSPORTS.map((t) => opt(t, this._t(`tr_${t}`), f.transport)).join("")}
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" id="showRemoved" ${f.showRemoved ? "checked" : ""}>${esc(this._t("show_removed"))}</label>
-        <label class="check" title="${esc(this._t("stale_title"))}"><input type="checkbox" id="showStale" ${f.showStale ? "checked" : ""}>${esc(this._t("show_stale"))}</label>
+        <button class="action secondary phone-only" id="filters-toggle" aria-controls="filters" aria-expanded="false"></button>
+        <div class="filters" id="filters">
+          <label>${esc(this._t("view"))}
+            <select id="view">
+              ${opt("devices", this._t("view_devices"), f.view)}
+              ${opt("all", this._t("view_all"), f.view)}
+              ${opt("software", this._t("view_software"), f.view)}
+            </select>
+          </label>
+          <label>${esc(this._t("class"))}<select id="ciClass"></select></label>
+          <label>${esc(this._t("source"))}
+            <select id="source">
+              ${opt("", this._t("all_sources"), f.source)}
+              ${opt("both", this._t("source_both"), f.source)}
+              ${opt("ha", this._t("source_ha"), f.source)}
+              ${opt("router", this._t("source_router"), f.source)}
+              ${opt("manual", this._t("source_manual"), f.source)}
+              ${opt("connection", this._t("source_connection"), f.source)}
+            </select>
+          </label>
+          <label>${esc(this._t("status"))}
+            <select id="status">
+              ${opt("", this._t("all_statuses"), f.status)}
+              ${opt("online", this._t("online"), f.status)}
+              ${opt("offline", this._t("offline"), f.status)}
+              ${opt("unknown", this._t("unknown"), f.status)}
+              ${opt("problems", this._t("with_problems"), f.status)}
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="showDisabled" ${f.showDisabled ? "checked" : ""}>${esc(this._t("show_disabled"))}</label>
+          <label>${esc(this._t("transport"))}
+            <select id="transport">
+              ${opt("", this._t("all_transports"), f.transport)}
+              ${TRANSPORTS.map((t) => opt(t, this._t(`tr_${t}`), f.transport)).join("")}
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="showRemoved" ${f.showRemoved ? "checked" : ""}>${esc(this._t("show_removed"))}</label>
+          <label class="check" title="${esc(this._t("stale_title"))}"><input type="checkbox" id="showStale" ${f.showStale ? "checked" : ""}>${esc(this._t("show_stale"))}</label>
+        </div>
       </div>
       <div class="notice error" id="notice" hidden></div>
       <form class="suggestion-box add-form" id="add-form" autocomplete="off" hidden>
@@ -2582,6 +2596,7 @@ class HomeCMDBPanel extends HTMLElement {
       <div class="suggestion-box" id="suggestions" hidden></div>
       <div class="map-wrap" id="map-wrap" hidden>
         <div class="map-tools">
+          <div class="filters" id="map-options">
           <label>${esc(this._t("map_system"))}<select id="system"></select></label>
           <label class="check"><input type="checkbox" id="focus" ${f.focus ? "checked" : ""}>${esc(this._t("map_focus"))}</label>
           <label title="${esc(this._t("map_arrange_title"))}">${esc(this._t("map_arrange"))}<select id="mapArrange">
@@ -2591,6 +2606,7 @@ class HomeCMDBPanel extends HTMLElement {
             ${["", ...Object.keys(MAP_GROUPS)].map((g) => `<option value="${g}" ${f.mapGroup === g ? "selected" : ""}>${esc(this._t(`map_group_${g || "none"}`))}</option>`).join("")}
           </select></label>
           <label class="check" title="${esc(this._t("map_drag_branch_title"))}"><input type="checkbox" id="dragBranch" ${f.dragBranch ? "checked" : ""}>${esc(this._t("map_drag_branch"))}</label>
+          </div>
           <button class="action secondary" id="map-relayout">${esc(this._t("map_relayout"))}</button>
           <button class="action secondary" id="map-fit">${esc(this._t("map_fit"))}</button>
         </div>
@@ -2622,6 +2638,27 @@ class HomeCMDBPanel extends HTMLElement {
 
     root.getElementById("refresh").addEventListener("click", () => this._fetch());
     root.getElementById("scan").addEventListener("click", (ev) => this._scan(ev.target));
+    // On a phone these actions are in a menu behind the ⋮ button.
+    const more = root.getElementById("more");
+    const showMenu = (open) => {
+      root.getElementById("head-actions").classList.toggle("open", open);
+      more.setAttribute("aria-expanded", String(open));
+    };
+    more.addEventListener("click", () => showMenu(more.getAttribute("aria-expanded") !== "true"));
+    root.addEventListener("click", (ev) => {
+      if (!ev.target.closest("#more")) showMenu(false);
+    });
+    root.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") showMenu(false);
+    });
+    const filtersToggle = root.getElementById("filters-toggle");
+    filtersToggle.addEventListener("click", () => {
+      const open = filtersToggle.getAttribute("aria-expanded") !== "true";
+      filtersToggle.setAttribute("aria-expanded", String(open));
+      for (const id of ["filters", "map-options"]) root.getElementById(id).classList.toggle("open", open);
+      this._fitHeight();
+    });
+    root.getElementById("mode").addEventListener("scroll", () => this._markTabs());
     root.getElementById("export-xlsx").addEventListener("click", () => this._export("xlsx"));
     root.getElementById("export-csv").addEventListener("click", () => this._export("csv"));
     const addForm = root.getElementById("add-form");
@@ -2662,6 +2699,7 @@ class HomeCMDBPanel extends HTMLElement {
       const mode = ev.target.closest("button")?.dataset.mode;
       if (!mode) return;
       for (const b of root.querySelectorAll("#mode button")) b.classList.toggle("on", b.dataset.mode === mode);
+      this._showActiveTab();
       if (mode === "report") this._report = null; // reload when opened
       this._setFilter("mode", mode);
     });
@@ -2697,7 +2735,10 @@ class HomeCMDBPanel extends HTMLElement {
     });
     root.getElementById("suggestions").addEventListener("toggle", () => this._fitHeight(), true);
     root.getElementById("problems").addEventListener("toggle", () => this._fitHeight(), true);
-    window.addEventListener("resize", () => this._fitHeight());
+    window.addEventListener("resize", () => {
+      this._fitHeight();
+      this._showActiveTab();
+    });
     root.getElementById("system").addEventListener("change", (ev) => this._setFilter("system", ev.target.value));
     root.getElementById("layers").addEventListener("change", (ev) => {
       const layer = ev.target.dataset.layer;
@@ -2854,6 +2895,32 @@ class HomeCMDBPanel extends HTMLElement {
     });
     this._renderClassOptions();
     this._renderTable();
+    requestAnimationFrame(() => this._showActiveTab());
+  }
+
+  // The tabs scroll sideways when they do not fit: keep the open one in view.
+  _showActiveTab() {
+    const tabs = this.shadowRoot.getElementById("mode");
+    const box = tabs.getBoundingClientRect();
+    const tab = tabs.querySelector("button.on")?.getBoundingClientRect();
+    if (tab) tabs.scrollLeft += tab.left + tab.width / 2 - (box.left + box.width / 2);
+    this._markTabs();
+  }
+
+  // Fade the side where more tabs are.
+  _markTabs() {
+    const tabs = this.shadowRoot.getElementById("mode");
+    tabs.classList.toggle("more-left", tabs.scrollLeft > 2);
+    tabs.classList.toggle("more-right", tabs.scrollLeft < tabs.scrollWidth - tabs.clientWidth - 2);
+  }
+
+  // The filters are folded on a phone: say how many are in use.
+  _renderFilterCount() {
+    const f = this._filters;
+    const keys = ["view", "ciClass", "source", "status", "transport", "showDisabled", "showRemoved", "showStale"];
+    if (f.mode === "map") keys.push("system", "focus");
+    const count = keys.filter((key) => f[key] !== DEFAULT_FILTERS[key]).length;
+    this.shadowRoot.getElementById("filters-toggle").textContent = this._t(count ? "filters_active" : "filters", { count });
   }
 
   _setFilter(key, value) {
@@ -2888,6 +2955,7 @@ class HomeCMDBPanel extends HTMLElement {
     const head = root.getElementById("head");
     if (!head) return;
     const f = this._filters;
+    this._renderFilterCount();
     const cols = [
       ["name", "col_name", ""],
       ["class", "col_class", "wide"],
@@ -2966,13 +3034,20 @@ class HomeCMDBPanel extends HTMLElement {
           <td class="wide">${esc(this._className(ci.ci_class))}</td>
           <td class="wide">${esc(model)}</td>
           <td class="wide">${esc(ci.area || "")}</td>
-          <td class="mono">${esc(ci.ip_addresses.join(", "))}</td>
+          <td class="mono">${this._ipCell(ci.ip_addresses)}</td>
           <td class="nowrap"><span class="dot ${status}"></span>${esc(this._statusText(ci))}</td>
           <td class="wide">${esc(this._relative(ci.last_seen))}</td>
           <td class="wide">${this._sourceBadges(source)}</td>
         </tr>`;
       })
       .join("");
+  }
+
+  // Every address; on a phone the first one and how many more there are.
+  _ipCell([first = "", ...rest]) {
+    const shown = esc(first).replaceAll(":", ":<wbr>"); // IPv6 may wrap
+    if (!rest.length) return shown;
+    return `${shown}<span class="wide">, ${esc(rest.join(", "))}</span><span class="phone-only sub"> +${rest.length}</span>`;
   }
 
   // Zigbee mesh: uplink (clickable), role and the best neighbours.
@@ -4096,7 +4171,7 @@ class HomeCMDBPanel extends HTMLElement {
   _renderReport() {
     const root = this.shadowRoot;
     const body = root.getElementById("rows");
-    root.getElementById("head").innerHTML = `<th style="width:30%"></th><th></th><th class="wide"></th>`;
+    root.getElementById("head").innerHTML = `<th style="width:30%"></th><th></th><th></th>`;
     root.getElementById("count").textContent = "";
     if (!this._report) {
       if (!this._reportLoading) this._loadReport();
@@ -4153,7 +4228,7 @@ class HomeCMDBPanel extends HTMLElement {
         const date = this._absolute(item.created);
         html += `<tr><td class="nowrap">${esc(date)}<div class="sub">${esc(this._t(`reason_${item.reason}`))}</div></td>
           <td class="nowrap">${esc(Math.max(1, Math.round(item.size / 1024)))} kB</td>
-          <td class="wide">${busy ? "" : ["download", "restore", "delete"]
+          <td>${busy ? "" : ["download", "restore", "delete"]
             .map((a) => `<button class="link" data-action="rep-${a}" data-value="${esc(item.name)}" data-date="${esc(date)}">${esc(this._t(`backup_${a}`))}</button>`)
             .join(" · ")}</td></tr>`;
       }
@@ -4627,6 +4702,8 @@ const STYLE = `
   }
   .title { font-size: 20px; flex: 1; margin-left: 4px; }
   .count { font-size: 14px; opacity: 0.85; }
+  .titles, .head-actions, .filters { display: contents; }
+  #refresh { order: 1; }
   button.icon {
     background: none;
     border: none;
@@ -4674,8 +4751,13 @@ const STYLE = `
     color: var(--primary-text-color, #212121);
   }
   .check input { margin: 0; }
-  .seg { display: inline-flex; border: 1px solid var(--hc-border); border-radius: 6px; overflow: hidden; }
+  .seg { display: inline-flex; max-width: 100%; box-sizing: border-box; border: 1px solid var(--hc-border); border-radius: 6px; overflow-x: auto; scrollbar-width: none; }
+  .seg::-webkit-scrollbar { display: none; }
+  .seg.more-left { mask-image: linear-gradient(to right, transparent, #000 40px); }
+  .seg.more-right { mask-image: linear-gradient(to left, transparent, #000 40px); }
+  .seg.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 40px calc(100% - 40px), transparent); }
   .seg button {
+    flex: none; white-space: nowrap;
     font: inherit; font-size: 14px; padding: 6px 12px; border: none; cursor: pointer;
     background: var(--primary-background-color, #fafafa); color: var(--primary-text-color, #212121);
   }
@@ -4754,6 +4836,7 @@ const STYLE = `
     bottom: 0;
     width: min(440px, 100vw);
     overflow-y: auto;
+    overflow-wrap: anywhere;
     background: var(--card-background-color, #fff);
     box-shadow: -2px 0 12px rgba(0, 0, 0, 0.25);
     padding: 16px 20px 32px;
@@ -4859,9 +4942,84 @@ const STYLE = `
     padding: 0;
     color: var(--primary-color, #03a9f4);
     cursor: pointer;
+    text-align: left;
   }
   @media (max-width: 870px) {
     .wide { display: none; }
+  }
+  @media (min-width: 701px) {
+    .phone-only { display: none; }
+  }
+  @media (min-width: 701px) and (max-width: 870px) {
+    td.mono .wide { display: inline; }
+  }
+  /* Phone: actions in a menu, filters folded, everything within the width. */
+  @media (max-width: 700px) {
+    .header { position: relative; gap: 4px; padding: 0 4px; }
+    .titles { display: flex; flex-direction: column; flex: 1; min-width: 0; margin-left: 4px; }
+    .title { flex: none; margin: 0; font-size: 18px; line-height: 1.2; }
+    .count { font-size: 12px; line-height: 1.3; }
+    .title, .count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    button.scan { flex: none; margin: 0; padding: 8px 12px; border-radius: 20px; white-space: nowrap; }
+    .head-actions.open {
+      display: flex;
+      flex-direction: column;
+      position: absolute;
+      top: 100%;
+      right: 8px;
+      z-index: 9;
+      min-width: 180px;
+      padding: 4px 0;
+      border: 1px solid var(--hc-border);
+      border-radius: 8px;
+      background: var(--card-background-color, #fff);
+      color: var(--primary-text-color, #212121);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    }
+    .head-actions:not(.open), .filters:not(.open) { display: none; }
+    .head-actions button.scan, .head-actions button.icon {
+      width: 100%;
+      height: 44px;
+      padding: 0 16px;
+      border: none;
+      border-radius: 0;
+      font-size: 15px;
+      text-align: left;
+    }
+    .toolbar { gap: 8px; padding: 8px 12px; }
+    .seg { flex: 1 1 100%; }
+    .seg button { padding: 10px 14px; }
+    .toolbar input[type="search"] { flex: 1 1 0; min-width: 0; }
+    input[type="search"], .filters select { font-size: 16px; min-height: 40px; box-sizing: border-box; }
+    .filters.open { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; flex: 1 1 100%; }
+    .filters.open label { min-width: 0; }
+    .filters.open label:not(.check) { flex-direction: column; align-items: stretch; gap: 2px; }
+    .filters.open label.check { min-height: 36px; order: 1; }
+    .filters.open select { width: 100%; min-width: 0; }
+    .map-tools { gap: 8px; padding: 8px 12px 0; }
+    .map { margin: 8px 12px 12px; }
+    /* The name gets the room that the address and status leave. */
+    #rows td { overflow-wrap: anywhere; }
+    #rows td, #head th { padding-left: 8px; padding-right: 8px; }
+    #rows td:first-child, #head th:first-child { padding-left: 12px; }
+    #rows td.mono, #rows td.nowrap { width: 1%; }
+    #rows td:not(.name) .badge { white-space: nowrap; }
+    #rows td.mono { overflow-wrap: normal; white-space: normal; font-size: 12px; }
+    .detail { padding: 0 16px calc(32px + var(--safe-area-inset-bottom, 0px)); }
+    .detail-head {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      padding: calc(12px + var(--safe-area-inset-top, 0px)) 0 8px;
+      background: var(--card-background-color, #fff);
+    }
+    .detail-head button.icon { flex: none; }
+    .edit-form label { grid-template-columns: 124px 1fr auto; }
+    .edit-form .icon-pick { flex-wrap: wrap; }
+    .edit-form .icon-pick input[type="text"] { flex: 1 1 100px; }
+    .edit-form label.check { margin-left: 0; }
+    .merge { flex-wrap: wrap; }
+    .merge select, .merge input { flex: 1 1 140px; min-width: 0; }
   }
 `;
 
