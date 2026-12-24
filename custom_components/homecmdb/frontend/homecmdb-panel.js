@@ -274,6 +274,8 @@ const TEXT = {
     f_fs_device: "Partition",
     f_fs_type: "Type",
     f_fs_mount: "Mounted at",
+    f_fs_raid: "RAID type",
+    f_fs_health: "Status",
     f_disk_size: "Size",
     f_smart: "SMART health",
     f_system_disk: "System disk",
@@ -554,7 +556,7 @@ const TEXT = {
     f_network_mode: "Network mode",
     f_os: "Operating system",
     connect_pi_hole: "Pi-hole: with a connection HomeCMDB reads its network table: every device that asks it for DNS, with MAC, IPv4 and IPv6 addresses and host names. If nothing asks it any more, it can be cleaned up.",
-    connect_synology: "Synology: the Home Assistant integration shows disks, volumes, temperatures and updates.",
+    connect_synology: "Synology: with a connection HomeCMDB shows its drives (with health and SSD life left), how full each volume is, shared folders, virtual machines, containers and DSM and package updates.",
     connect_openmediavault: "openmediavault: with a connection HomeCMDB shows its disks (with SMART health), how full each file system is and pending package updates.",
     connect_unifi: "UniFi: the Home Assistant integration shows clients per access point and switch port.",
     connect_fritzbox: "FRITZ!Box: the Home Assistant integration shows connected devices and the internet connection.",
@@ -943,6 +945,8 @@ const TEXT = {
     f_fs_device: "Partitie",
     f_fs_type: "Type",
     f_fs_mount: "Gekoppeld op",
+    f_fs_raid: "RAID-type",
+    f_fs_health: "Status",
     f_disk_size: "Grootte",
     f_smart: "SMART-gezondheid",
     f_system_disk: "Systeemschijf",
@@ -1223,7 +1227,7 @@ const TEXT = {
     f_network_mode: "Netwerkmodus",
     f_os: "Besturingssysteem",
     connect_pi_hole: "Pi-hole: met een koppeling leest HomeCMDB de netwerktabel: elk apparaat dat er DNS vraagt, met MAC, IPv4- en IPv6-adressen en hostnamen. Vraagt niemand er meer iets, dan kan hij worden opgeruimd.",
-    connect_synology: "Synology: de Home Assistant-integratie toont schijven, volumes, temperaturen en updates.",
+    connect_synology: "Synology: met een koppeling toont HomeCMDB de schijven (met gezondheid en resterende levensduur van SSD's), hoe vol elk volume is, gedeelde mappen, virtuele machines, containers en updates van DSM en pakketten.",
     connect_openmediavault: "openmediavault: met een koppeling toont HomeCMDB de schijven (met SMART-gezondheid), hoe vol elk bestandssysteem is en wachtende pakketupdates.",
     connect_unifi: "UniFi: de Home Assistant-integratie toont clients per access point en switchpoort.",
     connect_fritzbox: "FRITZ!Box: de Home Assistant-integratie toont verbonden apparaten en de internetverbinding.",
@@ -3485,6 +3489,8 @@ class HomeCMDBPanel extends HTMLElement {
         ${s.filesystem ? field("f_fs_device", s.filesystem.device) : ""}
         ${s.filesystem ? field("f_fs_type", s.filesystem.type) : ""}
         ${s.filesystem ? field("f_fs_mount", s.filesystem.mountpoint) : ""}
+        ${s.filesystem ? field("f_fs_raid", s.filesystem.raid) : ""}
+        ${s.filesystem ? field("f_fs_health", s.filesystem.health) : ""}
         ${field("f_disk_size", s.size != null ? size(s.size) : null)}
         ${field("f_smart", s.smart)}
         ${field("f_wearout", s.wearout != null ? `${s.wearout}%` : null)}

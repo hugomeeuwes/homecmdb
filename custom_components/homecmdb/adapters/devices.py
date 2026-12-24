@@ -160,10 +160,14 @@ class DeviceData:
     printer_status: str | None = None
     # Storage (KIND_STORAGE): disks {"device", "model", "vendor", "serial",
     # "size", "smart", "system_disk"}, file systems {"label", "type",
-    # "mountpoint", "size", "available", "used_percent"}, package updates.
+    # "mountpoint", "size", "available", "used_percent"} (optional: "raid",
+    # "health" = the status when it is bad, e.g. "degraded"), package updates.
+    # A NAS may also run guests, and containers (docker_hosts, containers).
     disks: list[dict[str, Any]] = field(default_factory=list)
     filesystems: list[dict[str, Any]] = field(default_factory=list)
     updates: list[dict[str, str]] = field(default_factory=list)
+    # A newer version of the system itself: {"title", "installed", "latest"}.
+    system_update: dict[str, str] | None = None
     # Shared folders {"name", "path", "filesystem", "protocols", ...}.
     shares: list[dict[str, Any]] = field(default_factory=list)
     # Container engines and their containers (KIND_CONTAINERS).

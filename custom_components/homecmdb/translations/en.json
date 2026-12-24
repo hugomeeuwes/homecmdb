@@ -304,6 +304,20 @@
         "data_description": {
           "url": "For example 192.168.1.10"
         }
+      },
+      "connection_synology": {
+        "title": "Synology DSM",
+        "description": "HomeCMDB reads the Synology (DSM 6 or 7): version, drives with their health, volumes and how full they are, shared folders, waiting DSM and package updates, virtual machines and containers. It only calls read methods and logs out after each read.\n\nDSM shows storage only to administrators, so use a separate account with as few rights as possible:\n1. Control Panel > User & Group > Create: user 'homecmdb' with a long password, member of the group 'administrators'.\n2. Shared folder permissions: 'No access' for every folder.\n3. Application permissions: 'Deny' for every application. HomeCMDB can still read the storage information.\n4. If 2-step verification is enforced for administrators, exempt this account.\n\nIf the account can open files, HomeCMDB reports it. If a Docker or Portainer connection already covers this NAS, containers come from there.",
+        "data": {
+          "url": "Address",
+          "username": "User name",
+          "password": "Password",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.10 (https on port 5001 when nothing else is given) or http://192.168.1.10:5000.",
+          "verify_ssl": "Leave off for DSM's default self-signed certificate."
+        }
       }
     },
     "error": {
@@ -375,7 +389,8 @@
         "docker": "Docker host (Engine API via read-only proxy)",
         "portainer": "Portainer (all Docker environments)",
         "snmp_printer": "Network printer via SNMP (toner, ink, pages)",
-        "omv": "openmediavault (disks, storage, updates)"
+        "omv": "openmediavault (disks, storage, updates)",
+        "synology": "Synology (disks, storage, VMs, containers, updates)"
       }
     },
     "rules": {
