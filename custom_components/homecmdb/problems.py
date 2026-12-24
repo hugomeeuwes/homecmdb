@@ -98,7 +98,9 @@ from .const import (
     scan_interval,
     transient_days,
 )
+from .energy import STORAGE_ROLES
 from .history import ProblemHistory
+from .home_battery import BatteryEntity, is_level, make_key
 from .inventory import SIGNAL_INVENTORY_UPDATED, InventoryManager
 from .models import ConfigurationItem
 from .run_state import RUNNING
@@ -454,7 +456,7 @@ class ProblemManager:
         """
         problems: list[Problem] = []
         unavailable = self._unavailable_devices(cis, now)
-        sleepy = {b["ci_id"] for b in self.batteries}
+        sleepy = {b["ci_id"] for b in self.batteries if not b["storage"]}
         away: dict[str, datetime] = {}
         for ci in cis.values():
             if ci.disabled or ci.stale or ci.ci_class in OFFLINE_SKIP_CLASSES:
@@ -748,7 +750,8 @@ class ProblemManager:
         Generic: any integration that gives a device a battery sensor (device
         class battery, percent) or a battery binary sensor (on = low). A
         sensor "battery type" on the same device (e.g. Battery Notes) is
-        shown with it.
+        shown with it. Home batteries (energy roles in STORAGE_ROLES) are
+        marked "storage": low is normal for them, so they are never a problem.
         """
         ci_by_device: dict[str, str] = {}
         for ci in cis.values():
@@ -773,6 +776,23 @@ class ProblemManager:
                 continue
             if attrs.get("device_class") != "battery":
                 continue
+            ci_id = ci_by_device[entry.device_id]
+            storage = cis[ci_id].energy_role in STORAGE_ROLES
+            if (
+                storage
+                and state.domain == "sensor"
+                and not is_level(
+                    BatteryEntity(
+                        "sensor",
+                        make_key(
+                            entry.translation_key, entry.original_name, entry.unique_id
+                        ),
+                        "battery",
+                        PERCENTAGE,
+                    )
+                )
+            ):
+                continue  # a reserve or limit, not the level
             level: float | None = None
             low: bool | None = None
             if state.domain == "sensor":
@@ -784,7 +804,6 @@ class ProblemManager:
                     level = None
             elif state.state in (STATE_ON, STATE_OFF):
                 low = state.state == STATE_ON
-            ci_id = ci_by_device[entry.device_id]
             item = found.get(ci_id)
             # One battery per CI: prefer a level over a low/ok flag.
             if item is not None and (item["level"] is not None or level is None):
@@ -797,6 +816,7 @@ class ProblemManager:
                 "entity_id": state.entity_id,
                 "level": level,
                 "low": low if item is None else (low or item["low"]),
+                "storage": storage,
                 "last_changed": state.last_changed.isoformat(),
                 "last_reported": getattr(
                     state, "last_reported", state.last_updated
@@ -814,6 +834,8 @@ class ProblemManager:
         threshold = self.battery_threshold
         problems: list[Problem] = []
         for item in self.batteries:
+            if item["storage"]:
+                continue
             level = item["level"]
             if level is not None:
                 if level > threshold:
