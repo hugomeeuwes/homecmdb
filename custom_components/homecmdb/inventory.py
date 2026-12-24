@@ -166,7 +166,7 @@ from .run_state import read_run_states
 from .services import derive_status, map_services
 from .ups import read_ups
 from .vm_fold import absorb, fold_virtual_machines, retarget
-from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
+from .wifi import WifiSnapshot, read_wifi, wifi_sources
 
 _LOGGER = logging.getLogger(__name__)
 #: How many earlier private MACs of a device are kept (see old_macs).
@@ -590,11 +590,7 @@ class InventoryManager(ConnectionMergeMixin):
             return
         if self.router is not None:
             return
-        excluded = self.excluded_integrations
-        if any(
-            domain not in excluded and self.hass.config_entries.async_entries(domain)
-            for domain in WIFI_SOURCES
-        ):
+        if wifi_sources(self.hass, self.excluded_integrations):
             self._debouncer.async_schedule_call()
 
     async def _async_rebuild_and_notify(self) -> None:
