@@ -787,6 +787,13 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         self._connection_type = "unraid"
         return await self.async_step_connection_settings(user_input)
 
+    async def async_step_connection_qnap(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """QNAP login."""
+        self._connection_type = "qnap"
+        return await self.async_step_connection_settings(user_input)
+
     async def async_step_connection_remove(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:

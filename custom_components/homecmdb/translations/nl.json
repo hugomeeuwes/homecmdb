@@ -384,6 +384,20 @@
           "url": "Bijvoorbeeld 192.168.1.10 (https). Staat SSL uit onder Management Access: http://192.168.1.10. De sleutel gaat dan onversleuteld over je netwerk.",
           "verify_ssl": "Laat uit bij een zelfondertekend certificaat."
         }
+      },
+      "connection_qnap": {
+        "title": "QNAP",
+        "description": "HomeCMDB leest een QNAP (QTS of QuTS hero): versie en firmware-update, schijven, volumes met hoe vol ze zijn, en gedeelde mappen.\n\nGebruik een account dat alleen kan kijken (QTS 5.1 of nieuwer):\n1. Control Panel > Privilege > Users: maak gebruiker 'homecmdb' zonder toegang tot gedeelde mappen en applicaties.\n2. Control Panel > Privilege > Delegated Administration: geef die gebruiker de rol 'System Monitoring'.\nLaat 2-stapsverificatie uit voor deze gebruiker en log er één keer mee in op de webinterface om de voorwaarden te accepteren. Een beheerdersaccount wordt gemeld.\n\nOudere versies van QTS hebben een beheerdersaccount nodig.\n\nContainers komen niet uit de QNAP zelf: voeg daarvoor een Docker-host- of Portainer-koppeling toe.",
+        "data": {
+          "url": "Adres",
+          "username": "Gebruikersnaam",
+          "password": "Wachtwoord",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld 192.168.1.10 (https op poort 443) of http://192.168.1.10:8080. Via http gaat het wachtwoord onversleuteld over je netwerk.",
+          "verify_ssl": "Laat uit bij het standaard zelfondertekende certificaat."
+        }
       }
     },
     "error": {
@@ -461,7 +475,8 @@
         "omv": "openmediavault (schijven, opslag, updates)",
         "synology": "Synology (schijven, opslag, VM's, containers, updates)",
         "truenas": "TrueNAS (schijven, pools, mappen, VM's, apps, updates)",
-        "unraid": "Unraid (array, pools, mappen, VM's, containers)"
+        "unraid": "Unraid (array, pools, mappen, VM's, containers)",
+        "qnap": "QNAP (schijven, volumes, mappen, updates)"
       }
     },
     "rules": {

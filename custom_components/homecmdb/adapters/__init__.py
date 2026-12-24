@@ -23,6 +23,7 @@ from .opnsense import OPNsenseAdapter
 from .pfsense import PfSenseAdapter
 from .pihole import PiHoleAdapter
 from .proxmox_api import ProxmoxApiAdapter
+from .qnap import QnapAdapter
 from .snmp_printer import SnmpPrinterAdapter
 from .snmp_switch import SnmpSwitchAdapter
 from .synology import SynologyAdapter
@@ -49,6 +50,7 @@ CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     SynologyAdapter.adapter_type: SynologyAdapter,
     TrueNasAdapter.adapter_type: TrueNasAdapter,
     UnraidAdapter.adapter_type: UnraidAdapter,
+    QnapAdapter.adapter_type: QnapAdapter,
 }
 
 __all__ = [

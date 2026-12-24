@@ -139,6 +139,14 @@ SIGNATURES: tuple[Signature, ...] = (
         per_system=True,
     ),
     Signature(
+        "qnap",
+        HOW_CONNECTION,
+        _p(r"qnap|quts"),
+        adapter="qnap",
+        integrations=("qnap",),
+        per_system=True,
+    ),
+    Signature(
         "synology",
         HOW_CONNECTION,
         _p(r"synology|diskstation|ds\d{3,4}\+?"),
