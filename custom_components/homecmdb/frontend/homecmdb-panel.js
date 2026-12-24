@@ -32,6 +32,18 @@ const sortProblems = (list) =>
       (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9) ||
       (a.since < b.since ? 1 : a.since > b.since ? -1 : 0),
   );
+// What a kind of problem means for a service that needs the item. Every other
+// kind (update, vulnerability, storage filling up, ...) leaves it working.
+const DOWN_RULES = new Set(["offline"]);
+const LIMITED_RULES = new Set(["ip_conflict", "internet_down"]);
+// As an error these also hurt a service that uses the item itself: an expired
+// certificate, a printer without toner.
+const DIRECT_LIMITED_RULES = new Set(["certificate_expiring", "supply_low"]);
+// Relations to what an item cannot do without, and (backwards) to its parts.
+const NEED_RELS = new Set(["depends_on", "runs_on"]);
+const PART_RELS = new Set(["part_of", "passthrough_to"]);
+const isStopped = (ci) => Boolean(ci?.run_state) && ci.run_state !== "running";
+const SERVICE_DOT = { ok: "online", attention: "attention", degraded: "degraded", down: "offline", unknown: "unknown" };
 const LIFE_RULES = new Set(["warranty_expiring", "end_of_life"]);
 // Life cycle fields in the edit form: [field, label, input type].
 const LIFE_FIELDS = [
@@ -110,8 +122,12 @@ const TEXT = {
     cls_business_service: "Business service",
     svc_col_status: "Status",
     svc_col_members: "Depends on",
-    svc_col_trouble: "Trouble",
+    svc_col_trouble: "Reason",
     svc_ok: "Working",
+    svc_attention_update: "Working, 1 update available",
+    svc_attention_updates: "Working, {count} updates available",
+    svc_attention_one: "Working, 1 point of attention",
+    svc_attention_more: "Working, {count} points of attention",
     svc_degraded: "Limited",
     svc_down: "Disrupted",
     svc_unknown: "No dependencies yet",
@@ -752,8 +768,12 @@ const TEXT = {
     cls_business_service: "Dienst",
     svc_col_status: "Status",
     svc_col_members: "Hangt af van",
-    svc_col_trouble: "Storing",
+    svc_col_trouble: "Reden",
     svc_ok: "Werkt",
+    svc_attention_update: "Werkt, 1 update beschikbaar",
+    svc_attention_updates: "Werkt, {count} updates beschikbaar",
+    svc_attention_one: "Werkt, 1 aandachtspunt",
+    svc_attention_more: "Werkt, {count} aandachtspunten",
     svc_degraded: "Beperkt",
     svc_down: "Verstoord",
     svc_unknown: "Nog geen afhankelijkheden",
@@ -3676,19 +3696,92 @@ class HomeCMDBPanel extends HTMLElement {
     }
   }
 
-  // Status of a business service from the open problems of what it needs.
+  // Status of a service, by what you notice of it:
+  //   down       something it cannot do without is down
+  //   degraded   a part is down (one container of several, a disk), or it is hindered
+  //   attention  it works, but there is something to do (an update, a full disk)
+  //   ok         nothing going on
   _serviceState(ci) {
-    const members = new Set(ci.service_members || []);
-    if (!members.size) return { state: "unknown", trouble: [] };
+    if (!(ci.service_members || []).length) return { state: "unknown", trouble: [], stopped: [] };
+    const ids = new Set([ci.ci_id, ...ci.service_members]); // nearest first
+    const order = new Map([...ids].map((id, i) => [id, i]));
     const trouble = this._problems.filter(
-      (p) => p.status === "open" && !notCounted(p) && p.ci_ids.some((id) => members.has(id) || id === ci.ci_id),
+      (p) => p.status === "open" && !notCounted(p) && p.ci_ids.some((id) => ids.has(id)),
     );
-    const state = trouble.some((p) => p.severity === "error")
+    const stopped = [...ids].filter((id) => isStopped(this._byId.get(id)));
+    const needs = new Map([...ids].map((id) => [id, { hard: [], links: [], parts: [] }]));
+    for (const r of this._relations) {
+      if (!ids.has(r.from_ci) || !ids.has(r.to_ci)) continue;
+      if (NEED_RELS.has(r.type)) needs.get(r.from_ci).hard.push(r.to_ci);
+      else if (r.type === "connected_to") {
+        // Only away from the service: networks can loop back.
+        if (order.get(r.to_ci) > order.get(r.from_ci)) needs.get(r.from_ci).links.push(r.to_ci);
+      }
+      else if (PART_RELS.has(r.type)) needs.get(r.to_ci).parts.push(r.from_ci);
+    }
+    const direct = new Set([ci.ci_id, ...needs.get(ci.ci_id).hard]);
+
+    const down = new Set(stopped);
+    let limited = false;
+    for (const p of trouble) {
+      const hit = p.ci_ids.filter((id) => ids.has(id));
+      const error = p.severity === "error";
+      if (DOWN_RULES.has(p.rule)) hit.forEach((id) => down.add(id));
+      // Without internet, only a service that is about the connection is down.
+      else if (p.rule === "internet_down" && error && hit.some((id) => direct.has(id))) down.add(ci.ci_id);
+      else if (LIMITED_RULES.has(p.rule)) limited = true;
+      else if (error && DIRECT_LIMITED_RULES.has(p.rule) && hit.some((id) => direct.has(id))) limited = true;
+    }
+    limited ||= down.size > 0;
+    // Pass "down" on to what needs it, until nothing changes. A second
+    // network link or another running container keeps an item going.
+    const allDown = (list) => list.length > 0 && list.every((id) => down.has(id));
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const [id, need] of needs) {
+        if (down.has(id)) continue;
+        const running = need.parts.filter((part) => this._byId.get(part)?.run_state);
+        if (need.hard.some((other) => down.has(other)) || allDown(need.links) || allDown(running)) {
+          down.add(id);
+          changed = true;
+        }
+      }
+    }
+    const state = down.has(ci.ci_id)
       ? "down"
-      : trouble.some((p) => p.severity === "warning")
+      : limited
       ? "degraded"
+      : trouble.some((p) => p.severity !== "info")
+      ? "attention"
       : "ok";
-    return { state, trouble: sortProblems(trouble) };
+    // What breaks the service first, then what only needs attention.
+    const breaks = (p) => DOWN_RULES.has(p.rule) || LIMITED_RULES.has(p.rule);
+    const sorted = sortProblems(trouble);
+    return { state, trouble: [...sorted.filter(breaks), ...sorted.filter((p) => !breaks(p))], stopped };
+  }
+
+  _serviceStateText({ state, trouble }) {
+    if (state !== "attention") return this._t(`svc_${state}`);
+    const todo = trouble.filter((p) => p.severity !== "info");
+    const updates = todo.every((p) => p.rule === "update_available");
+    const key = updates ? (todo.length === 1 ? "update" : "updates") : todo.length === 1 ? "one" : "more";
+    return this._t(`svc_attention_${key}`, { count: todo.length });
+  }
+
+  // Why a service has its status, the most important reasons first.
+  _serviceReasons({ trouble, stopped }, max) {
+    const name = (id) => this._byId.get(id)?.name || id;
+    const lines = [
+      ...stopped.map((id) => `${this._runText(this._byId.get(id))} · ${name(id)}`),
+      ...trouble.map((p) => {
+        const rule = TEXT.en[`rule_${p.rule}`] ? this._t(`rule_${p.rule}`) : p.rule;
+        return `${rule} · ${p.ci_ids.map(name).join(", ")}`;
+      }),
+    ];
+    return (
+      lines.slice(0, max).map((line) => `<div class="sub">${esc(line)}</div>`).join("") +
+      (lines.length > max ? `<div class="sub">+${lines.length - max}</div>` : "")
+    );
   }
 
   // Business services: what the household uses and whether it works.
@@ -3711,23 +3804,14 @@ class HomeCMDBPanel extends HTMLElement {
       body.innerHTML = `<tr><td class="empty" colspan="4">${esc(this._t("svc_empty"))}</td></tr>`;
       return;
     }
-    const dot = { ok: "online", degraded: "degraded", down: "offline", unknown: "unknown" };
     body.innerHTML = services
       .map((ci) => {
-        const { state, trouble } = this._serviceState(ci);
-        const lines = trouble
-          .slice(0, 3)
-          .map((p) => {
-            const names = p.ci_ids.map((id) => this._byId.get(id)?.name || id).join(", ");
-            const rule = TEXT.en[`rule_${p.rule}`] ? this._t(`rule_${p.rule}`) : p.rule;
-            return `<div class="sub">${esc(`${rule} · ${names}`)}</div>`;
-          })
-          .join("");
+        const status = this._serviceState(ci);
         return `<tr data-ci="${esc(ci.ci_id)}" class="${ci.ci_id === this._selected ? "selected" : ""}">
           <td class="name">${esc(ci.name)}${ci.notes ? `<div class="sub">${esc(ci.notes)}</div>` : ""}</td>
-          <td class="nowrap"><span class="dot ${dot[state]}"></span>${esc(this._t(`svc_${state}`))}</td>
+          <td class="nowrap"><span class="dot ${SERVICE_DOT[status.state]}"></span>${esc(this._serviceStateText(status))}</td>
           <td class="wide">${esc(this._t("svc_items", { count: (ci.service_members || []).length }))}</td>
-          <td class="wide">${lines}${trouble.length > 3 ? `<div class="sub">+${trouble.length - 3}</div>` : ""}</td>
+          <td class="wide">${this._serviceReasons(status, 3)}</td>
         </tr>`;
       })
       .join("");
@@ -3742,9 +3826,10 @@ class HomeCMDBPanel extends HTMLElement {
     };
     let html = "";
     if (isService(ci)) {
-      const { state } = this._serviceState(ci);
+      const status = this._serviceState(ci);
       html += `<h3>${esc(this._t("section_service_members"))}</h3>
-        <p><span class="dot ${{ ok: "online", down: "offline", degraded: "degraded" }[state] || "unknown"}"></span>${esc(this._t(`svc_${state}`))}</p>
+        <p><span class="dot ${SERVICE_DOT[status.state]}"></span>${esc(this._serviceStateText(status))}</p>
+        ${this._serviceReasons(status, 5)}
         ${(ci.service_members || []).length ? `<ul class="relations">${ci.service_members.map(link).join("")}</ul>` : ""}`;
     }
     if ((ci.used_by_services || []).length) {
@@ -4171,8 +4256,10 @@ class HomeCMDBPanel extends HTMLElement {
     const relOptions = this._cis
       .filter((o) => o.ci_id !== ci.ci_id && sourceOf(o) !== "removed")
       .sort((a, b) => (a.name || "").localeCompare(b.name || ""))
-      .map((o) => `<option value="${esc(o.ci_id)}">${esc(o.name)}</option>`)
+      .map((o) => `<option value="${esc(o.ci_id)}">${esc(`${o.name} (${this._className(o.ci_class)})`)}</option>`)
       .join("");
+    // A service depends on what it uses; anything else mostly runs on something.
+    const defaultRel = isService(ci) ? "depends_on" : "runs_on";
     const mergeOptions = this._cis
       .filter(
         (o) =>
@@ -4277,7 +4364,7 @@ class HomeCMDBPanel extends HTMLElement {
       <h3>${esc(this._t("section_relations"))}</h3>
       ${relations.length ? `<ul class="relations">${relations.join("")}</ul>` : `<p class="sub">${esc(this._t("no_relations"))}</p>`}
       <div class="merge">
-        <select id="rel-type">${REL_TYPES.map((t) => `<option value="${t}">${esc(this._t(`rel_${t}`))}</option>`).join("")}</select>
+        <select id="rel-type">${REL_TYPES.map((t) => `<option value="${t}"${t === defaultRel ? " selected" : ""}>${esc(this._t(`rel_${t}`))}</option>`).join("")}</select>
         <select id="rel-target"><option value=""></option>${relOptions}</select>
         <button class="action" data-action="add-relation">${esc(this._t("add_relation"))}</button>
       </div>
@@ -4422,6 +4509,7 @@ const STYLE = `
   .edit-form textarea { flex: 1; font: inherit; }
   .edit-form > textarea { width: 100%; box-sizing: border-box; }
   .dot.unknown { background: var(--disabled-text-color, #9e9e9e); }
+  .dot.attention { background: var(--info-color, #039be5); }
   .dot.degraded { background: var(--warning-color, #ffa600); }
   .badge {
     display: inline-block;
