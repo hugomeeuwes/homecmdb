@@ -425,6 +425,13 @@ const TEXT = {
     f_battery_health: "Battery health",
     f_battery_cycles: "Charge cycles",
     role_ev_charger: "EV charger",
+    role_meter_reader: "Smart meter reader",
+    role_ups: "UPS",
+    f_ups_status: "Status",
+    f_ups_runtime: "Runtime on battery",
+    f_ups_load: "Load",
+    f_ups_rating: "Rated power",
+    f_ups_battery_date: "Battery date",
     cls_client: "Phone / computer",
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtual machine",
@@ -538,6 +545,7 @@ const TEXT = {
     connect_proxmox: "Proxmox VE: with a read-only API token HomeCMDB sees the network cards of each VM and container, and which hardware (e.g. network cards) is passed through to them.",
     connect_tplink_easy_smart: "TP-Link Easy Smart switch: logging in shows model, firmware and which ports have a cable (and at what speed).",
     connect_opnsense: "OPNsense: as router adapter HomeCMDB reads the ARP table and DHCP leases (IP addresses, online status, unknown devices).",
+    connect_pfsense: "pfSense: as router adapter HomeCMDB reads the ARP table and DHCP leases (IP addresses, online status, unknown devices). Needs the REST API package.",
     connect_openwrt: "OpenWrt: as router adapter HomeCMDB reads hosts, the ARP table, DHCP leases and wifi clients (IP addresses, online status, unknown devices).",
     connect_unraid: "Unraid: with a connection (read-only API key) HomeCMDB shows the array, pools and drives with their health, shares, virtual machines and containers.",
     connect_qnap: "QNAP: with a connection HomeCMDB shows its drives and volumes with their health and how full they are, shared folders and firmware updates.",
@@ -562,6 +570,8 @@ const TEXT = {
     f_network_mode: "Network mode",
     f_os: "Operating system",
     connect_pi_hole: "Pi-hole: with a connection HomeCMDB reads its network table: every device that asks it for DNS, with MAC, IPv4 and IPv6 addresses and host names. If nothing asks it any more, it can be cleaned up.",
+    connect_adguard: "AdGuard Home: with a connection HomeCMDB reads host names and, when it is your DHCP server, every device with MAC and address.",
+    connect_technitium: "Technitium: when it is your DHCP server, a connection gives every device with MAC, address and host name.",
     connect_truenas: "TrueNAS: with a connection (read-only API key) HomeCMDB shows its drives and pools with their health, shares, virtual machines, apps and updates.",
     connect_synology: "Synology: with a connection HomeCMDB shows its drives (with health and SSD life left), how full each volume is, shared folders, virtual machines, containers and DSM and package updates.",
     connect_openmediavault: "openmediavault: with a connection HomeCMDB shows its disks (with SMART health), how full each file system is and pending package updates.",
@@ -1103,6 +1113,13 @@ const TEXT = {
     f_battery_health: "Batterijgezondheid",
     f_battery_cycles: "Laadcycli",
     role_ev_charger: "Laadpaal",
+    role_meter_reader: "Uitlezer van slimme meter",
+    role_ups: "Noodstroom (UPS)",
+    f_ups_status: "Status",
+    f_ups_runtime: "Tijd op accu",
+    f_ups_load: "Belasting",
+    f_ups_rating: "Vermogen",
+    f_ups_battery_date: "Datum accu",
     cls_client: "Telefoon / computer",
     cls_hypervisor: "Hypervisor",
     cls_virtual_machine: "Virtuele machine",
@@ -1216,6 +1233,7 @@ const TEXT = {
     connect_proxmox: "Proxmox VE: met een API-token met alleen leesrechten ziet HomeCMDB de netwerkkaarten van elke VM en container, en welke hardware (bijv. netwerkkaarten) aan ze is doorgegeven.",
     connect_tplink_easy_smart: "TP-Link Easy Smart-switch: inloggen toont model, firmware en op welke poorten een kabel zit (en met welke snelheid).",
     connect_opnsense: "OPNsense: als routeradapter leest HomeCMDB de ARP-tabel en DHCP-leases (IP-adressen, online-status, onbekende apparaten).",
+    connect_pfsense: "pfSense: als routeradapter leest HomeCMDB de ARP-tabel en DHCP-leases (IP-adressen, online-status, onbekende apparaten). Vraagt het REST API-pakket.",
     connect_openwrt: "OpenWrt: als routeradapter leest HomeCMDB hosts, de ARP-tabel, DHCP-leases en wifi-clients (IP-adressen, online-status, onbekende apparaten).",
     connect_unraid: "Unraid: met een koppeling (API-sleutel met alleen leesrechten) toont HomeCMDB de array, pools en schijven met hun gezondheid, gedeelde mappen, virtuele machines en containers.",
     connect_qnap: "QNAP: met een koppeling toont HomeCMDB de schijven en volumes met hun gezondheid en hoe vol ze zijn, gedeelde mappen en firmware-updates.",
@@ -1240,6 +1258,8 @@ const TEXT = {
     f_network_mode: "Netwerkmodus",
     f_os: "Besturingssysteem",
     connect_pi_hole: "Pi-hole: met een koppeling leest HomeCMDB de netwerktabel: elk apparaat dat er DNS vraagt, met MAC, IPv4- en IPv6-adressen en hostnamen. Vraagt niemand er meer iets, dan kan hij worden opgeruimd.",
+    connect_adguard: "AdGuard Home: met een koppeling leest HomeCMDB hostnamen en, als het je DHCP-server is, elk apparaat met MAC en adres.",
+    connect_technitium: "Technitium: als het je DHCP-server is, geeft een koppeling elk apparaat met MAC, adres en hostnaam.",
     connect_truenas: "TrueNAS: met een koppeling (API-sleutel met alleen leesrechten) toont HomeCMDB de schijven en pools met hun gezondheid, gedeelde mappen, virtuele machines, apps en updates.",
     connect_synology: "Synology: met een koppeling toont HomeCMDB de schijven (met gezondheid en resterende levensduur van SSD's), hoe vol elk volume is, gedeelde mappen, virtuele machines, containers en updates van DSM en pakketten.",
     connect_openmediavault: "openmediavault: met een koppeling toont HomeCMDB de schijven (met SMART-gezondheid), hoe vol elk bestandssysteem is en wachtende pakketupdates.",
@@ -3480,6 +3500,11 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_battery_capacity", unit(info.battery_capacity, " kWh"))}
         ${field("f_battery_health", unit(info.battery_health, "%"))}
         ${field("f_battery_cycles", unit(info.battery_cycles, ""))}
+        ${field("f_ups_status", info.ups_status)}
+        ${field("f_ups_runtime", unit(info.ups_runtime, " min"))}
+        ${field("f_ups_load", unit(info.ups_load, "%"))}
+        ${field("f_ups_rating", unit(info.ups_rating, " W"))}
+        ${field("f_ups_battery_date", info.ups_battery_date)}
         ${from ? `<dt>${esc(this._t("f_derived_from"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(from.ci_id)}">${esc(from.name)}</button></dd>` : ""}
       </dl>`;
   }

@@ -101,13 +101,15 @@ from .energy import (
     MBUS_METER_ROLES,
     METER_INFO_KEYS,
     METER_READER_INTEGRATIONS,
+    READER_ROLES,
     ROLE_BATTERY,
     ROLE_BATTERY_GATEWAY,
     ROLE_ELECTRICITY_METER,
+    ROLE_METER_READER,
     ROLE_MICRO_INVERTER,
-    ROLE_P1_READER,
     ROLE_SOLAR_GATEWAY,
     ROLE_SOLAR_INVERTER,
+    ROLE_UPS,
     SOLAR_INTEGRATIONS,
     DeviceHints,
     decode_equipment_id,
@@ -162,8 +164,9 @@ from .rediscover import probe_host
 from .registry import all_devices
 from .run_state import read_run_states
 from .services import derive_status, map_services
+from .ups import read_ups
 from .vm_fold import absorb, fold_virtual_machines, retarget
-from .wifi import WIFI_SOURCES, WifiSnapshot, read_wifi
+from .wifi import WifiSnapshot, read_wifi, wifi_sources
 
 _LOGGER = logging.getLogger(__name__)
 #: How many earlier private MACs of a device are kept (see old_macs).
@@ -587,11 +590,7 @@ class InventoryManager(ConnectionMergeMixin):
             return
         if self.router is not None:
             return
-        excluded = self.excluded_integrations
-        if any(
-            domain not in excluded and self.hass.config_entries.async_entries(domain)
-            for domain in WIFI_SOURCES
-        ):
+        if wifi_sources(self.hass, self.excluded_integrations):
             self._debouncer.async_schedule_call()
 
     async def _async_rebuild_and_notify(self) -> None:
@@ -2014,7 +2013,9 @@ class InventoryManager(ConnectionMergeMixin):
         wifi = self.wifi
         neighbors = self._neighbor_sources()
         active = snapshot is not None or wifi is not None or bool(neighbors)
-        clients = self._network_clients(snapshot, wifi, neighbors)
+        clients = self._network_clients(
+            snapshot, wifi, neighbors, self._neighbor_hostnames()
+        )
 
         ci_by_mac: dict[str, str] = {}
         # Present HA devices first, so they win over removed ones.
@@ -2357,6 +2358,7 @@ class InventoryManager(ConnectionMergeMixin):
         snapshot: NetworkSnapshot | None,
         wifi: WifiSnapshot | None,
         neighbors: list[dict[str, NetworkClient]] | None = None,
+        hostnames: dict[str, str] | None = None,
     ) -> dict[str, NetworkClient]:
         """Router, wifi and neighbour clients per MAC (router data first).
 
@@ -2389,6 +2391,10 @@ class InventoryManager(ConnectionMergeMixin):
                     )
         for client in clients.values():
             client.ips.sort(key=_ip_sort_key)
+            if not client.hostname and hostnames:
+                client.hostname = next(
+                    (hostnames[ip] for ip in client.ips if ip in hostnames), None
+                )
         return clients
 
     def _neighbor_sources(self) -> list[dict[str, NetworkClient]]:
@@ -2396,8 +2402,20 @@ class InventoryManager(ConnectionMergeMixin):
         return [
             data.clients
             for _conn_id, coordinator in sorted(self.connections.items())
-            if (data := coordinator.data) is not None and data.kind == KIND_NEIGHBORS
+            if (data := coordinator.data) is not None
+            and data.kind == KIND_NEIGHBORS
+            # A DNS server that is not the DHCP server may know no devices;
+            # it then says nothing about who is online either.
+            and data.clients
         ]
+
+    def _neighbor_hostnames(self) -> dict[str, str]:
+        """Host names per address that connections know (e.g. AdGuard Home)."""
+        names: dict[str, str] = {}
+        for _conn_id, coordinator in sorted(self.connections.items()):
+            if (data := coordinator.data) is not None:
+                names = {**data.hostnames, **names}
+        return names
 
     def _merge_wifi(self, wifi: WifiSnapshot, ci_by_mac: dict[str, str]) -> None:
         """Add access point, band and network to CIs; link them to their AP.
@@ -2604,6 +2622,11 @@ class InventoryManager(ConnectionMergeMixin):
                 },
                 entity_domains={e.domain for e in entities},
                 battery=battery,
+                ups=(
+                    None
+                    if ci.ci_class in NO_BATTERY_CLASSES
+                    else read_ups(ci.integrations, battery_entities)
+                ),
             )
             role = detect_role(hints)
             states = {
@@ -2618,6 +2641,8 @@ class InventoryManager(ConnectionMergeMixin):
             if role is None:
                 continue
             roles[ci.ci_id] = role
+            if hints.ups is not None and role == ROLE_UPS:
+                ci.energy.update(hints.ups.as_info())
             if battery is None and role == ROLE_BATTERY:
                 battery = read_battery(ci.integrations, battery_entities, sure=True)
             if battery is not None:
@@ -2671,7 +2696,7 @@ class InventoryManager(ConnectionMergeMixin):
                 # The meter device itself reports these facts.
                 self._apply_meter_facts(reader, facts)
                 continue
-            if roles.get(reader_id) != ROLE_P1_READER and reader.ci_class != (
+            if roles.get(reader_id) not in READER_ROLES and reader.ci_class != (
                 CLASS_SERVICE
             ):
                 continue
@@ -2716,7 +2741,7 @@ class InventoryManager(ConnectionMergeMixin):
                 energy=facts.as_info(),
                 derived_from=reader_id,
                 integrations=list(reader.integrations),
-                transport="p1",
+                transport="p1" if roles.get(reader_id) != ROLE_METER_READER else None,
                 sources=sources,
                 **values,
             )

@@ -14,11 +14,13 @@ from .base import (
     normalize_mac,
 )
 from .devices import DeviceAdapter, DeviceData
+from .dns_servers import AdGuardHomeAdapter, TechnitiumAdapter
 from .docker import DockerAdapter, PortainerAdapter
 from .easy_smart import EasySmartSwitchAdapter
 from .omv import OmvAdapter
 from .openwrt import OpenWrtAdapter
 from .opnsense import OPNsenseAdapter
+from .pfsense import PfSenseAdapter
 from .pihole import PiHoleAdapter
 from .proxmox_api import ProxmoxApiAdapter
 from .qnap import QnapAdapter
@@ -31,12 +33,15 @@ from .unraid import UnraidAdapter
 ADAPTERS: dict[str, type[RouterAdapter]] = {
     OPNsenseAdapter.adapter_type: OPNsenseAdapter,
     OpenWrtAdapter.adapter_type: OpenWrtAdapter,
+    PfSenseAdapter.adapter_type: PfSenseAdapter,
 }
 
 CONNECTION_ADAPTERS: dict[str, type[DeviceAdapter]] = {
     ProxmoxApiAdapter.adapter_type: ProxmoxApiAdapter,
     EasySmartSwitchAdapter.adapter_type: EasySmartSwitchAdapter,
     PiHoleAdapter.adapter_type: PiHoleAdapter,
+    AdGuardHomeAdapter.adapter_type: AdGuardHomeAdapter,
+    TechnitiumAdapter.adapter_type: TechnitiumAdapter,
     SnmpSwitchAdapter.adapter_type: SnmpSwitchAdapter,
     DockerAdapter.adapter_type: DockerAdapter,
     PortainerAdapter.adapter_type: PortainerAdapter,

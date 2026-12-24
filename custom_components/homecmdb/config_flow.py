@@ -550,6 +550,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         )
 
     async_step_router_openwrt = async_step_router_settings
+    async_step_router_pfsense = async_step_router_settings
 
     async def async_step_router_check(
         self, user_input: dict[str, Any] | None = None
@@ -707,6 +708,20 @@ class HomeCMDBOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Pi-hole login form."""
         self._connection_type = "pihole"
+        return await self.async_step_connection_settings(user_input)
+
+    async def async_step_connection_adguard(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """AdGuard Home login form."""
+        self._connection_type = "adguard"
+        return await self.async_step_connection_settings(user_input)
+
+    async def async_step_connection_technitium(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Technitium DNS Server token form."""
+        self._connection_type = "technitium"
         return await self.async_step_connection_settings(user_input)
 
     async def async_step_connection_tplink_easy_smart(

@@ -12,7 +12,7 @@ HomeCMDB is built to stay local and to read only.
 
 | Connection | When | What |
 | --- | --- | --- |
-| Your router, switches, printers, hypervisor, NAS, Docker host, Portainer, Pi-hole | Only for the sources you set up | Read-only API calls on your own network |
+| Your router, switches, printers, hypervisor, NAS, Docker host, Portainer, Pi-hole, AdGuard Home, Technitium | Only for the sources you set up | Read-only API calls on your own network |
 | Your devices' web servers | Certificate watch (on by default, can be switched off) | Opens a TLS connection to read the certificate of devices with an `https://` web address on your network (addresses on the internet that an integration gives are skipped) |
 | An item's own IP addresses | *Rediscover* button in an item's details | Tries a TCP connection on a few common ports (80, 443, 22, ...), sends nothing |
 | NVD (NIST), CISA KEV, FIRST EPSS | Only with the vulnerability module (off by default) | Product names (manufacturer, model, CPE) and CVE ids. No names, addresses or other details of your devices |
