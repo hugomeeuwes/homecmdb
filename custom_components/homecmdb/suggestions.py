@@ -92,6 +92,21 @@ SIGNATURES: tuple[Signature, ...] = (
         per_system=True,
     ),
     Signature(
+        "adguard",
+        HOW_CONNECTION,
+        _p(r"adguard(?: ?home)?"),
+        adapter="adguard",
+        integrations=("adguard",),
+        per_system=True,
+    ),
+    Signature(
+        "technitium",
+        HOW_CONNECTION,
+        _p(r"technitium"),
+        adapter="technitium",
+        per_system=True,
+    ),
+    Signature(
         "portainer",
         HOW_CONNECTION,
         _p(r"portainer"),

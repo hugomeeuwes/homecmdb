@@ -153,6 +153,9 @@ class DeviceData:
     guests: list[Guest] = field(default_factory=list)
     # Neighbours per MAC (KIND_NEIGHBORS), merged like router clients.
     clients: dict[str, NetworkClient] = field(default_factory=dict)
+    # Host name per address (KIND_NEIGHBORS): only names devices another
+    # source found at that address.
+    hostnames: dict[str, str] = field(default_factory=dict)
     serial_number: str | None = None
     # Printers (KIND_PRINTER): [{"name", "kind", "level" (%), "some_left"}].
     supplies: list[dict[str, Any]] = field(default_factory=list)

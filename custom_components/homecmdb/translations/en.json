@@ -234,6 +234,31 @@
           "url": "For example 192.168.1.2 or pi.hole"
         }
       },
+      "connection_adguard": {
+        "title": "AdGuard Home",
+        "description": "For AdGuard Home. HomeCMDB reads the DHCP leases and reservations (MAC, address, host name) when AdGuard Home is your DHCP server, and the host names it found for addresses. Without its DHCP server AdGuard Home does not share MAC addresses: it then only adds names to devices that are already known. Use the user name and password of the web interface; leave both empty if it has no login. AdGuard Home has no read-only login.\n\nWith a router connection the router decides whether a device is online; without one, a device counts as online while its lease runs.",
+        "data": {
+          "url": "Address",
+          "username": "User name",
+          "password": "Password",
+          "verify_ssl": "Check certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.2 or 192.168.1.2:3000"
+        }
+      },
+      "connection_technitium": {
+        "title": "Technitium DNS Server",
+        "description": "For Technitium DNS Server. HomeCMDB reads the DHCP leases (MAC, address, host name). This only helps when Technitium is your DHCP server.\n\nMake a separate user in Administration, Users and give it only View on DhcpServer in Administration, Permissions. Then create an API token for that user (Administration, Sessions). HomeCMDB warns when the token can also change things.\n\nWith a router connection the router decides whether a device is online; without one, a device counts as online while its lease runs.",
+        "data": {
+          "url": "Address",
+          "token": "API token",
+          "verify_ssl": "Check certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.2:5380"
+        }
+      },
       "backup_report": {
         "title": "Back-up and weekly report",
         "description": "Back-up: one zip file in /config/homecmdb/backups with everything HomeCMDB keeps (your edits, merges, manual devices and relations, ignores and exceptions, history, changes), the settings of HomeCMDB and, if you want, the uploaded manuals and invoices. The settings include passwords and API keys of your connections: keep a downloaded back-up safe. Automatic back-ups are made at night; make one by hand, download or restore in the panel (Report & back-up). The /config folder is also in Home Assistant's own backups.\n\nWeekly report: on the chosen day and hour a summary of the past week (new and gone devices, changes, problems, warranty, batteries, certificates, vulnerabilities, last back-up). Always visible in the panel and fired as event homecmdb_weekly_report with the counts (for your own automations, e.g. a phone notification); optionally also as a Home Assistant notification.",
@@ -400,6 +425,8 @@
         "proxmox": "Proxmox VE (API token, read only)",
         "tplink_easy_smart": "TP-Link Easy Smart switch (TL-SG108E, ...)",
         "pihole": "Pi-hole 6 (network table, also IPv6)",
+        "adguard": "AdGuard Home (DHCP leases, host names)",
+        "technitium": "Technitium DNS Server (DHCP leases)",
         "snmp_switch": "Managed switch via SNMP (v2c/v3)",
         "docker": "Docker host (Engine API via read-only proxy)",
         "portainer": "Portainer (all Docker environments)",

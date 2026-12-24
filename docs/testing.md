@@ -45,6 +45,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | Managed switches over SNMP | Tested against a simulated SNMP agent (all SNMP v3 security levels), not a real switch |
 | Network printers over SNMP | Supplies, page counter, status |
 | Pi-hole 6 | Network table |
+| AdGuard Home, Technitium DNS Server | DHCP leases, host names |
 | Duplicate suggestions from set-up addresses, Zigbee addresses, containers and disks | New in 0.56 |
 | File systems as items of their own | New in 0.57 |
 | VM and container status | Running or stopped, from the connections or from Home Assistant entities |

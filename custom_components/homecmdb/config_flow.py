@@ -709,6 +709,20 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         self._connection_type = "pihole"
         return await self.async_step_connection_settings(user_input)
 
+    async def async_step_connection_adguard(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """AdGuard Home login form."""
+        self._connection_type = "adguard"
+        return await self.async_step_connection_settings(user_input)
+
+    async def async_step_connection_technitium(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Technitium DNS Server token form."""
+        self._connection_type = "technitium"
+        return await self.async_step_connection_settings(user_input)
+
     async def async_step_connection_tplink_easy_smart(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
