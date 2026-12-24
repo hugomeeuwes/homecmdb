@@ -136,3 +136,15 @@ Adapters are small classes; nothing in HomeCMDB is specific to one brand outside
 | Wifi / tracker integration in HA | `TrackerSource` or `WifiSource` (`wifi.py`) | `WIFI_SOURCES` | map the integration's entities to access point, band and network |
 
 Add the texts for the settings to `translations/en.json` (complete, it is the fallback) and `translations/nl.json`, and a test with recorded API answers under `tests/`.
+
+## Home batteries
+
+HomeCMDB has no connection of its own for home batteries: it reads what their Home Assistant integration already shows. Nothing to set up, and no list of brands to keep up to date.
+
+| How the integration shows the battery | Examples | What HomeCMDB does |
+| --- | --- | --- |
+| A device of its own | HomeWizard, Marstek, Sessy, Indevolt, Zendure, Anker SOLIX, sonnen | Gives it the role *Home battery* |
+| Behind a gateway | Enphase, Tesla Powerwall | Links each battery to the gateway |
+| As values of a hybrid inverter | GoodWe, SMA, Growatt, SolaX, Fox ESS, Kostal | Makes an item for the battery, linked to the inverter |
+
+These are examples, not a promise: none has been checked with a real battery (see [Test status](testing.md)). What you see depends on the integration; many do not report capacity or battery health. If a battery is missed or something else is taken for one, please report the names, units and device classes of its entities. The class can always be changed by hand.

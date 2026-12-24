@@ -419,6 +419,11 @@ const TEXT = {
     role_micro_inverter: "Micro inverter",
     role_solar_gateway: "Solar gateway (Envoy, DTU, ECU)",
     role_battery: "Home battery",
+    role_battery_gateway: "Battery gateway or hub",
+    f_battery_soc: "State of charge",
+    f_battery_capacity: "Capacity",
+    f_battery_health: "Battery health",
+    f_battery_cycles: "Charge cycles",
     role_ev_charger: "EV charger",
     cls_client: "Phone / computer",
     cls_hypervisor: "Hypervisor",
@@ -1091,6 +1096,11 @@ const TEXT = {
     role_micro_inverter: "Micro-omvormer",
     role_solar_gateway: "Zonnepanelen-gateway (Envoy, DTU, ECU)",
     role_battery: "Thuisbatterij",
+    role_battery_gateway: "Batterijgateway of -hub",
+    f_battery_soc: "Laadniveau",
+    f_battery_capacity: "Capaciteit",
+    f_battery_health: "Batterijgezondheid",
+    f_battery_cycles: "Laadcycli",
     role_ev_charger: "Laadpaal",
     cls_client: "Telefoon / computer",
     cls_hypervisor: "Hypervisor",
@@ -3005,7 +3015,9 @@ class HomeCMDBPanel extends HTMLElement {
         const ci = this._byId.get(b.ci_id);
         const level = b.level;
         const state =
-          level != null
+          b.storage
+            ? "ok" // a home battery may be empty
+            : level != null
             ? level <= threshold / 4 ? "error" : level <= threshold ? "warn" : "ok"
             : b.low ? "warn" : b.low === false ? "ok" : "unknown";
         const text =
@@ -3448,6 +3460,8 @@ class HomeCMDBPanel extends HTMLElement {
     if (!ci.energy_role) return "";
     const info = ci.energy || {};
     const from = ci.derived_from ? this._byId.get(ci.derived_from) : null;
+    const number = (value) => Number(value).toLocaleString(this._hass?.language);
+    const unit = (value, text) => (value ? `${number(value)}${text}` : null);
     return `<h3>${esc(this._t("section_energy"))}</h3>
       <dl>
         ${field("f_energy_role", this._t(`role_${ci.energy_role}`))}
@@ -3457,6 +3471,10 @@ class HomeCMDBPanel extends HTMLElement {
         ${field("f_phases", info.phases)}
         ${field("f_p1_connection", info.p1_connection)}
         ${field("f_meter_model", info.meter_model)}
+        ${this._batteryText(ci.ci_id) ? "" : field("f_battery_soc", unit(info.battery_soc, "%"))}
+        ${field("f_battery_capacity", unit(info.battery_capacity, " kWh"))}
+        ${field("f_battery_health", unit(info.battery_health, "%"))}
+        ${field("f_battery_cycles", unit(info.battery_cycles, ""))}
         ${from ? `<dt>${esc(this._t("f_derived_from"))}</dt><dd><button class="link" data-action="ci" data-value="${esc(from.ci_id)}">${esc(from.name)}</button></dd>` : ""}
       </dl>`;
   }
