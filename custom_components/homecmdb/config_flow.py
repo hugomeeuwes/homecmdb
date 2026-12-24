@@ -550,6 +550,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
         )
 
     async_step_router_openwrt = async_step_router_settings
+    async_step_router_pfsense = async_step_router_settings
 
     async def async_step_router_check(
         self, user_input: dict[str, Any] | None = None

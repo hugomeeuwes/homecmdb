@@ -68,6 +68,19 @@
           "url": "Bijvoorbeeld http://192.168.1.1, of https://192.168.1.1 voor een versleutelde verbinding"
         }
       },
+      "router_pfsense": {
+        "title": "pfSense",
+        "description": "pfSense heeft zelf geen REST-API; HomeCMDB gebruikt het community-pakket pfSense-pkg-RESTAPI (versie 2). Het leest alleen: versie, ARP-tabel, DHCP-leases en, optioneel, de hostnaam, interfaces en gateways.\n1. Installeer het pakket op pfSense (zie de documentatie van het pakket; na een upgrade van pfSense moet het opnieuw geïnstalleerd worden).\n2. Zet bij System, REST API de optie Read Only aan als niets anders erdoor hoeft te schrijven, en voeg API key toe aan de aanmeldmethoden.\n3. Maak een aparte gebruiker bij System, User Manager, met alleen deze rechten: api-v2-system-version-get, api-v2-diagnostics-arp-table-get, api-v2-status-dhcp-server-leases-get. Optioneel: api-v2-system-hostname-get, api-v2-status-interfaces-get, api-v2-status-gateways-get. Maak een API-sleutel terwijl je als die gebruiker bent ingelogd.\n\nNa het opslaan toont HomeCMDB welke pagina's de sleutel kan lezen, en het meldt een sleutel die meer kan lezen dan nodig.",
+        "data": {
+          "url": "Adres",
+          "api_key": "API-sleutel",
+          "verify_ssl": "SSL-certificaat controleren"
+        },
+        "data_description": {
+          "url": "Bijvoorbeeld https://192.168.1.1",
+          "verify_ssl": "Laat uit bij het standaard zelfondertekende certificaat van de router."
+        }
+      },
       "schedule": {
         "title": "Scanfrequentie",
         "description": "Hoe vaak HomeCMDB zelf kijkt. Kies 'Handmatig' om alleen te scannen met de knop 'Nu scannen' in het paneel. Minder vaak betekent minder belasting van de Raspberry Pi; wijzigingen in Home Assistant zelf (nieuwe of hernoemde apparaten) worden altijd direct verwerkt.",
@@ -387,7 +400,8 @@
       "options": {
         "none": "Geen router",
         "opnsense": "OPNsense",
-        "openwrt": "OpenWrt"
+        "openwrt": "OpenWrt",
+        "pfsense": "pfSense"
       }
     },
     "interval": {

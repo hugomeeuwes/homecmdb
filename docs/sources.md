@@ -12,6 +12,7 @@ HomeCMDB works without a router adapter. Configure one under the integration's o
 | --- | --- |
 | OPNsense | REST API with key and secret. Make a separate user (System → Access → Users, scrambled password, no login shell) with only these privileges: *Lobby: Dashboard*, *Diagnostics: ARP Table* and the leases page of your DHCP server (*Status: DHCP leases*, from 26.1 *Services: ISC DHCPv4: Leases*; *Services: DHCP: Kea(v4)*; or *Services: Dnsmasq DNS/DHCP: Settings*). Then create an API key for that user. Optional, for the internet connection: *Status: Interfaces* (WAN address and link) and *System: Gateways* (gateway online, delay, packet loss; this page can also edit gateways, HomeCMDB only reads its status). Optional, for better host names: *Services: Unbound DNS: Edit Host and Domain Override* (Unbound host overrides) or *Services: Dnsmasq DNS/DHCP: Settings* (dnsmasq hosts); a name you entered there beats the name a device gave DHCP. OPNsense has no read-only variant of these pages; HomeCMDB only reads them. A root key works, but HomeCMDB will advise against it. |
 | OpenWrt | ubus over HTTP, the API LuCI uses (needs `rpcd-mod-luci` and `rpcd-mod-file`, included with LuCI). Reads hosts, DHCPv4/v6 leases, static leases, the ARP table and the wifi clients of the router's own radios. Root works, but a read-only user is better (see below); rights to change settings are reported. |
+| pfSense | The community package [pfSense-pkg-RESTAPI](https://pfrest.org/) (version 2), because pfSense has no REST API of its own. Make a separate user with only the privileges `api-v2-system-version-get`, `api-v2-diagnostics-arp-table-get`, `api-v2-status-dhcp-server-leases-get`, and create an API key as that user. Optional, for the host name and the internet connection: `api-v2-system-hostname-get`, `api-v2-status-interfaces-get`, `api-v2-status-gateways-get`. If nothing else writes through the package, also turn on its *Read Only* option. Reads ISC and Kea leases. |
 
 ### OpenWrt read-only user
 
@@ -109,6 +110,7 @@ A brand that names the access point can be added: subclass `TrackerSource` (or `
 | --- | --- | --- |
 | OPNsense | API key of a separate user with only the dashboard, ARP table and DHCP leases pages | Yes: a privilege test when saving, and a daily check that reports a key with more rights than needed |
 | OpenWrt | rpcd login with a read-only ACL (system board, luci-rpc leases and host hints, /proc/net/arp, iwinfo, uci get dhcp) | Yes: a privilege test per call when saving, and a daily check that reports rights to change settings, run commands or reboot |
+| pfSense | API key of a separate user with only the read privileges for version, ARP table and DHCP leases | Yes: a test per page when saving, and a daily check that reports a key that can also read firewall rules or users |
 | Proxmox VE | User and token with role *PVEAuditor* on `/` (`.Audit` rights only) | Yes: reports a token that can do more than read, and explains empty results caused by privilege separation |
 | TP-Link Easy Smart | Admin login (no read-only user exists) | Logs out after each read; backs off after a refused login |
 | Pi-hole 6 | App password | Logs out after each read |
@@ -129,7 +131,7 @@ Passwords, tokens and API keys are stored in the HomeCMDB config entry (like any
 
 ## Suggestions
 
-HomeCMDB suggests where a source would help: devices that look like a Proxmox host, an Easy Smart switch, OPNsense, OpenWrt, Pi-hole, AdGuard Home, Technitium, openmediavault, a Synology or a TrueNAS, devices a Home Assistant integration supports but that are not set up (Home Assistant's own discovery and DHCP matchers), and systems such as UniFi, FRITZ!Box or printers that Home Assistant does not know yet. Suggestions are not counted as problems and can be ignored.
+HomeCMDB suggests where a source would help: devices that look like a Proxmox host, an Easy Smart switch, OPNsense, pfSense, OpenWrt, Pi-hole, AdGuard Home, Technitium, openmediavault, a Synology or a TrueNAS, devices a Home Assistant integration supports but that are not set up (Home Assistant's own discovery and DHCP matchers), and systems such as UniFi, FRITZ!Box or printers that Home Assistant does not know yet. Suggestions are not counted as problems and can be ignored.
 
 ## Adding an adapter
 
