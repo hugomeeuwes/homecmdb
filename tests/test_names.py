@@ -4,6 +4,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.homecmdb.adapters import (
+    NetworkClient,
+    NetworkSnapshot,
+    RouterInfo,
+)
 from custom_components.homecmdb.const import DOMAIN
 from custom_components.homecmdb.models import ConfigurationItem, Interface, Member
 from custom_components.homecmdb.names import disk_name, improve_names, short_vendor
@@ -196,3 +201,118 @@ async def test_in_the_inventory(hass: HomeAssistant) -> None:
     dev_reg.async_update_device(device.id, name_by_user="Box (server.example)")
     inv.async_rebuild()
     assert (ci().name, ci().original_name) == ("Box (server.example)", None)
+
+
+def test_hubs_of_other_brands() -> None:
+    """What the integrations of common hubs pass on.
+
+    Taken from the Home Assistant integrations hue, tradfri, tado, bosch_shc
+    and homekit_controller (which copies what the hub says).
+    """
+    hubs = {
+        # (name, make, model): shown name
+        ("Our place", "Signify", "Hue Bridge"): "Hue Bridge (Our place)",
+        ("Home", "IKEA of Sweden", "DIRIGERA Hub for smart products"): (
+            "DIRIGERA Hub for smart products (Home)"
+        ),
+        ("Gateway", "IKEA of Sweden", "E1526"): "IKEA Gateway",
+        ("Our place", "Acme", "X100"): "Acme X100 (Our place)",
+        ("192.0.2.9", "Bosch", "SmartHomeController"): "Bosch SmartHomeController",
+        ("Aqara Hub M2-55AA", "Aqara", "HM2-G01"): "Aqara Hub M2-55AA",
+        ("Homey Pro", "Athom", None): "Homey Pro",
+    }
+    cis = [
+        _ci(str(i), name, manufacturer=make, model=model, integrations=[str(i)])
+        for i, (name, make, model) in enumerate(hubs)
+    ]
+    improve_names({c.ci_id: c for c in cis}, (), "Our place")
+    assert [c.name for c in cis] == list(hubs.values())
+
+    # A weather forecast for the home, and a lamp named after its room.
+    service = _ci("s", "Our place", model="Forecast")
+    service.ci_class = "service"
+    lamp = _ci("l", "Kitchen", manufacturer="Signify", model="Hue filament bulb")
+    improve_names({"s": service, "l": lamp}, ("Kitchen",), "Our place")
+    assert (service.name, lamp.name) == ("Our place", "Kitchen")
+
+
+def test_serial_numbers_as_names() -> None:
+    """Tado names devices by serial number; suggestions stay apart."""
+    cis = [
+        _ci(f"ci_{n}", n, manufacturer="Tado", model=m, integrations=["tado"])
+        for n, m in (
+            ("IB0123456789", "IB01"),
+            ("VA0211112222", "VA02"),
+            ("VA0211113333", "VA02"),
+        )
+    ]
+    _improve(*cis)
+    assert [c.name_suggestion for c in cis] == [
+        "Tado IB01",
+        "Tado VA02 2222",
+        "Tado VA02 3333",
+    ]
+
+
+async def test_phone_on_two_networks(hass: HomeAssistant) -> None:
+    """The app names the phone in its model; wifi knows it by its host name.
+
+    On each wifi network the phone has another MAC address.
+    """
+    dev_reg = dr.async_get(hass)
+    devices = []
+    for domain, model in (("mobile_app", "AB-C123D"), ("tags", "Phone of Sam")):
+        source = MockConfigEntry(domain=domain)
+        source.add_to_hass(hass)
+        devices.append(
+            dev_reg.async_get_or_create(
+                config_entry_id=source.entry_id,
+                identifiers={(domain, "1")},
+                name="AB-C123D",
+                model=model,
+            )
+        )
+    for n in (1, 2):  # a name that is no proof
+        source = MockConfigEntry(domain=f"other{n}")
+        source.add_to_hass(hass)
+        dev_reg.async_get_or_create(
+            config_entry_id=source.entry_id,
+            identifiers={("other", str(n))},
+            name="iPhone",
+        )
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    inv = entry.runtime_data
+
+    def of(device: dr.DeviceEntry) -> ConfigurationItem:
+        return next(c for c in inv.cis.values() if device.id in c.ha_device_ids)
+
+    phone = inv.async_merge([of(d).ci_id for d in devices])
+    assert inv.cis[phone].name == "Phone of Sam"
+    clients = {
+        "24:11:22:00:00:01": "phone-of-sam",
+        "52:11:22:00:00:02": "Phone-of-Sam",
+        "24:11:22:00:00:03": "iphone",
+    }
+    inv.async_set_network(
+        NetworkSnapshot(
+            router=RouterInfo(name="fw"),
+            clients={
+                mac: NetworkClient(mac=mac, ips=[], hostname=host, online=True)
+                for mac, host in clients.items()
+            },
+        )
+    )
+    found = [s for s in inv.suggestions if s.ci_a == phone]
+    assert sorted(inv.cis[s.ci_b].name for s in found) == [
+        "Phone-of-Sam",
+        "phone-of-sam",
+    ]
+    assert {s.reason for s in found} == {"same_name"}
+    inv.async_merge([phone, found[0].ci_b])
+    assert inv.cis[phone].name == "Phone of Sam"
+    assert [s.ci_b for s in inv.suggestions if s.ci_a == phone] == [found[1].ci_b]
+    inv.async_dismiss(phone, found[1].ci_b)
+    assert not [s for s in inv.suggestions if phone in (s.ci_a, s.ci_b)]

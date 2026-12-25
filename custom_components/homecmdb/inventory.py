@@ -100,6 +100,7 @@ from .duplicates import (
     configured_hosts,
     connection_suggestions,
     container_kind,
+    name_suggestions,
     same_vm_pairs,
 )
 from .energy import (
@@ -972,7 +973,10 @@ class InventoryManager(ConnectionMergeMixin):
             self.outdated.async_apply(self.cis)
         self._ha_last_seen()
         self._mark_stale(now)
-        improve_names(self.cis, self._place_names())
+        improve_names(
+            self.cis, self._place_names(), self.hass.config.location_name
+        )
+        self.suggestions += self._new_suggestions(name_suggestions(self.cis))
         for ci in self.cis.values():
             ci.removable = self._is_removable(ci)
         self.services = map_services(self.cis, self.relationships)
@@ -985,9 +989,8 @@ class InventoryManager(ConnectionMergeMixin):
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 
     def _place_names(self) -> set[str]:
-        """Names of the home, its areas and floors: a place, not a device."""
+        """Names of the areas and floors: a place, not a device."""
         return {
-            self.hass.config.location_name,
             *(a.name for a in ar.async_get(self.hass).async_list_areas()),
             *(f.name for f in fr.async_get(self.hass).async_list_floors()),
         }
@@ -2070,14 +2073,30 @@ class InventoryManager(ConnectionMergeMixin):
 
         made = {ci_id for ci_id in self.cis if self._from_connection(ci_id)}
         skip = {self._ha_machine} if self._ha_machine else set()
+        # The best evidence first.
+        self.suggestions = [
+            *self._new_suggestions(
+                (
+                    *self._same_vm,
+                    *address_suggestions(self.cis, self.relationships, hosts, skip),
+                    *connection_suggestions(
+                        self.cis, self.relationships, made, identity
+                    ),
+                    *(
+                        current(self.together.suggestions, self.cis)
+                        if self.together
+                        else ()
+                    ),
+                )
+            ),
+            *self.suggestions,
+        ]
+
+    def _new_suggestions(self, found: Iterable[Suggestion]) -> list[Suggestion]:
+        """Those not suggested yet, and not turned down by the user."""
         known = {frozenset((s.ci_a, s.ci_b)) for s in self.suggestions}
         more: list[Suggestion] = []
-        for sug in (
-            *self._same_vm,
-            *address_suggestions(self.cis, self.relationships, hosts, skip),
-            *connection_suggestions(self.cis, self.relationships, made, identity),
-            *(current(self.together.suggestions, self.cis) if self.together else ()),
-        ):
+        for sug in found:
             key = frozenset((sug.ci_a, sug.ci_b))
             if key in known or any(
                 pair(a, b) in self._splits
@@ -2087,8 +2106,7 @@ class InventoryManager(ConnectionMergeMixin):
                 continue
             known.add(key)
             more.append(sug)
-        # The best evidence first.
-        self.suggestions = more + self.suggestions
+        return more
 
     def _new_record(self, now: str, **data: Any) -> str:
         ci_id = f"ci_{uuid.uuid4().hex[:12]}"

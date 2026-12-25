@@ -27,7 +27,14 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 
-from .const import SOURCE_CONNECTION, SOURCE_MANUAL, SOURCE_ROUTER
+from .const import (
+    CLASS_APPLICATION,
+    CLASS_BUSINESS_SERVICE,
+    CLASS_SERVICE,
+    SOURCE_CONNECTION,
+    SOURCE_MANUAL,
+    SOURCE_ROUTER,
+)
 from .models import ConfigurationItem
 
 CLEAR = 0  # a real name, as far as can be told
@@ -45,6 +52,13 @@ _MAC = re.compile(r"[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{12}", re.IGNORECA
 _HEX_TAIL = re.compile(r"[^\W\d_][\w ]*?[-_]([0-9a-f]{4,12})", re.IGNORECASE)
 # "AB-C1234", "P123456/789": capitals and digits, without spaces.
 _PRODUCT_CODE = re.compile(r"(?=.*\d)(?=.*[A-Z])[A-Z0-9][A-Z0-9/_.+-]{3,}")
+# A word for the kind of device only: "Gateway", "Hub".
+_KIND_ONLY = re.compile(
+    r"(?:smart ?home )?(?:gateway|hub|bridge|controller|router|repeater|base station)",
+    re.IGNORECASE,
+)
+# What people call the home itself, besides its name in Home Assistant.
+_HOME = {"home", "my home", "thuis", "mijn huis", "zuhause", "maison", "casa"}
 _FQDN = re.compile(r"(?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]+", re.IGNORECASE)
 _VAGUE_MODEL = re.compile(r"generic|unsupported|unknown|standard|@", re.IGNORECASE)
 # Legal forms and trade words at the end of a MAC vendor's name.
@@ -183,41 +197,59 @@ def _vendor_name(ci: ConfigurationItem, mac: str) -> str:
     return f"{short_vendor(ci.manufacturer or '')} {mac[-8:]}"
 
 
-def _best(ci: ConfigurationItem, places: set[str]) -> str:
-    """The clearest name that the sources of this item know."""
+def _is_service(ci: ConfigurationItem) -> bool:
+    return ci.ci_class in (CLASS_SERVICE, CLASS_BUSINESS_SERVICE, CLASS_APPLICATION)
+
+
+def _best(
+    ci: ConfigurationItem, places: set[str], homes: set[str], single: bool
+) -> str:
+    """The clearest name that the sources of this item know.
+
+    ``places`` are names of areas and floors, ``homes`` of the whole home;
+    ``single``: no other item has this make and model.
+    """
     name = ci.name
     macs = _macs(ci)
     if macs and name.casefold() == f"{ci.manufacturer} {macs[0]}".casefold():
         return _vendor_name(ci, macs[0])
     rating = rate(ci, name)
+    product = product_name(None if _describes(ci.model) else ci.manufacturer, ci.model)
     if rating == CLEAR:
-        return name
-    # Home Assistant devices first: those names were made for people.
-    members = sorted(ci.members, key=lambda m: m.ha_device_id is None)
-    other = min(
-        filter(None, [*(m.name for m in members), (ci.hostname or "").rstrip(".")]),
-        key=lambda n: rate(ci, n),  # the first of equals
-        default=name,
-    )
-    if rate(ci, other) < rating:
-        name, rating = other, rate(ci, other)
-        if name.casefold() in places and (
-            product := product_name(None, ci.model)
-        ):  # "Home" says where it is, not what it is
+        if _is_service(ci):
+            return name
+        # A hub is often called after the home: where it is, not what it is.
+        if name.casefold() in homes and product:
             return f"{product} ({name})"
-    if rating == CLEAR:
+        if _KIND_ONLY.fullmatch(name) and ci.manufacturer:
+            brand = re.sub(r" of \w+$", "", short_vendor(ci.manufacturer))
+            return f"{brand} {name}"
         return name
-    # Several sources, one of which put the name in the model field.
-    if ci.members and _digits(name) in {_digits(m.model or "") for m in ci.members}:
-        for member in members:
-            if _describes(member.model):
-                return member.model or name
+    members = [m for m in ci.members if m.ha_device_id]
+    # The names in Home Assistant were made for people, host names were not.
+    network = [m.name for m in ci.members if not m.ha_device_id]
+    network.append((ci.hostname or "").rstrip("."))
+    for names in ([m.name for m in members], network):
+        other = min(filter(None, names), key=lambda n: rate(ci, n), default=name)
+        if rate(ci, other) < rating:
+            name, rating = other, rate(ci, other)
+            if name.casefold() in places | homes and product:
+                return f"{product} ({name})"
+        if rating == CLEAR:
+            return name
+        # Several sources, one of which put the name in the model field.
+        if _digits(name) in {_digits(m.model or "") for m in members}:
+            for member in members:
+                if _describes(member.model):
+                    return member.model or name
     tail = _HEX_TAIL.fullmatch(name)
     if tail and _own_mac_tail(ci, tail[1], 6) and _describes(ci.model):
         return f"{ci.model} {_digits(tail[1])[-6:].upper()}"
     from_router = ci.sources.get("name") == SOURCE_ROUTER
     if rating == MEANINGLESS and from_router and ci.manufacturer and macs:
         return _vendor_name(ci, macs[0])
+    if rating == MEANINGLESS and single and not from_router:
+        return product_name(ci.manufacturer, ci.model) or name
     return name
 
 
@@ -243,10 +275,14 @@ def _related(a: ConfigurationItem, b: ConfigurationItem) -> bool:
 
 
 def improve_names(
-    cis: dict[str, ConfigurationItem], places: Iterable[str] = ()
+    cis: dict[str, ConfigurationItem],
+    places: Iterable[str] = (),
+    home: str | None = None,
 ) -> None:
     """Give items a clearer name, or suggest one (see the module text)."""
     known_places = {p.casefold() for p in places if p}
+    homes = _HOME | ({home.casefold()} if home else set())
+    products = Counter((ci.manufacturer, ci.model) for ci in cis.values())
     old = {ci_id: ci.name for ci_id, ci in cis.items()}
     free = [ci for ci in cis.values() if not _locked(ci)]
 
@@ -265,7 +301,8 @@ def improve_names(
                 ci.name = ci.model or ci.name
 
     for ci in free:
-        ci.name = _best(ci, known_places).rstrip(".") or ci.name
+        single = products[ci.manufacturer, ci.model] == 1
+        ci.name = _best(ci, known_places, homes, single).rstrip(".") or ci.name
 
     # Drop identifiers that only repeat a field, unless they tell apart.
     base = {ci_id: _without_id(ci, ci.name) for ci_id, ci in cis.items()}
@@ -291,11 +328,18 @@ def improve_names(
                 break
 
     taken = Counter(ci.name.casefold() for ci in cis.values())
+    better = {i: _suggest(ci) for i, ci in cis.items()}
+    wanted = Counter(name.casefold() for name in better.values() if name)
     for ci in cis.values():
         if ci.name != old[ci.ci_id]:
             ci.original_name = ci.original_name or old[ci.ci_id]
         ci.name_suggestion = None
         if not (_locked(ci) or ci.stale or ci.disabled):
-            name = _suggest(ci)
+            name = better[ci.ci_id]
+            if name and taken[name.casefold()]:
+                name = None
+            code = rate(ci, ci.name) != CLEAR
+            if name and code and wanted[name.casefold()] > 1:  # keep them apart
+                name = f"{name} {_digits(ci.name)[-4:].upper()}"
             if name and not taken[name.casefold()]:
                 ci.name_suggestion = name
