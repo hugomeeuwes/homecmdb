@@ -40,20 +40,20 @@ def _mock_adguard(mock: AiohttpClientMocker, *, dhcp: bool) -> None:
             "enabled": dhcp,
             "leases": [
                 {
-                    "mac": "AA:BB:CC:00:00:01",
+                    "mac": "A8:BB:CC:00:00:01",
                     "ip": "192.168.1.50",
                     "hostname": "esp-keuken",
                     "expires": future,
                 },
                 {
-                    "mac": "aa:bb:cc:00:00:02",
+                    "mac": "a8:bb:cc:00:00:02",
                     "ip": "192.168.1.51",
                     "hostname": "",
                     "expires": past,
                 },
             ],
             "static_leases": [
-                {"mac": "aa:bb:cc:00:00:03", "ip": "192.168.1.60", "hostname": "nas"}
+                {"mac": "a8:bb:cc:00:00:03", "ip": "192.168.1.60", "hostname": "nas"}
             ],
         },
     )
@@ -106,7 +106,7 @@ async def test_adguard_without_dhcp(
     src.add_to_hass(hass)
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=src.entry_id,
-        connections={(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:00:00:09")},
+        connections={(dr.CONNECTION_NETWORK_MAC, "a8:bb:cc:00:00:09")},
         name="Bridge",
     )
     _mock_adguard(aioclient_mock, dhcp=False)

@@ -10,9 +10,9 @@ from custom_components.homecmdb.wifi import read_wifi
 
 MAIN_MAC = "50:91:e3:00:00:01"
 SAT_MAC = "50:91:e3:00:00:02"
-PHONE_MAC = "aa:aa:aa:00:00:10"
-GUEST_MAC = "aa:aa:aa:00:00:11"
-TV_MAC = "aa:aa:aa:00:00:12"
+PHONE_MAC = "a8:aa:aa:00:00:10"
+GUEST_MAC = "a8:aa:aa:00:00:11"
+TV_MAC = "a8:aa:aa:00:00:12"
 
 
 def _setup_deco(hass: HomeAssistant) -> dict[str, str]:

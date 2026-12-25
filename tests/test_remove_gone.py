@@ -12,7 +12,7 @@ from custom_components.homecmdb.adapters import (
 )
 from custom_components.homecmdb.const import DOMAIN
 
-MAC = "aa:aa:aa:00:00:01"
+MAC = "a8:aa:aa:00:00:01"
 
 
 async def _setup(hass: HomeAssistant):
