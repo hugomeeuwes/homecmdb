@@ -39,6 +39,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 
 | Area | Notes |
 | --- | --- |
+| Clearer names (0.75) | Rules replayed on a read-only copy of a real inventory; the version itself has not run in a real installation |
 | pfSense router adapter | Through the REST API package; built from its published API description, not tried on a real pfSense |
 | OpenWrt router adapter | Including the read-only ACL in [Sources](sources.md#openwrt-read-only-user) |
 | OPNsense extras | Unbound/dnsmasq host overrides, IPv6 neighbours (NDP), WAN/internet status, firmware updates |

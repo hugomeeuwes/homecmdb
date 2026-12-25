@@ -79,7 +79,7 @@ const RULES = [
 
 // What the device says about itself first; its integration only if that
 // tells nothing (a "Hue motion sensor" is a sensor, not a lamp).
-const ownText = (ci) => ` ${[ci.name, ci.model, ci.manufacturer].filter(Boolean).join(" ").toLowerCase()} `;
+const ownText = (ci) => ` ${[ci.name, ci.original_name, ci.model, ci.manufacturer].filter(Boolean).join(" ").toLowerCase()} `;
 const sourceText = (ci) => ` ${[...(ci.integrations || []), ci.transport].filter(Boolean).join(" ").toLowerCase()} `;
 
 const escape = (w) => w.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

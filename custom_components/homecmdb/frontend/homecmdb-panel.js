@@ -465,6 +465,13 @@ const TEXT = {
     merge_with: "Merge with another item",
     merge: "Merge",
     dismiss: "Not the same",
+    name_suggestions: "Better names ({count})",
+    name_suggestions_hint: "These names say little. HomeCMDB is not sure about the better name, so you choose.",
+    name_use: "Use this name",
+    name_keep: "Keep current name",
+    name_better: "Better name?",
+    name_original: "Original name",
+    name_restore: "Use original name",
     suggestions: "{count} possible duplicates",
     suggestions_hint: "These items look like the same device. Merge them, or mark them as different.",
     action_failed: "Action failed: {error}",
@@ -1157,6 +1164,13 @@ const TEXT = {
     merge_with: "Samenvoegen met ander item",
     merge: "Samenvoegen",
     dismiss: "Niet hetzelfde",
+    name_suggestions: "Betere namen ({count})",
+    name_suggestions_hint: "Deze namen zeggen weinig. HomeCMDB is niet zeker van de betere naam, dus jij kiest.",
+    name_use: "Deze naam gebruiken",
+    name_keep: "Huidige naam houden",
+    name_better: "Betere naam?",
+    name_original: "Oorspronkelijke naam",
+    name_restore: "Oorspronkelijke naam gebruiken",
     suggestions: "{count} mogelijke duplicaten",
     suggestions_hint: "Deze items lijken hetzelfde apparaat. Voeg ze samen, of markeer ze als verschillend.",
     action_failed: "Actie mislukt: {error}",
@@ -1782,6 +1796,7 @@ class HomeCMDBPanel extends HTMLElement {
     this._renderTable();
     this._renderProblems();
     this._renderSuggestions();
+    this._renderNames();
     this._renderDetail();
   }
 
@@ -2426,6 +2441,39 @@ class HomeCMDBPanel extends HTMLElement {
     </details>`;
   }
 
+  /** Buttons to accept or turn down a name; either way it becomes the user's own. */
+  _nameButtons(ci) {
+    const button = (name, key, style) =>
+      `<button class="action${style}" data-action="set-name" data-ci="${esc(ci.ci_id)}" data-value="${esc(name)}">${esc(this._t(key))}</button>`;
+    return `<div class="buttons">${button(ci.name_suggestion, "name_use", "")}
+      ${button(ci.name, "name_keep", " secondary")}</div>`;
+  }
+
+  _setName(ciId, name) {
+    return this._action({ type: "homecmdb/set_overrides", ci_id: ciId, values: { name } });
+  }
+
+  _renderNames() {
+    const box = this.shadowRoot.getElementById("names");
+    if (!box) return;
+    const items = this._cis.filter((ci) => ci.name_suggestion);
+    box.hidden = !items.length;
+    if (!items.length) return;
+    const open = box.querySelector("details")?.open ? "open" : "";
+    box.innerHTML = `<details ${open}>
+      <summary>${esc(this._t("name_suggestions", { count: items.length }))}</summary>
+      <p class="sub">${esc(this._t("name_suggestions_hint"))}</p>
+      <ul class="suggestions">${items
+        .map(
+          (ci) => `<li>
+            <div><button class="link" data-action="ci" data-value="${esc(ci.ci_id)}">${esc(ci.name)}</button> → <strong>${esc(ci.name_suggestion)}</strong></div>
+            ${this._nameButtons(ci)}
+          </li>`,
+        )
+        .join("")}</ul>
+    </details>`;
+  }
+
   _subscribe() {
     this._listenForReturn();
     // Refetch (debounced) whenever the backend reports a change.
@@ -2459,6 +2507,7 @@ class HomeCMDBPanel extends HTMLElement {
       if (words.length) {
         const hay = [
           ci.name,
+          ci.original_name,
           ci.manufacturer,
           ci.model,
           ci.area,
@@ -2596,6 +2645,7 @@ class HomeCMDBPanel extends HTMLElement {
       </form>
       <div class="suggestion-box problem-box" id="problems" hidden></div>
       <div class="suggestion-box" id="suggestions" hidden></div>
+      <div class="suggestion-box" id="names" hidden></div>
       <div class="map-wrap" id="map-wrap" hidden>
         <div class="map-tools">
           <div class="filters" id="map-options">
@@ -2736,6 +2786,7 @@ class HomeCMDBPanel extends HTMLElement {
       });
     });
     root.getElementById("suggestions").addEventListener("toggle", () => this._fitHeight(), true);
+    root.getElementById("names").addEventListener("toggle", () => this._fitHeight(), true);
     root.getElementById("problems").addEventListener("toggle", () => this._fitHeight(), true);
     window.addEventListener("resize", () => {
       this._fitHeight();
@@ -2817,6 +2868,13 @@ class HomeCMDBPanel extends HTMLElement {
         this._action({ type: "homecmdb/dismiss_suggestion", ci_a: a, ci_b: b });
       }
     });
+    root.getElementById("names").addEventListener("click", (ev) => {
+      const target = ev.target.closest("[data-action]");
+      if (!target) return;
+      const { action, value, ci } = target.dataset;
+      if (action === "ci") this._select(value);
+      else if (action === "set-name") this._setName(ci, value);
+    });
     root.getElementById("detail").addEventListener("click", (ev) => {
       const target = ev.target.closest("[data-action]");
       if (!target) return;
@@ -2824,6 +2882,7 @@ class HomeCMDBPanel extends HTMLElement {
       const { action, value } = target.dataset;
       if (action === "close") this._select(null);
       else if (action === "rediscover") this._rediscover(this._selected);
+      else if (action === "set-name") this._setName(target.dataset.ci, value);
       else if (action === "edit") {
         this._editing = this._selected;
         this._renderDetail();
@@ -4610,6 +4669,8 @@ class HomeCMDBPanel extends HTMLElement {
       <h3>${esc(this._t("section_general"))}${this._editing === ci.ci_id ? "" : ` <button class="link" data-action="edit">${esc(this._t("edit"))}</button>`}</h3>
       ${this._editing === ci.ci_id ? this._editForm(ci) : ""}
       <dl ${this._editing === ci.ci_id ? "hidden" : ""}>
+        ${ci.name_suggestion ? `<dt>${esc(this._t("name_better"))}</dt><dd>${esc(ci.name_suggestion)}${this._nameButtons(ci)}</dd>` : ""}
+        ${ci.original_name ? `<dt>${esc(this._t("name_original"))}</dt><dd>${esc(ci.original_name)} <button class="link" data-action="set-name" data-ci="${esc(ci.ci_id)}" data-value="${esc(ci.original_name)}">${esc(this._t("name_restore"))}</button></dd>` : ""}
         ${field("f_manufacturer", ci.manufacturer, "manufacturer")}
         ${field("f_model", ci.model, "model")}
         ${field("f_firmware", ci.firmware, "firmware")}

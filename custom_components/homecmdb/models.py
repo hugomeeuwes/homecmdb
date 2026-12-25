@@ -168,6 +168,11 @@ class ConfigurationItem:
     sources: dict[str, str] = field(default_factory=dict)
     # Source devices when several HA devices were merged into this CI.
     members: list[Member] = field(default_factory=list)
+    # Clearer names (see names.py): what the source called it before HomeCMDB
+    # chose a better name, and a better name that is only a guess.
+    original_name: str | None = None
+    name_suggestion: str | None = None
+    name_by_user: bool = False  # renamed by the user in Home Assistant
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable representation."""
