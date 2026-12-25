@@ -74,6 +74,7 @@ from .const import (
     CLASS_HYPERVISOR,
     CLASS_NETWORK_DEVICE,
     CLASS_UNKNOWN,
+    CLASS_VEHICLE,
     CONF_BATTERY_THRESHOLD,
     CONF_CERT_DAYS,
     CONF_CHECK_INTERVAL,
@@ -184,8 +185,8 @@ SCOPE_VERSION = "version"  # until a newer version is offered (updates only)
 # long before it is a problem; the router keeps an ARP entry of a device that
 # left for up to 20 minutes (FreeBSD/OPNsense default), so a shorter overlap
 # is not an IP conflict.
-#: Phones and laptops come and go; offline is normal for them.
-OFFLINE_SKIP_CLASSES = frozenset({CLASS_CLIENT, CLASS_UNKNOWN})
+#: Phones, laptops and cars come and go; offline is normal for them.
+OFFLINE_SKIP_CLASSES = frozenset({CLASS_CLIENT, CLASS_UNKNOWN, CLASS_VEHICLE})
 #: Learned outages: only these count, and the grace is this factor longer.
 LEARN_MIN = timedelta(minutes=5)
 #: A network-only item must exist this long before it is "new": right after

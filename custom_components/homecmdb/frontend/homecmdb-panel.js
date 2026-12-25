@@ -399,6 +399,7 @@ const TEXT = {
     cls_iot_device: "Smart-home device",
     cls_media_device: "Media device",
     cls_energy_device: "Energy device",
+    cls_vehicle: "Vehicle",
     rel_reads: "reads",
     legend_reads: "reads (meter)",
     tr_p1: "P1 port",
@@ -1099,6 +1100,7 @@ const TEXT = {
     cls_iot_device: "Slim apparaat",
     cls_media_device: "Media-apparaat",
     cls_energy_device: "Energie-apparaat",
+    cls_vehicle: "Voertuig",
     rel_reads: "leest uit",
     legend_reads: "leest uit (meter)",
     tr_p1: "P1-poort",
@@ -1500,7 +1502,7 @@ const REL_TYPES = ["runs_on", "part_of", "passthrough_to", "connected_to", "depe
 // Relations that make sense by hand: class of the item -> relation type ->
 // classes of the other item. The first type is the default. Only advice: the
 // form can show the rest too, and a class without an entry gets everything.
-const DEVICES = ["hardware", "network_device", "iot_device", "media_device", "energy_device", "client"];
+const DEVICES = ["hardware", "network_device", "iot_device", "media_device", "energy_device", "vehicle", "client"];
 const HOSTS = ["virtual_machine", "container", "hypervisor", "operating_system", "hardware", "network_device", "media_device", "client"];
 const SOFTWARE = ["application", "service", "container"];
 const DEVICE_RELS = {
@@ -1534,6 +1536,7 @@ const ADVISED_RELS = {
   iot_device: DEVICE_RELS,
   media_device: DEVICE_RELS,
   energy_device: DEVICE_RELS,
+  vehicle: { connected_to: ["network_device", "energy_device"], part_of: DEVICES },
   client: DEVICE_RELS,
 };
 
@@ -1544,6 +1547,7 @@ const CLASSES = [
   "iot_device",
   "media_device",
   "energy_device",
+  "vehicle",
   "client",
   "hypervisor",
   "virtual_machine",

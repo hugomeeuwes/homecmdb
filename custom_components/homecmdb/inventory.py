@@ -51,8 +51,10 @@ from .const import (
     CLASS_IOT_DEVICE,
     CLASS_MEDIA_DEVICE,
     CLASS_NETWORK_DEVICE,
+    CLASS_OPERATING_SYSTEM,
     CLASS_SERVICE,
     CLASS_UNKNOWN,
+    CLASS_VEHICLE,
     CLASS_VIRTUAL_MACHINE,
     CONF_CHANGE_DAYS,
     CONF_DISCOVERY_INTERVAL,
@@ -170,6 +172,7 @@ from .run_state import read_run_states
 from .services import derive_status, map_services
 from .together import TogetherChecker, current
 from .ups import read_ups
+from .vehicles import is_vehicle
 from .vm_fold import absorb, fold_virtual_machines, retarget
 from .wifi import WifiSnapshot, read_wifi, wifi_sources
 
@@ -191,6 +194,18 @@ def _ip_sort_key(ip: str) -> tuple[int, int]:
 
 SIGNAL_INVENTORY_UPDATED = f"{DOMAIN}_inventory_updated"
 
+#: Classes that a vehicle integration's device can have for another reason:
+#: the integration itself as a service, or software.
+_SOFTWARE_CLASSES = frozenset(
+    {
+        CLASS_APPLICATION,
+        CLASS_CONTAINER,
+        CLASS_HYPERVISOR,
+        CLASS_OPERATING_SYSTEM,
+        CLASS_SERVICE,
+        CLASS_VIRTUAL_MACHINE,
+    }
+)
 #: What these report about a battery is never a home battery.
 NO_BATTERY_CLASSES = frozenset(
     {
@@ -199,6 +214,7 @@ NO_BATTERY_CLASSES = frozenset(
         CLASS_HYPERVISOR,
         CLASS_MEDIA_DEVICE,
         CLASS_NETWORK_DEVICE,
+        CLASS_VEHICLE,
         CLASS_VIRTUAL_MACHINE,
     }
 )
@@ -1256,6 +1272,16 @@ class InventoryManager(ConnectionMergeMixin):
             name=values["name"],
             manufacturer=values["manufacturer"],
         )
+        if ci_class not in _SOFTWARE_CLASSES and is_vehicle(
+            class_domains,
+            self._categories(class_domains),
+            identifiers,
+            entity_domains,
+            serial=values["serial_number"],
+            name=values["name"],
+            model=values["model"],
+        ):
+            ci_class, class_reason = CLASS_VEHICLE, None
         values["ci_class"] = ci_class
         sources = {key: SOURCE_HA for key, val in values.items() if val}
         if class_reason:
@@ -1736,6 +1762,18 @@ class InventoryManager(ConnectionMergeMixin):
                 self.relationships.append(
                     Relationship(from_ci, to_ci, rel_type, SOURCE_MANUAL)
                 )
+
+    def _categories(self, domains: Iterable[str]) -> dict[str, list[str]]:
+        """What kind of integration each one says it is, in its manifest."""
+        result: dict[str, list[str]] = {}
+        for domain in domains:
+            try:
+                integration = async_get_loaded_integration(self.hass, domain)
+            except Exception:  # noqa: BLE001 - not loaded: unknown
+                result[domain] = []
+                continue
+            result[domain] = list(integration.manifest.get("categories") or [])
+        return result
 
     def _integration_info(
         self, domains: Iterable[str]
@@ -2684,7 +2722,8 @@ class InventoryManager(ConnectionMergeMixin):
                     else read_ups(ci.integrations, battery_entities)
                 ),
             )
-            role = detect_role(hints)
+            # A car charges and has a battery, but is no charger or battery.
+            role = None if ci.ci_class == CLASS_VEHICLE else detect_role(hints)
             states = {
                 _entity_key(e): state.state
                 for e in entities

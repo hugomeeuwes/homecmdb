@@ -16,6 +16,7 @@ export const CLASS_ICONS = {
   iot_device: "mdi:home-automation",
   media_device: "mdi:play-box-outline",
   energy_device: "mdi:flash",
+  vehicle: "mdi:car",
   client: "mdi:devices",
   file_system: "mdi:harddisk",
   operating_system: "mdi:console",
@@ -77,6 +78,12 @@ const RULES = [
   [["iot_device"], ["bluetooth", "ble"], "mdi:bluetooth"],
 ];
 
+const VEHICLE_RULES = [
+  [["ebike", "e-bike", "bike", "bicycle", "fiets", "bakfiets"], "mdi:bicycle-electric"],
+  [["scooter", "step"], "mdi:scooter"],
+  [["motorcycle", "motorbike", "motorfiets"], "mdi:motorbike"],
+];
+
 // What the device says about itself first; its integration only if that
 // tells nothing (a "Hue motion sensor" is a sensor, not a lamp).
 const ownText = (ci) => ` ${[ci.name, ci.original_name, ci.model, ci.manufacturer].filter(Boolean).join(" ").toLowerCase()} `;
@@ -104,6 +111,11 @@ const firstRule = (ci, text) => {
 
 export function guessIcon(ci) {
   if (["battery", "battery_gateway"].includes(ci.energy_role)) return "mdi:home-battery";
+  // Only its own rules: a car called "Light" is still a car.
+  if (ci.ci_class === "vehicle") {
+    const text = ownText(ci) + sourceText(ci);
+    return VEHICLE_RULES.find(([keys]) => keys.some((k) => hasWord(text, k)))?.[1] || CLASS_ICONS.vehicle;
+  }
   const found = firstRule(ci, ownText(ci)) || firstRule(ci, sourceText(ci));
   if (found) return found;
   if (ci.mesh_role === "coordinator") return "mdi:usb-flash-drive";
