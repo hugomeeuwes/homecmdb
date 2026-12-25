@@ -28,7 +28,7 @@ from homeassistant.util import dt as dt_util
 
 from .adapters import NetworkClient, NetworkSnapshot, normalize_mac
 from .adapters.devices import KIND_NEIGHBORS
-from .address_use import shared_addresses
+from .address_use import is_ipv4, live_ips, shared_addresses
 from .apphost import (
     DEVICE_CLASSES,
     LOOPBACK,
@@ -98,6 +98,7 @@ from .const import (
 from .cve import is_generic_model
 from .duplicates import (
     REASON_SAME_VM,
+    REASON_VM_ADDRESS,
     address_suggestions,
     configured_hosts,
     connection_suggestions,
@@ -183,6 +184,11 @@ from .wifi import WifiSnapshot, read_wifi, wifi_sources
 _LOGGER = logging.getLogger(__name__)
 #: How many earlier private MACs of a device are kept (see old_macs).
 MAX_OLD_MACS = 20
+#: Addresses an item had before that are remembered.
+MAX_FORMER_IPS = 5
+#: How long the notice about such an address stays when the router itself no
+#: longer lists it for the old device.
+REUSE_NOTICE_DAYS = 7
 
 
 def _ip_sort_key(ip: str) -> tuple[int, int]:
@@ -530,6 +536,12 @@ class InventoryManager(ConnectionMergeMixin):
         # with (MAC, CI id) pairs (see address_use.py).
         self.reassigned_addresses: list[dict[str, Any]] = []
         self.address_mismatches: list[dict[str, Any]] = []
+        # (network item, VM) with only the address in common: suggestions.
+        self._vm_by_address: list[tuple[str, str]] = []
+        # MACs that are online, or have a DHCP lease or reservation.
+        self._macs_in_use: set[str] = set()
+        # Deleted by the user while a source still listed the MAC: MAC -> when.
+        self._forgotten: dict[str, str] = {}
         # Manual identification decisions, as pairs of record ids.
         self._links: set[tuple[str, str]] = set()
         self._splits: set[tuple[str, str]] = set()
@@ -582,6 +594,7 @@ class InventoryManager(ConnectionMergeMixin):
         self._manual_relations: list[list[str]] = (stored or {}).get("relations", [])
         # Map icon per class, chosen by hand: {"network_device": "mdi:router"}.
         self.class_icons: dict[str, str] = (stored or {}).get("class_icons", {})
+        self._forgotten = (stored or {}).get("forgotten", {})
         await self.changes.async_setup()
         self.async_rebuild()
         for event in (
@@ -950,7 +963,6 @@ class InventoryManager(ConnectionMergeMixin):
                 old.present_in_network = False
                 old.online = None
                 old.ip_addresses = []
-                old.former_ip_addresses = []
                 cis[ci_id] = old
 
         self.cis = cis
@@ -962,6 +974,7 @@ class InventoryManager(ConnectionMergeMixin):
         )
         self.reassigned_addresses = []
         self.address_mismatches = []
+        self._vm_by_address = []
         self._merge_network(now)
         self._clean_names()
         self._merge_proxmox(dev_reg, now)
@@ -984,6 +997,7 @@ class InventoryManager(ConnectionMergeMixin):
             self.outdated.async_apply(self.cis)
         self._ha_last_seen()
         self._mark_stale(now)
+        self._mark_left()
         improve_names(
             self.cis,
             self._place_names(),
@@ -1169,6 +1183,36 @@ class InventoryManager(ConnectionMergeMixin):
         ]
         self._dirty = True
         _LOGGER.info("Forgot %d items that were gone", len(removed))
+
+    def _mark_left(self) -> None:
+        """Old items without a lease or reservation are not on the network.
+
+        A router or wifi system can go on listing a device that left long ago.
+        Waits for the router's answer: without it nobody knows about leases.
+        """
+        if self.router is not None and self.network is None:
+            return
+        left: set[str] = set()
+        for ci_id, ci in self.cis.items():
+            macs = ci_macs(ci)
+            if (
+                ci.stale
+                and ci.present_in_network
+                and macs
+                and not ci.online
+                and not ci.connection
+                and macs.isdisjoint(self._macs_in_use)
+            ):
+                ci.present_in_network = False
+                left.add(ci_id)
+        if left:
+            self.relationships = [
+                r
+                for r in self.relationships
+                if r.from_ci not in left
+                or r.type != REL_CONNECTED_TO
+                or r.source not in (SOURCE_ROUTER, SOURCE_WIFI)
+            ]
 
     def _may_forget(
         self, ci_id: str, record: dict[str, Any], in_manual_relation: set[str]
@@ -1543,6 +1587,9 @@ class InventoryManager(ConnectionMergeMixin):
             and rid not in self._member_of
         }
         for rid in gone:
+            if mac := self._records[rid].get("mac"):
+                # A source may go on listing it: do not bring it back for that.
+                self._forgotten[mac] = dt_util.utcnow().isoformat()
             del self._records[rid]
             for kind in DOC_KINDS:
                 async_remove_document(self.hass, kind, rid)
@@ -1743,7 +1790,7 @@ class InventoryManager(ConnectionMergeMixin):
                         Relationship(ci.ci_id, p.ci_id, REL_RUNS_ON, SOURCE_PROXMOX)
                     )
                     has_parent.add(ci.ci_id)
-                    # Its web interface address tells which network device
+                    # Its web interface address hints at which network device
                     # is this VM (the router may know it by another name).
                     for ip in [*ci.ip_addresses, url_host(ci.configuration_url)]:
                         if ip:
@@ -1773,9 +1820,8 @@ class InventoryManager(ConnectionMergeMixin):
                 ci_macs(ci),
                 passthrough=vm in passthrough,
             ):
-                self.relationships.append(
-                    Relationship(ci.ci_id, vm, REL_RUNS_ON, SOURCE_PROXMOX)
-                )
+                # An address is no proof: the user decides.
+                self._vm_by_address.append((ci.ci_id, vm))
 
     @callback
     def async_add_relation(self, from_ci: str, rel_type: str, to_ci: str) -> None:
@@ -2138,6 +2184,19 @@ class InventoryManager(ConnectionMergeMixin):
                 (
                     *self._same_vm,
                     *address_suggestions(self.cis, self.relationships, hosts, skip),
+                    *(
+                        Suggestion(a, vm, REASON_VM_ADDRESS)
+                        for a, vm_id in self._vm_by_address
+                        if a in self.cis
+                        and (vm := self.shown_as(vm_id)) in self.cis
+                        and a != vm
+                        # A merge needs a Home Assistant device.
+                        and any(
+                            m in self._member_of
+                            for i in (a, vm)
+                            for m in self._members(i)
+                        )
+                    ),
                     *connection_suggestions(
                         self.cis, self.relationships, made, identity
                     ),
@@ -2210,6 +2269,18 @@ class InventoryManager(ConnectionMergeMixin):
                 self._dirty = True
             del clients[mac]
 
+    def _drop_forgotten(self, clients: dict[str, NetworkClient]) -> None:
+        """Leave out what the user deleted, until it is really back."""
+        for mac in list(self._forgotten):
+            client = clients.get(mac)
+            if client is None:
+                continue
+            if _in_use(client):
+                del self._forgotten[mac]
+                self._dirty = True
+            else:
+                del clients[mac]
+
     def _merge_network(self, now: str) -> None:
         """Add router data: enrich known CIs, add devices only the router sees.
 
@@ -2225,6 +2296,8 @@ class InventoryManager(ConnectionMergeMixin):
             snapshot, wifi, neighbors, self._neighbor_hostnames()
         )
         self._drop_old_private_macs(clients)
+        self._drop_forgotten(clients)
+        self._macs_in_use = {mac for mac, c in clients.items() if _in_use(c)}
 
         ci_by_mac: dict[str, str] = {}
         # Present HA devices first, so they win over removed ones.
@@ -2426,7 +2499,7 @@ class InventoryManager(ConnectionMergeMixin):
                     )
                 )
                 has_parent.add(ci.ci_id)
-        self._drop_former_addresses(clients, snapshot, ci_by_mac)
+        self._settle_addresses(clients, snapshot, ci_by_mac, now)
         # The main mesh node hangs off the router, also when the router
         # lists it under another MAC than the mesh system reports.
         for ci_id in self._main_aps:
@@ -2441,34 +2514,100 @@ class InventoryManager(ConnectionMergeMixin):
                 ci.online = False
                 ci.last_seen = self._records.get(ci.ci_id, {}).get("last_seen")
 
-    def _drop_former_addresses(
+    def _settle_addresses(
         self,
         clients: dict[str, NetworkClient],
         snapshot: NetworkSnapshot | None,
         ci_by_mac: dict[str, str],
+        now: str,
     ) -> None:
-        """Take an address off the items that no longer have it.
+        """Give each address to the device that has it now.
 
-        Everything that matches by address then finds the device that has it
-        now. Which one had it before is kept for the item and the notice.
+        Everything that matches by address then finds the right one. Items
+        that had it before keep it as "used before" (stored, so also when the
+        router no longer lists it for them).
         """
         shared = shared_addresses(clients, snapshot.clients if snapshot else None)
         for ip, use in shared.items():
             holders = {ci_by_mac[m] for m in use.current}
             former = [m for m in use.former if ci_by_mac[m] not in holders]
-            if not former:
+            if not former and not (use.disputed and len(holders) > 1):
                 continue
             self.reassigned_addresses.append(
                 {
                     "ip": ip,
                     "current": [(m, ci_by_mac[m]) for m in use.current],
                     "former": [(m, ci_by_mac[m]) for m in former],
+                    "leased": use.leased,
                 }
             )
             for ci_id in {ci_by_mac[m] for m in former}:
                 ci = self.cis[ci_id]
                 ci.ip_addresses = [a for a in ci.ip_addresses if a != ip]
-                ci.former_ip_addresses.append(ip)
+                self._note_former(ci_id, ip, now)
+
+        # Who uses an address, and what each item used when last online.
+        users: dict[str, list[tuple[str, str]]] = {}
+        for mac, client in clients.items():
+            if client.upstream:
+                continue
+            for ip in live_ips(client):
+                if is_ipv4(ip):
+                    users.setdefault(ip, []).append((mac, ci_by_mac[mac]))
+        used: dict[str, set[str]] = {}
+        for ip, macs_on_ip in users.items():
+            for _mac, ci_id in macs_on_ip:
+                used.setdefault(ci_id, set()).add(ip)
+        for ci_id, ips in used.items():
+            if self._records[ci_id].get("last_ips") != sorted(ips):
+                self._records[ci_id]["last_ips"] = sorted(ips)
+                self._dirty = True
+        notice_after = (
+            dt_util.utcnow() - timedelta(days=REUSE_NOTICE_DAYS)
+        ).isoformat()
+        listed = {u["ip"] for u in self.reassigned_addresses}
+        for ci_id, ci in self.cis.items():
+            record = self._records.get(ci_id)
+            if record is None:
+                continue
+            if not ci.online:
+                for ip in record.get("last_ips", []):
+                    if ip not in ci.ip_addresses and any(
+                        c != ci_id for _, c in users.get(ip, ())
+                    ):
+                        self._note_former(ci_id, ip, now)
+            before = record.get("former_ips", {})
+            for ip in [i for i in before if i in ci.ip_addresses]:
+                del before[ip]
+                self._dirty = True
+            ci.former_ip_addresses = sorted(before, key=_ip_sort_key)
+            macs = sorted(ci_macs(ci))
+            # The router no longer lists it here. A device that has another
+            # address by now simply moved, and a private MAC is seldom back.
+            if any(is_ipv4(i) for i in ci.ip_addresses) or all(
+                is_random_mac(m) for m in macs
+            ):
+                continue
+            for ip, since in before.items():
+                current = [(m, c) for m, c in users.get(ip, ()) if c != ci_id]
+                if current and ip not in listed and since > notice_after:
+                    self.reassigned_addresses.append(
+                        {
+                            "ip": ip,
+                            "current": current,
+                            "former": [(m, ci_id) for m in macs],
+                            "leased": None,
+                        }
+                    )
+
+    def _note_former(self, ci_id: str, ip: str, now: str) -> None:
+        """Remember that an item had this address before."""
+        former = self._records[ci_id].setdefault("former_ips", {})
+        if ip not in former:
+            former[ip] = now
+            for old in sorted(former, key=former.get)[:-MAX_FORMER_IPS]:
+                del former[old]
+            self._dirty = True
 
     def _follow_rotating_macs(
         self, clients: dict[str, NetworkClient], ci_by_record_mac: dict[str, str]
@@ -2611,6 +2750,7 @@ class InventoryManager(ConnectionMergeMixin):
                 ips=list(c.ips),
                 seen_in=list(c.seen_in),
                 leases=dict(c.leases),
+                reserved_ips=list(c.reserved_ips),
                 active_ips=None if c.active_ips is None else list(c.active_ips),
             )
             for mac, c in (snapshot.clients if snapshot else {}).items()
@@ -3535,12 +3675,18 @@ class InventoryManager(ConnectionMergeMixin):
             "splits": sorted(self._splits),
             "relations": self._manual_relations,
             "class_icons": self.class_icons,
+            "forgotten": self._forgotten,
         }
 
     async def async_flush(self) -> None:
         """Write pending changes to disk now."""
         await self._store.async_save(self._data_to_save())
         await self.changes.async_flush()
+
+
+def _in_use(client: NetworkClient) -> bool:
+    """Online, or with a running DHCP lease or a reservation."""
+    return client.online or client.static_lease or "dhcp" in client.seen_in
 
 
 def _near_mac(a: str, b: str) -> bool:

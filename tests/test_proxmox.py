@@ -171,7 +171,13 @@ async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
     )
     rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
     net_ci = next(c for c in manager.cis.values() if c.hostname == "other-name")
-    assert (net_ci.ci_id, "runs_on", nas.ci_id) in rels
+    # An address alone is no proof: a suggestion, not a relation.
+    assert (net_ci.ci_id, "runs_on", nas.ci_id) not in rels
+    (sug,) = manager.suggestions
+    assert {sug.ci_a, sug.ci_b} == {net_ci.ci_id, nas.ci_id}
+    assert sug.reason == "vm_address"
+    manager.async_merge([sug.ci_a, sug.ci_b])
+    assert manager.shown_as(net_ci.ci_id) == manager.shown_as(nas.ci_id)
 
 
 async def _vm_seen_twice(

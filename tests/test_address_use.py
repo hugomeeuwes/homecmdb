@@ -8,6 +8,7 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.homecmdb.adapters import (
@@ -34,7 +35,9 @@ from custom_components.homecmdb.const import DOMAIN
 
 VM_MAC = "bc:24:11:00:00:d1"
 LAPTOP_MAC = "4c:cf:7c:00:00:65"
+OLD_MAC = "4c:cf:7c:00:00:66"
 IP = "192.168.100.11"
+END = 4102444800
 
 
 async def _setup(hass: HomeAssistant):
@@ -216,8 +219,8 @@ async def test_connection_with_other_mac(
     assert not manager.address_mismatches
 
 
-def test_newest_lease_decides_without_live_evidence() -> None:
-    """Live beats leases, the newest lease beats an older one, a tie says nothing."""
+def test_whose_address() -> None:
+    """The newest lease, then who uses it, then the reservation, else nobody."""
     a = NetworkClient(LAPTOP_MAC, [IP], active_ips=[], leases={IP: 100.0})
     b = NetworkClient(VM_MAC, [IP], active_ips=[], leases={IP: 200.0})
 
@@ -225,8 +228,15 @@ def test_newest_lease_decides_without_live_evidence() -> None:
         return shared_addresses({c.mac: c for c in (a, b)})[IP]
 
     assert (use().current, use().former) == ([VM_MAC], [LAPTOP_MAC])
+    # Someone else uses the address of a running lease: both have a claim.
     a.active_ips = [IP]
-    assert use().current == [LAPTOP_MAC]
+    assert use().current == [VM_MAC, LAPTOP_MAC] and use().disputed
+    # Without a lease, whoever uses it has it, also when it is reserved.
+    a.leases, b.leases, b.reserved_ips = {}, {}, [IP]
+    assert (use().current, use().former) == ([LAPTOP_MAC], [VM_MAC])
+    a.active_ips = []
+    assert use().current == [VM_MAC]
+    a.leases, b.reserved_ips = {IP: 100.0}, []
     a.active_ips, b.leases = [], {IP: 100.0}
     assert use().current == use().former == []
     assert lease_end("2026/12/25 11:00:00") > lease_end("2026/12/25 10:00:00")
@@ -253,7 +263,16 @@ async def test_opnsense_leases() -> None:
             row(VM_MAC, "2026/12/25 12:00:00"),
         ],
         DHCP_LEASE_PATHS[1]: [
-            {"address": "192.168.1.8", "hwaddr": VM_MAC, "expire": 1798}
+            {"address": "192.168.1.8", "hwaddr": VM_MAC, "expire": END, "state": 0},
+            # Kea keeps old leases in its list: expired, or state 2.
+            {"address": "192.168.1.7", "hwaddr": OLD_MAC, "expire": 1798, "state": 0},
+            {"address": "192.168.1.6", "hwaddr": OLD_MAC, "expire": END, "state": 2},
+            {
+                "address": "192.168.1.5",
+                "hwaddr": VM_MAC,
+                "expire": END,
+                "is_reserved": ["hwaddr"],
+            },
         ],
     }
 
@@ -266,9 +285,178 @@ async def test_opnsense_leases() -> None:
         assert clients[VM_MAC].active_ips == [IP] and clients[VM_MAC].online
         assert not clients[LAPTOP_MAC].active_ips and not clients[LAPTOP_MAC].online
         assert clients[VM_MAC].leases[IP] > clients[LAPTOP_MAC].leases[IP]
-        assert clients[VM_MAC].leases["192.168.1.8"] == 1798
+        assert clients[VM_MAC].leases["192.168.1.8"] == END
+        assert clients[VM_MAC].reserved_ips == ["192.168.1.5"]
+        assert OLD_MAC not in clients
         assert shared_addresses(clients)[IP].current == [VM_MAC]
 
         # Without the ARP table the lease's own status is all there is.
         answers[ARP_PATHS] = []
         assert (await adapter.async_get_clients())[LAPTOP_MAC].online
+
+
+# --- The case this was made for, step by step --------------------------------
+
+
+def _reuse(manager) -> list:
+    return [p for p in manager.problems.problems.values() if p.rule == "ip_reused"]
+
+
+async def _later(hass: HomeAssistant, freezer, **kw) -> None:
+    freezer.tick(timedelta(**kw))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_vm_starts_on_earlier_address(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """The router forgot the old device: no merge, but a notice for a while."""
+    _proxmox_in_ha(hass, "Xubuntu")
+    manager = await _setup(hass)
+    _proxmox_connection(
+        manager, Guest("300", "Xubuntu", "vm", "pve", True, macs=[VM_MAC])
+    )
+    manager.async_set_network(_snapshot(NetworkClient(LAPTOP_MAC, [IP], online=True)))
+    old_id = _by_mac(manager, LAPTOP_MAC).ci_id
+    await _later(hass, freezer, hours=1)
+
+    manager.async_set_network(_snapshot(_vm_client(leases={IP: float(END)})))
+    machine, laptop = _by_mac(manager, VM_MAC), _by_mac(manager, LAPTOP_MAC)
+    assert laptop.ci_id == old_id and machine is not laptop
+    assert not _related(manager, machine, laptop)
+    assert laptop.former_ip_addresses == [IP] and not laptop.ip_addresses
+    # "Runs on pve", under its own name.
+    node = next(c for c in manager.cis.values() if c.ci_class == "hypervisor")
+    assert any(
+        (r.from_ci, r.type, r.to_ci) == (machine.ci_id, "runs_on", node.ci_id)
+        for r in manager.relationships
+    )
+
+    await _later(hass, freezer, minutes=21)
+    (problem,) = _reuse(manager)
+    now, before = problem.details["clients"]
+    assert (now["mac"], now["online"], now["last_seen"]) == (VM_MAC, True, None)
+    assert (before["mac"], before["last_seen"]) == (LAPTOP_MAC, laptop.last_seen)
+    assert before["last_seen"] and not before["has_it_now"]
+    await _later(hass, freezer, days=8)
+    manager.async_set_network(_snapshot(_vm_client()))
+    assert not _reuse(manager)
+
+    # The old device returns with the address: it is no longer "before".
+    manager.async_set_network(_snapshot(NetworkClient(LAPTOP_MAC, [IP], online=True)))
+    assert not _by_mac(manager, LAPTOP_MAC).former_ip_addresses
+
+
+async def test_same_mac_new_address(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A device with a new address stays one item; its old address is free."""
+    manager = await _setup(hass)
+    manager.async_set_network(_snapshot(NetworkClient(LAPTOP_MAC, [IP], online=True)))
+    ci_id = _by_mac(manager, LAPTOP_MAC).ci_id
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(LAPTOP_MAC, ["192.168.100.12"], online=True),
+            NetworkClient(OLD_MAC, [IP], online=True),
+        )
+    )
+    await _later(hass, freezer, minutes=21)
+    moved = _by_mac(manager, LAPTOP_MAC)
+    assert moved.ci_id == ci_id and moved.ip_addresses == ["192.168.100.12"]
+    assert not _reuse(manager)
+
+
+async def test_several_items_on_one_host(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Programs on a server, and its second card, are no reused address."""
+    for name in ("Photos", "Files"):
+        source = MockConfigEntry(domain=name.lower(), data={"host": IP})
+        source.add_to_hass(hass)
+        dr.async_get(hass).async_get_or_create(
+            config_entry_id=source.entry_id,
+            identifiers={(name.lower(), "1")},
+            name=name,
+            configuration_url=f"http://{IP}:8080",
+        )
+    source = MockConfigEntry(domain="nas")
+    source.add_to_hass(hass)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=source.entry_id,
+        identifiers={("nas", "1")},
+        connections={("mac", VM_MAC), ("mac", OLD_MAC)},
+        name="Server",
+    )
+    manager = await _setup(hass)
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(VM_MAC, [IP, "192.168.100.13"], online=True),
+            NetworkClient(OLD_MAC, [IP]),
+        )
+    )
+    await _later(hass, freezer, minutes=21)
+    assert not _reuse(manager)
+    assert _by_mac(manager, VM_MAC).ip_addresses == [IP, "192.168.100.13"]
+
+
+async def test_splits_and_merges_stay(hass: HomeAssistant) -> None:
+    """What the user split or merged by hand is not undone by addresses."""
+    vm = _proxmox_in_ha(hass, "Xubuntu")
+    app = MockConfigEntry(domain="mobile_app")
+    app.add_to_hass(hass)
+    phone_app = dr.async_get(hass).async_get_or_create(
+        config_entry_id=app.entry_id, identifiers={("mobile_app", "1")}, name="Work"
+    )
+    manager = await _setup(hass)
+    _proxmox_connection(
+        manager, Guest("300", "Xubuntu", "vm", "pve", True, macs=[VM_MAC])
+    )
+    manager.async_set_network(_snapshot(_laptop(), _vm_client()))
+    machine, laptop = _by_mac(manager, VM_MAC), _by_mac(manager, LAPTOP_MAC)
+
+    # By hand: the laptop is the device of the app, the VM is not "xubuntu".
+    in_app = next(c for c in manager.cis.values() if c.ha_device_id == phone_app.id)
+    manager.async_merge([laptop.ci_id, in_app.ci_id])
+    vm_record = next(m.record_id for m in machine.members if m.ha_device_id == vm.id)
+    manager.async_split(machine.ci_id, vm_record)
+    links, splits = set(manager._links), set(manager._splits)
+    assert links and splits
+
+    manager.async_set_network(_snapshot(_laptop(), _vm_client(leases={IP: 9e9})))
+    laptop = _by_mac(manager, LAPTOP_MAC)
+    assert phone_app.id in laptop.ha_device_ids
+    assert vm.id not in _by_mac(manager, VM_MAC).ha_device_ids
+    assert not _related(manager, laptop, manager.cis[vm_record])
+    assert (manager._links, manager._splits) == (links, splits)
+
+
+async def test_old_item_can_be_deleted(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Old, no lease, still listed: not on the network, and gone when deleted."""
+    manager = await _setup(hass)
+    vm = _vm_client(leases={IP: float(END)})
+    manager.async_set_network(_snapshot(_laptop(), vm))
+    laptop = _by_mac(manager, LAPTOP_MAC)
+    assert laptop.present_in_network and not laptop.removable  # not old yet
+    freezer.tick(timedelta(days=40))
+    manager.async_set_network(_snapshot(_laptop(static_lease=True), vm))
+    laptop = _by_mac(manager, LAPTOP_MAC)
+    assert laptop.stale and laptop.present_in_network and not laptop.removable
+
+    manager.async_set_network(_snapshot(_laptop(), vm))
+    laptop = _by_mac(manager, LAPTOP_MAC)
+    assert laptop.stale and not laptop.present_in_network and laptop.removable
+    assert not any(r.from_ci == laptop.ci_id for r in manager.relationships)
+    manager.async_remove_gone(laptop.ci_id)
+    manager.async_set_network(_snapshot(_laptop(), vm))
+    assert laptop.ci_id not in manager.cis
+    assert LAPTOP_MAC in manager._data_to_save()["forgotten"]
+
+    # Really back: a new item.
+    manager.async_set_network(
+        _snapshot(NetworkClient(LAPTOP_MAC, ["192.168.100.12"], online=True), vm)
+    )
+    assert _by_mac(manager, LAPTOP_MAC).online and not manager._forgotten
+    assert dt_util.parse_datetime(_by_mac(manager, LAPTOP_MAC).first_seen)

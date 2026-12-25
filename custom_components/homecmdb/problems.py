@@ -733,8 +733,12 @@ class ProblemManager:
                             {
                                 "mac": mac,
                                 "ci_id": self.inventory.shown_as(ci_id),
-                                "name": cis[self.inventory.shown_as(ci_id)].name,
+                                "name": item.name,
                                 "has_it_now": now_there,
+                                "leased": mac == use.get("leased"),
+                                "online": bool(item.online),
+                                # Changes every minute while online.
+                                "last_seen": None if item.online else item.last_seen,
                                 "reserved": mac in known and known[mac].static_lease,
                             }
                             for now_there, pairs in (
@@ -742,6 +746,7 @@ class ProblemManager:
                                 (False, use["former"]),
                             )
                             for mac, ci_id in pairs
+                            for item in (cis[self.inventory.shown_as(ci_id)],)
                         ],
                     },
                 )

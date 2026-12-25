@@ -486,6 +486,7 @@ const TEXT = {
     match_same_name: "same name",
     match_near_mac: "nearly the same MAC address",
     match_host_address: "the integration uses this device's IP address",
+    match_vm_address: "same IP address as this virtual machine",
     match_zigbee_mac: "Zigbee address made from this MAC address",
     match_vendor_id: "same device id (with a prefix)",
     match_same_container: "same name on the same server",
@@ -591,13 +592,14 @@ const TEXT = {
     rediscover_certificate: "Certificate checked again.",
     cert_cloud: "Managed by the manufacturer (cloud): not checked",
     desc_ip_conflict: "{ip} is used by more than one device.",
-    desc_ip_reused: "{ip} is listed for different devices (their MAC addresses differ), but only one has it now. HomeCMDB keeps them apart. Check the DHCP lease or reservation in your router.",
-    reuse_now: "has the address now",
-    reuse_before: "had the address before",
+    desc_ip_reused: "{ip} belongs to different devices according to different sources (their MAC addresses differ). HomeCMDB keeps them apart. Check the DHCP lease or reservation in your router.",
+    reuse_leased: "owner according to the DHCP lease",
+    reuse_now: "uses the address now",
+    reuse_before: "used the address before",
     reuse_reserved: "reserved for this device",
-    f_former_ip: "Now used by another device",
-    rule_update_available: "Update available",
-    rule_router_privileges: "Router key has more rights than needed",
+    f_former_ip: "IP addresses used before",
+    last_seen_at: "last seen {when}",
+    last_seen_never: "never seen online",
     desc_router_privileges: "The API key can also read: {privileges}. HomeCMDB only reads; use a separate read-only user (Settings → HomeCMDB → Configure → Router shows how).",
     rule_vulnerability: "Known vulnerabilities",
     rule_connect_suggestion: "Logging in gives more information",
@@ -1237,6 +1239,7 @@ const TEXT = {
     match_same_name: "zelfde naam",
     match_near_mac: "bijna hetzelfde MAC-adres",
     match_host_address: "de integratie gebruikt het IP-adres van dit apparaat",
+    match_vm_address: "zelfde IP-adres als deze virtuele machine",
     match_zigbee_mac: "Zigbee-adres is afgeleid van dit MAC-adres",
     match_vendor_id: "zelfde apparaat-id (met voorvoegsel)",
     match_same_container: "zelfde naam op dezelfde server",
@@ -1342,13 +1345,14 @@ const TEXT = {
     rediscover_certificate: "Certificaat opnieuw gecontroleerd.",
     cert_cloud: "Beheerd door de fabrikant (cloud): niet gecontroleerd",
     desc_ip_conflict: "{ip} wordt door meer dan één apparaat gebruikt.",
-    desc_ip_reused: "{ip} staat bij verschillende apparaten (hun MAC-adressen verschillen), maar één ervan heeft het nu. HomeCMDB houdt ze apart. Controleer de DHCP-lease of reservering in je router.",
-    reuse_now: "heeft het adres nu",
-    reuse_before: "had het adres eerder",
+    desc_ip_reused: "{ip} hoort volgens verschillende bronnen bij verschillende apparaten (hun MAC-adressen verschillen). HomeCMDB houdt ze apart. Controleer de DHCP-lease of reservering in je router.",
+    reuse_leased: "eigenaar volgens de DHCP-lease",
+    reuse_now: "gebruikt het adres nu",
+    reuse_before: "gebruikte het adres eerder",
     reuse_reserved: "gereserveerd voor dit apparaat",
-    f_former_ip: "Nu bij een ander apparaat",
-    rule_update_available: "Update beschikbaar",
-    rule_router_privileges: "Routersleutel heeft meer rechten dan nodig",
+    f_former_ip: "Eerder gebruikte IP-adressen",
+    last_seen_at: "laatst gezien {when}",
+    last_seen_never: "nooit online gezien",
     desc_router_privileges: "De API-sleutel kan ook lezen: {privileges}. HomeCMDB leest alleen; gebruik een aparte gebruiker met alleen leesrechten (Instellingen → HomeCMDB → Configureren → Router legt uit hoe).",
     rule_vulnerability: "Bekende kwetsbaarheden",
     rule_connect_suggestion: "Inloggen levert meer informatie op",
@@ -2141,7 +2145,17 @@ class HomeCMDBPanel extends HTMLElement {
       ${(p.details.clients || [])
         .map((c) => `<div class="sub">${esc(
           (p.rule === "ip_reused"
-            ? [c.name, c.mac, this._t(c.has_it_now ? "reuse_now" : c.reserved ? "reuse_reserved" : "reuse_before")]
+            ? [
+                c.name,
+                c.mac,
+                this._t(c.leased ? "reuse_leased" : c.has_it_now ? "reuse_now" : "reuse_before"),
+                c.reserved && !c.leased ? this._t("reuse_reserved") : "",
+                c.online
+                  ? this._t("online")
+                  : c.last_seen
+                    ? this._t("last_seen_at", { when: this._relative(c.last_seen) })
+                    : this._t("last_seen_never"),
+              ]
             : [c.mac, c.hostname, c.vendor, (c.seen_in || []).join("+"), c.random_mac ? this._t("hint_random_mac") : ""])
             .filter(Boolean)
             .join(" · "),

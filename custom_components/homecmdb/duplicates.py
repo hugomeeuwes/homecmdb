@@ -47,6 +47,7 @@ from .models import ConfigurationItem, Relationship, Suggestion
 from .proxmox import url_host
 
 REASON_ADDRESS = "host_address"
+REASON_VM_ADDRESS = "vm_address"
 REASON_CONTAINER = "same_container"
 REASON_DISK = "same_disk"
 REASON_SAME_VM = "same_vm"
