@@ -168,6 +168,7 @@ from .rediscover import probe_host
 from .registry import all_devices
 from .run_state import read_run_states
 from .services import derive_status, map_services
+from .together import TogetherChecker, current
 from .ups import read_ups
 from .vm_fold import absorb, fold_virtual_machines, retarget
 from .wifi import WifiSnapshot, read_wifi, wifi_sources
@@ -512,6 +513,7 @@ class InventoryManager(ConnectionMergeMixin):
         # Virtual machines folded into the system running in them (vm_fold).
         self._folded: dict[str, list[str]] = {}  # system CI id -> VM CI ids
         self._fold_into: dict[str, str] = {}  # VM CI id -> system CI id
+        self.together: TogetherChecker | None = None  # set by async_setup_entry
         self._same_vm: list[Suggestion] = []  # systems found on one VM
         # Latest snapshot from the router adapter, if one is configured.
         self.network: NetworkSnapshot | None = None
@@ -2036,6 +2038,7 @@ class InventoryManager(ConnectionMergeMixin):
             *self._same_vm,
             *address_suggestions(self.cis, self.relationships, hosts, skip),
             *connection_suggestions(self.cis, self.relationships, made, identity),
+            *(current(self.together.suggestions, self.cis) if self.together else ()),
         ):
             key = frozenset((sug.ci_a, sug.ci_b))
             if key in known or any(

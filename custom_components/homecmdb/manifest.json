@@ -1,6 +1,7 @@
 {
   "domain": "homecmdb",
   "name": "HomeCMDB",
+  "after_dependencies": ["recorder"],
   "categories": ["computers_network.monitoring", "computers_network.routers_network"],
   "codeowners": ["@hugomeeuwes"],
   "config_flow": true,
@@ -12,5 +13,5 @@
   "issue_tracker": "https://github.com/hugomeeuwes/homecmdb/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.75.0"
+  "version": "0.76.0"
 }
