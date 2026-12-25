@@ -34,7 +34,7 @@ SYSTEM_INFO = {
 ARP = {
     "rows": [
         {
-            "mac": "AA:AA:AA:00:00:01",
+            "mac": "A8:AA:AA:00:00:01",
             "ip": "192.168.1.20",
             "intf": "igb1",
             "intf_description": "LAN",
@@ -43,7 +43,7 @@ ARP = {
             "expired": False,
         },
         {
-            "mac": "aa:aa:aa:00:00:02",
+            "mac": "a8:aa:aa:00:00:02",
             "ip": "192.168.1.30",
             "intf_description": "LAN",
             "hostname": "",
@@ -57,13 +57,13 @@ KEA = {
     "rows": [
         {
             "address": "192.168.1.40",
-            "hwaddr": "aa:aa:aa:00:00:03",
+            "hwaddr": "a8:aa:aa:00:00:03",
             "hostname": "printer",
             "if_descr": "LAN",
         },
         {
             "address": "192.168.1.30",
-            "hwaddr": "aa:aa:aa:00:00:02",
+            "hwaddr": "a8:aa:aa:00:00:02",
             "hostname": "tuya-plug",
             "if_descr": "LAN",
             "is_reserved": "1",
@@ -91,8 +91,8 @@ def _mock_opnsense(aioclient_mock: AiohttpClientMocker, read_only: bool = True) 
         f"{URL}/api/diagnostics/interface/search_ndp",
         json={
             "rows": [
-                {"mac": "aa:aa:aa:00:00:01", "ip": "fe80::1%igb1", "intf": "igb1"},
-                {"mac": "aa:aa:aa:00:00:01", "ip": "2001:db8::20", "intf": "igb1"},
+                {"mac": "a8:aa:aa:00:00:01", "ip": "fe80::1%igb1", "intf": "igb1"},
+                {"mac": "a8:aa:aa:00:00:01", "ip": "2001:db8::20", "intf": "igb1"},
             ]
         },
     )
@@ -196,18 +196,18 @@ async def test_opnsense_adapter(
     }
     clients = snapshot.clients
     assert set(clients) == {
-        "aa:aa:aa:00:00:01",
-        "aa:aa:aa:00:00:02",
-        "aa:aa:aa:00:00:03",
+        "a8:aa:aa:00:00:01",
+        "a8:aa:aa:00:00:02",
+        "a8:aa:aa:00:00:03",
     }
-    nas = clients["aa:aa:aa:00:00:01"]
+    nas = clients["a8:aa:aa:00:00:01"]
     assert nas.online and nas.vendor == "Synology"
     assert nas.ips == ["192.168.1.20", "fe80::1", "2001:db8::20"]
     assert nas.active_ips == ["192.168.1.20"]  # IPv6 neighbours: addresses only
-    plug = clients["aa:aa:aa:00:00:02"]
+    plug = clients["a8:aa:aa:00:00:02"]
     assert plug.hostname == "tuya-plug"
     assert plug.static_lease and plug.seen_in == ["arp", "dhcp"]
-    printer = clients["aa:aa:aa:00:00:03"]
+    printer = clients["a8:aa:aa:00:00:03"]
     assert not printer.online and printer.ips == ["192.168.1.40"]
     assert printer.hostname == "printer"
 
@@ -248,7 +248,7 @@ async def test_router_options_and_merge(
     nas = dev_reg.async_get_or_create(
         config_entry_id=syn.entry_id,
         identifiers={("synology_dsm", "nas")},
-        connections={(dr.CONNECTION_NETWORK_MAC, "aa:aa:aa:00:00:01")},
+        connections={(dr.CONNECTION_NETWORK_MAC, "a8:aa:aa:00:00:01")},
         name="NAS",
     )
     entry = MockConfigEntry(domain=DOMAIN)
@@ -288,13 +288,13 @@ async def test_router_options_and_merge(
     cis = list(manager.cis.values())
     by_mac = {i.address: c for c in cis for i in c.interfaces if i.kind == "mac"}
 
-    nas_ci = by_mac["aa:aa:aa:00:00:01"]
+    nas_ci = by_mac["a8:aa:aa:00:00:01"]
     assert nas_ci.ha_device_id == nas.id
     # IPv4 first, then global IPv6, link-local last.
     assert nas_ci.ip_addresses == ["192.168.1.20", "2001:db8::20", "fe80::1"]
     assert nas_ci.online is True and nas_ci.last_seen
 
-    plug_ci = by_mac["aa:aa:aa:00:00:02"]
+    plug_ci = by_mac["a8:aa:aa:00:00:02"]
     assert plug_ci.ha_device_id is None
     # Classified from its hostname, a generic guess.
     assert plug_ci.ci_class == "iot_device"
@@ -328,7 +328,7 @@ async def test_router_options_and_merge(
     assert kept.name == "Stekker keuken"
     assert kept.online is None  # unknown: no router data yet
     assert hass_storage["homecmdb.inventory"]["data"]["records"][plug_id]["mac"] == (
-        "aa:aa:aa:00:00:02"
+        "a8:aa:aa:00:00:02"
     )
 
 
@@ -340,7 +340,7 @@ async def test_ha_device_takes_over_network_only_device(hass: HomeAssistant) -> 
     await hass.async_block_till_done()
     manager = entry.runtime_data
 
-    mac = "aa:aa:aa:00:00:09"
+    mac = "a8:aa:aa:00:00:09"
     snapshot = NetworkSnapshot(
         router=RouterInfo(name="router"),
         clients={mac: NetworkClient(mac=mac, ips=["192.168.1.9"], online=True)},
@@ -410,7 +410,7 @@ async def test_router_is_its_ha_device(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     manager = entry.runtime_data
     info = RouterInfo(name="fw.lan", firmware="25.7", configuration_url=URL)
-    client = NetworkClient(mac="aa:aa:aa:00:00:09", ips=["192.168.1.9"], online=True)
+    client = NetworkClient(mac="a8:aa:aa:00:00:09", ips=["192.168.1.9"], online=True)
     manager.async_set_network(
         NetworkSnapshot(router=info, clients={client.mac: client})
     )
@@ -500,14 +500,14 @@ async def test_subnet_and_router_interface(hass: HomeAssistant) -> None:
     snapshot = NetworkSnapshot(
         router=RouterInfo(name="router"),
         clients={
-            "aa:aa:aa:00:00:01": NetworkClient(
-                mac="aa:aa:aa:00:00:01",
+            "a8:aa:aa:00:00:01": NetworkClient(
+                mac="a8:aa:aa:00:00:01",
                 ips=["192.168.20.7"],
                 interface="IOT",
                 online=True,
             ),
-            "aa:aa:aa:00:00:02": NetworkClient(
-                mac="aa:aa:aa:00:00:02", ips=["10.0.1.4"], interface="LAN", online=True
+            "a8:aa:aa:00:00:02": NetworkClient(
+                mac="a8:aa:aa:00:00:02", ips=["10.0.1.4"], interface="LAN", online=True
             ),
         },
     )

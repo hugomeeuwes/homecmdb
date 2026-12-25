@@ -70,6 +70,7 @@ from .const import (
     HASSIO_SPECIAL,
     INTEGRATION_CLASS_MAP,
     MANUAL_REL_TYPES,
+    PRIVATE_MAC_KEEP_DAYS,
     REBUILD_COOLDOWN,
     REL_CONNECTED_TO,
     REL_PART_OF,
@@ -974,7 +975,10 @@ class InventoryManager(ConnectionMergeMixin):
         self._ha_last_seen()
         self._mark_stale(now)
         improve_names(
-            self.cis, self._place_names(), self.hass.config.location_name
+            self.cis,
+            self._place_names(),
+            self.hass.config.location_name,
+            dutch=(self.hass.config.language or "en").lower().startswith("nl"),
         )
         self.suggestions += self._new_suggestions(name_suggestions(self.cis))
         for ci in self.cis.values():
@@ -1110,7 +1114,13 @@ class InventoryManager(ConnectionMergeMixin):
                 ):
                     ci.transient = True
                     # Whichever setting hides it first.
-                    limit_for_ci = max(filter(None, (limit, short_limit)))
+                    keep = short_limit
+                    if throwaway:
+                        # In use for days: a phone's fixed address on this
+                        # network, that may only be away for the weekend.
+                        used = min(last - first, timedelta(days=PRIVATE_MAC_KEEP_DAYS))
+                        keep = min(short_limit, now_dt - used)
+                    limit_for_ci = max(filter(None, (limit, keep)))
                 else:
                     throwaway = False
                     limit_for_ci = limit
@@ -2114,6 +2124,45 @@ class InventoryManager(ConnectionMergeMixin):
         self._dirty = True
         return ci_id
 
+    def _drop_old_private_macs(self, clients: dict[str, NetworkClient]) -> None:
+        """Leave out private (random) MACs that HomeCMDB never saw online.
+
+        Access point systems and DHCP leases go on listing addresses that a
+        phone or watch used once. As items they said nothing, and came back
+        each time they were cleaned up. When one is online it is added.
+        Addresses of Home Assistant devices and items the user worked on stay.
+        """
+        if not transient_days(self.entry.options):
+            return
+        old = {
+            mac for mac, c in clients.items() if is_random_mac(mac) and not c.online
+        }
+        records = {r["mac"]: i for i, r in self._records.items() if "mac" in r}
+        in_ha = {
+            i.address.lower()
+            for ci in self.cis.values()
+            if ci.ha_device_id
+            for i in ci.interfaces
+            if i.kind == "mac"
+        }
+        in_manual_relation = {c for rel in self._manual_relations for c in rel[::2]}
+        for mac in old - in_ha:
+            ci_id = records.get(mac)
+            if ci_id is not None:
+                record = self._records[ci_id]
+                if (
+                    record.get("last_seen")
+                    or record.get("old_macs")
+                    or record.get("manual")
+                    or ci_id in self._member_of
+                    or not self._may_forget(ci_id, record, in_manual_relation)
+                ):
+                    continue
+                del self._records[ci_id]
+                self.cis.pop(ci_id, None)
+                self._dirty = True
+            del clients[mac]
+
     def _merge_network(self, now: str) -> None:
         """Add router data: enrich known CIs, add devices only the router sees.
 
@@ -2128,6 +2177,7 @@ class InventoryManager(ConnectionMergeMixin):
         clients = self._network_clients(
             snapshot, wifi, neighbors, self._neighbor_hostnames()
         )
+        self._drop_old_private_macs(clients)
 
         ci_by_mac: dict[str, str] = {}
         # Present HA devices first, so they win over removed ones.

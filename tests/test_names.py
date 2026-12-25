@@ -316,3 +316,24 @@ async def test_phone_on_two_networks(hass: HomeAssistant) -> None:
     assert [s.ci_b for s in inv.suggestions if s.ci_a == phone] == [found[1].ci_b]
     inv.async_dismiss(phone, found[1].ci_b)
     assert not [s for s in inv.suggestions if phone in (s.ci_a, s.ci_b)]
+
+
+def test_network_clients_without_a_name() -> None:
+    """Serial numbers, private MACs and one host name for several devices."""
+    made = {"manufacturer": "Bright Labs Inc.", "source": "router"}
+    cis = [
+        _ci("a", "12ab34cd56789xyz", mac="00:11:22:00:00:01", **made),
+        _ci("b", "nb-1ab23456c7.", "router", mac="00:11:22:00:00:02"),
+        _ci("c", MAC, "router", mac=MAC),
+        _ci("d", "camera", "router", mac="00:11:22:00:00:03"),
+        _ci("e", "camera", "router", mac="00:11:22:00:00:04"),
+    ]
+    cis[1].manufacturer = "Intel Corporate"
+    improve_names({c.ci_id: c for c in cis}, dutch=True)
+    assert [c.name for c in cis] == [
+        "Bright Labs (12ab34cd56789xyz)",
+        "Computer (nb-1ab23456c7)",
+        "Privé-MAC ab:cd:ef",
+        "camera 00:00:03",
+        "camera 00:00:04",
+    ]

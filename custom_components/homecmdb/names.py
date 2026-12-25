@@ -35,6 +35,7 @@ from .const import (
     SOURCE_MANUAL,
     SOURCE_ROUTER,
 )
+from .guess import is_random_mac
 from .models import ConfigurationItem
 
 CLEAR = 0  # a real name, as far as can be told
@@ -59,6 +60,12 @@ _KIND_ONLY = re.compile(
 )
 # What people call the home itself, besides its name in Home Assistant.
 _HOME = {"home", "my home", "thuis", "mijn huis", "zuhause", "maison", "casa"}
+# A serial number or asset tag as host name: "12AB345678", "nb-1cd23456e7".
+_SERIAL = re.compile(
+    r"(?:[a-z]+[-_])?(?=(?:[a-z]*\d){6})(?=\d*[a-z])[0-9a-z]{8,}", re.IGNORECASE
+)
+# Makers of the network cards in computers, not of whole devices.
+_COMPUTER_CARDS = ("intel corp", "azurewave", "liteon", "lite-on", "realtek")
 _FQDN = re.compile(r"(?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]+", re.IGNORECASE)
 _VAGUE_MODEL = re.compile(r"generic|unsupported|unknown|standard|@", re.IGNORECASE)
 # Legal forms and trade words at the end of a MAC vendor's name.
@@ -122,6 +129,8 @@ def rate(ci: ConfigurationItem, name: str) -> int:
         made_up = re.fullmatch(r"[0-9A-F]{4}", tail[1]) and re.search("[A-F]", tail[1])
         if _own_mac_tail(ci, tail[1]) or made_up:
             return CODE
+    if ci.sources.get("name") == SOURCE_ROUTER and _SERIAL.fullmatch(name):
+        return CODE
     if _PRODUCT_CODE.fullmatch(name):
         models = {_digits(m.model or "") for m in ci.members} | {
             _digits(ci.model or "")
@@ -246,8 +255,13 @@ def _best(
     if tail and _own_mac_tail(ci, tail[1], 6) and _describes(ci.model):
         return f"{ci.model} {_digits(tail[1])[-6:].upper()}"
     from_router = ci.sources.get("name") == SOURCE_ROUTER
-    if rating == MEANINGLESS and from_router and ci.manufacturer and macs:
-        return _vendor_name(ci, macs[0])
+    if from_router and ci.manufacturer and macs:
+        if rating == MEANINGLESS:
+            return _vendor_name(ci, macs[0])
+        if _SERIAL.fullmatch(name):
+            computer = ci.manufacturer.lower().startswith(_COMPUTER_CARDS)
+            kind = "Computer" if computer else short_vendor(ci.manufacturer)
+            return f"{kind} ({name})"
     if rating == MEANINGLESS and single and not from_router:
         return product_name(ci.manufacturer, ci.model) or name
     return name
@@ -278,6 +292,8 @@ def improve_names(
     cis: dict[str, ConfigurationItem],
     places: Iterable[str] = (),
     home: str | None = None,
+    *,
+    dutch: bool = False,
 ) -> None:
     """Give items a clearer name, or suggest one (see the module text)."""
     known_places = {p.casefold() for p in places if p}
@@ -302,7 +318,20 @@ def improve_names(
 
     for ci in free:
         single = products[ci.manufacturer, ci.model] == 1
+        ci.name = ci.name.rstrip(".") or ci.name
         ci.name = _best(ci, known_places, homes, single).rstrip(".") or ci.name
+
+    # Network clients that say nothing but their MAC, or all say the same.
+    hosts = Counter(
+        ci.name for ci in cis.values() if ci.sources.get("name") == SOURCE_ROUTER
+    )
+    for ci in free:
+        if ci.sources.get("name") != SOURCE_ROUTER or not (macs := _macs(ci)):
+            continue
+        if ci.name.lower() == macs[0] and is_random_mac(macs[0]):
+            ci.name = f"{'Privé-MAC' if dutch else 'Private MAC'} {macs[0][-8:]}"
+        elif hosts[ci.name] > 1:
+            ci.name = f"{ci.name} {macs[0][-8:]}"
 
     # Drop identifiers that only repeat a field, unless they tell apart.
     base = {ci_id: _without_id(ci, ci.name) for ci_id, ci in cis.items()}
