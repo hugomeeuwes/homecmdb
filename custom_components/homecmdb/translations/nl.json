@@ -486,6 +486,7 @@
         "offline": "Offline",
         "new_device": "Nieuw apparaat op het netwerk",
         "ip_conflict": "IP-conflict",
+        "ip_reused": "IP-adres opnieuw uitgedeeld",
         "update_available": "Update beschikbaar",
         "battery_low": "Batterij bijna leeg",
         "warranty_expiring": "Garantie verloopt binnenkort",

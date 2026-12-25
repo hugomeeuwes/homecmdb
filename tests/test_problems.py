@@ -197,7 +197,9 @@ async def test_stale_lease_is_no_conflict(
     stale.merge(ip="192.168.1.5", online=False, seen_in="dhcp")
     assert stale.online and stale.active_ips == ["192.168.1.9"]
     _conflict(manager, freezer, current, stale)
-    assert not manager.problems.problems
+    # Only the notice that the address went to another device.
+    (problem,) = manager.problems.problems.values()
+    assert problem.rule == "ip_reused" and problem.severity == "warning"
 
 
 async def test_ip_conflict_same_device_can_be_merged(

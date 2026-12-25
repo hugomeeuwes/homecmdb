@@ -522,6 +522,7 @@ const TEXT = {
     rule_offline: "Offline",
     rule_new_device: "New device on the network",
     rule_ip_conflict: "IP address conflict",
+    rule_ip_reused: "IP address handed out again, please check",
     desc_offline_router: "Last seen by the router {since}.",
     desc_offline_home_assistant: "All entities unavailable (started {since}).",
     offline_sleepy: "Sleepy device (battery or Zigbee end device): longer grace period.",
@@ -590,6 +591,11 @@ const TEXT = {
     rediscover_certificate: "Certificate checked again.",
     cert_cloud: "Managed by the manufacturer (cloud): not checked",
     desc_ip_conflict: "{ip} is used by more than one device.",
+    desc_ip_reused: "{ip} is listed for different devices (their MAC addresses differ), but only one has it now. HomeCMDB keeps them apart. Check the DHCP lease or reservation in your router.",
+    reuse_now: "has the address now",
+    reuse_before: "had the address before",
+    reuse_reserved: "reserved for this device",
+    f_former_ip: "Now used by another device",
     rule_update_available: "Update available",
     rule_router_privileges: "Router key has more rights than needed",
     desc_router_privileges: "The API key can also read: {privileges}. HomeCMDB only reads; use a separate read-only user (Settings → HomeCMDB → Configure → Router shows how).",
@@ -1267,6 +1273,7 @@ const TEXT = {
     rule_offline: "Offline",
     rule_new_device: "Nieuw apparaat op het netwerk",
     rule_ip_conflict: "IP-adresconflict",
+    rule_ip_reused: "IP-adres opnieuw uitgedeeld, controleer dit",
     desc_offline_router: "Laatst gezien door de router {since}.",
     desc_offline_home_assistant: "Alle entiteiten onbeschikbaar (begonnen {since}).",
     offline_sleepy: "Slapend apparaat (batterij of Zigbee-eindapparaat): langere wachttijd.",
@@ -1335,6 +1342,11 @@ const TEXT = {
     rediscover_certificate: "Certificaat opnieuw gecontroleerd.",
     cert_cloud: "Beheerd door de fabrikant (cloud): niet gecontroleerd",
     desc_ip_conflict: "{ip} wordt door meer dan één apparaat gebruikt.",
+    desc_ip_reused: "{ip} staat bij verschillende apparaten (hun MAC-adressen verschillen), maar één ervan heeft het nu. HomeCMDB houdt ze apart. Controleer de DHCP-lease of reservering in je router.",
+    reuse_now: "heeft het adres nu",
+    reuse_before: "had het adres eerder",
+    reuse_reserved: "gereserveerd voor dit apparaat",
+    f_former_ip: "Nu bij een ander apparaat",
     rule_update_available: "Update beschikbaar",
     rule_router_privileges: "Routersleutel heeft meer rechten dan nodig",
     desc_router_privileges: "De API-sleutel kan ook lezen: {privileges}. HomeCMDB leest alleen; gebruik een aparte gebruiker met alleen leesrechten (Instellingen → HomeCMDB → Configureren → Router legt uit hoe).",
@@ -2128,7 +2140,9 @@ class HomeCMDBPanel extends HTMLElement {
       ${(p.details.services || []).length ? `<div class="sub">${esc(this._t("svc_affects", { services: p.details.services.map((id) => this._byId.get(id)?.name || id).join(", ") }))}</div>` : ""}
       ${(p.details.clients || [])
         .map((c) => `<div class="sub">${esc(
-          [c.mac, c.hostname, c.vendor, (c.seen_in || []).join("+"), c.random_mac ? this._t("hint_random_mac") : ""]
+          (p.rule === "ip_reused"
+            ? [c.name, c.mac, this._t(c.has_it_now ? "reuse_now" : c.reserved ? "reuse_reserved" : "reuse_before")]
+            : [c.mac, c.hostname, c.vendor, (c.seen_in || []).join("+"), c.random_mac ? this._t("hint_random_mac") : ""])
             .filter(Boolean)
             .join(" · "),
         )}</div>`)
@@ -4871,6 +4885,7 @@ class HomeCMDBPanel extends HTMLElement {
       <h3>${esc(this._t("section_network"))}</h3>
       <dl>
         ${field("f_ip", ci.ip_addresses)}
+        ${field("f_former_ip", ci.former_ip_addresses)}
         ${field("f_hostname", ci.hostname)}
         ${field("f_transport", ci.transport ? this._t(`tr_${ci.transport}`) : null)}
         ${field("f_connection", ci.connection_type ? [this._t(`conn_${ci.connection_type}`), ci.wifi_band].filter(Boolean).join(" · ") : null)}

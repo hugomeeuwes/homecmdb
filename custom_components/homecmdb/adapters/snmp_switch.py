@@ -46,6 +46,7 @@ SYS_NAME = "1.3.6.1.2.1.1.5.0"
 BASE_BRIDGE_ADDRESS = "1.3.6.1.2.1.17.1.1.0"
 IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
 IF_TYPE = "1.3.6.1.2.1.2.2.1.3"
+IF_PHYS_ADDRESS = "1.3.6.1.2.1.2.2.1.6"
 IF_SPEED = "1.3.6.1.2.1.2.2.1.5"
 IF_ADMIN = "1.3.6.1.2.1.2.2.1.7"
 IF_OPER = "1.3.6.1.2.1.2.2.1.8"
@@ -239,6 +240,7 @@ class SnmpSwitchAdapter(DeviceAdapter):
                     for k, v in (await snmp.walk(IF_SPEED)).items()
                     if isinstance(v, int)
                 }
+            tables["own_macs"] = await snmp.walk(IF_PHYS_ADDRESS)
             tables["bridge_ports"] = await snmp.walk(BASE_PORT_IFINDEX)
             fdb = await snmp.walk(Q_TP_FDB_PORT)
             status = await snmp.walk(Q_TP_FDB_STATUS) if fdb else {}
@@ -353,5 +355,10 @@ def build_data(
         manufacturer=vendor(system.get(SYS_OBJECT_ID)),
         model=descr.splitlines()[0][:80] if descr else None,
         mac=_mac_bytes(bridge_mac),
+        own_macs=[
+            mac
+            for raw in tables.get("own_macs", {}).values()
+            if (mac := _mac_bytes(raw)) and mac != "00:00:00:00:00:00"
+        ],
         ports=ports,
     )

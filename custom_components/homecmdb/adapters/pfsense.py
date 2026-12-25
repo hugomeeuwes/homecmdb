@@ -26,6 +26,7 @@ from .base import (
     NetworkClient,
     RouterAdapter,
     RouterInfo,
+    lease_end,
     normalize_mac,
 )
 from .opnsense import parse_wan, upstream_interfaces
@@ -135,6 +136,7 @@ def parse_clients(
             # "active/online" or "idle/offline"
             online="online" in str(row.get("online_status") or "").lower(),
             static_lease=static,
+            lease_end=lease_end(row.get("ends")),
             seen_in="dhcp",
         )
     return clients

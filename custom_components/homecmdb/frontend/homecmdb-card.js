@@ -26,6 +26,7 @@ const TEXT = {
     rule_offline: "Offline",
     rule_new_device: "New device",
     rule_ip_conflict: "IP conflict",
+    rule_ip_reused: "IP address handed out again",
     rule_update_available: "Update",
     rule_battery_low: "Battery low",
     rule_supply_low: "Printer supply low",
@@ -50,6 +51,7 @@ const TEXT = {
     rule_offline: "Offline",
     rule_new_device: "Nieuw apparaat",
     rule_ip_conflict: "IP-conflict",
+    rule_ip_reused: "IP-adres opnieuw uitgedeeld",
     rule_update_available: "Update",
     rule_battery_low: "Batterij bijna leeg",
     rule_supply_low: "Toner of inkt bijna op",
@@ -213,7 +215,7 @@ class HomeCMDBCard extends HTMLElement {
 
   _what(problem) {
     let text = this._t(`rule_${problem.rule}`);
-    if (problem.rule === "ip_conflict" && problem.ip) text += ` ${problem.ip}`;
+    if (["ip_conflict", "ip_reused"].includes(problem.rule) && problem.ip) text += ` ${problem.ip}`;
     if (problem.rule === "vulnerability" && problem.count) text += ` (${problem.count})`;
     return text;
   }

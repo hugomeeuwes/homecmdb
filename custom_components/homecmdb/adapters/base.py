@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 import aiohttp
@@ -35,6 +36,22 @@ def normalize_mac(mac: str | None) -> str | None:
     if len(hexdigits) != 12:
         return None
     return ":".join(hexdigits[i : i + 2] for i in range(0, 12, 2))
+
+
+def lease_end(value: Any) -> float | None:
+    """The end of a lease as a number: epoch seconds, or a date and time."""
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        return float(value) or None
+    except (TypeError, ValueError):
+        pass
+    try:
+        moment = datetime.fromisoformat(str(value).strip().replace("/", "-"))
+    except ValueError:
+        return None
+    # The router's own clock without a zone: leases are only compared.
+    return moment.replace(tzinfo=moment.tzinfo or UTC).timestamp()
 
 
 @dataclass(slots=True)
@@ -81,6 +98,9 @@ class NetworkClient:
     # Seen on an upstream (WAN / provider) interface of the router, e.g. a
     # provider gateway: not a device of the home network.
     upstream: bool = False
+    # Running DHCP leases: address -> when it ends. Only for comparing leases
+    # of one router with each other, so any growing number will do.
+    leases: dict[str, float] = field(default_factory=dict)
 
     def merge(
         self,
@@ -92,6 +112,7 @@ class NetworkClient:
         online: bool = False,
         static_lease: bool = False,
         own: bool = False,
+        lease_end: float | None = None,
         seen_in: str,
     ) -> None:
         """Add what one source says about this client."""
@@ -101,6 +122,8 @@ class NetworkClient:
             self.active_ips = []
         if online and ip and ip not in self.active_ips:
             self.active_ips.append(ip)
+        if ip and lease_end:
+            self.leases[ip] = max(lease_end, self.leases.get(ip, 0))
         self.hostname = self.hostname or hostname or None
         self.vendor = self.vendor or vendor or None
         self.interface = self.interface or interface or None

@@ -26,6 +26,7 @@ from .base import (
     NetworkClient,
     RouterAdapter,
     RouterInfo,
+    lease_end,
     normalize_mac,
 )
 
@@ -296,6 +297,15 @@ class OPNsenseAdapter(RouterAdapter):
                 seen_in="ndp",
             )
 
+        # OPNsense calls a dynamic lease "online" when its address is in use,
+        # also when another device uses it now, and a reservation when its
+        # device is there, also on another address. ARP tells who has what.
+        user_of: dict[str, set[str]] = {}
+        for mac, client in clients.items():
+            for ip in client.active_ips or []:
+                user_of.setdefault(ip, set()).add(mac)
+        on_network = set().union(*user_of.values())
+
         for rows in lease_sets:
             for row in rows:
                 static = row.get("type") == "static" or _truthy(row.get("is_reserved"))
@@ -303,13 +313,17 @@ class OPNsenseAdapter(RouterAdapter):
                     continue
                 if (client := client_for(row.get("mac") or row.get("hwaddr"))) is None:
                     continue
+                ip = row.get("address")
+                seen_elsewhere = ip in user_of or client.mac in on_network
                 client.merge(
-                    ip=row.get("address"),
+                    ip=ip,
                     hostname=row.get("hostname"),
                     vendor=row.get("man"),
                     interface=row.get("if_descr") or row.get("if"),
-                    online=row.get("status") == "online",
+                    online=row.get("status") == "online"
+                    and (client.mac in user_of.get(ip, ()) or not seen_elsewhere),
                     static_lease=static,
+                    lease_end=lease_end(row.get("expire") or row.get("ends")),
                     seen_in="dhcp",
                 )
         apply_dns_names(clients, dns_names(unbound_rows, dnsmasq_rows))

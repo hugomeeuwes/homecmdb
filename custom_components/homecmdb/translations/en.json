@@ -486,6 +486,7 @@
         "offline": "Offline",
         "new_device": "New device on the network",
         "ip_conflict": "IP conflict",
+        "ip_reused": "IP address handed out again",
         "update_available": "Update available",
         "battery_low": "Battery low",
         "warranty_expiring": "Warranty ends soon",

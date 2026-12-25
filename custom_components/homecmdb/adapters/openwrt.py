@@ -251,6 +251,8 @@ class OpenWrtAdapter(RouterAdapter):
                 seen_in="dhcp",
                 online=False,
                 static_lease=expires is False or expires == -1,
+                # Seconds left.
+                lease_end=expires if isinstance(expires, int) and expires > 0 else None,
             )
         for lease in leases.get("dhcp6_leases") or []:
             if (mac := normalize_mac(lease.get("macaddr"))) is None:

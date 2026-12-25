@@ -76,6 +76,7 @@ HomeCMDB only reads from your devices, never changes them (see [Sources and perm
 | Last seen, Rediscover, private MAC bundling, cloud certificates | New in 0.53 |
 | Map icons, own icons, firmware lookup at TP-Link | New in 0.55 |
 | Port scan of little-known devices | Open ports and what they point to, made from the usual port numbers (new in 0.79) |
+| IP address handed out again | Matching by MAC address instead of IP address, and the notice (new in 0.80) |
 | Map arrangements, grouping per room/class/service, folding a branch | New in 0.62 |
 
 If you use HomeCMDB with one of the areas in the second table, please report whether it works, also when it does: that is how it moves to the first table.
