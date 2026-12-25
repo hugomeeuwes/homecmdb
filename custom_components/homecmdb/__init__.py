@@ -25,6 +25,7 @@ from .const import (
     CONF_IMAGE_UPDATES_ENABLED,
     CONF_MESH_ENABLED,
     CONF_NVD_API_KEY,
+    CONF_PORT_SCAN_ENABLED,
     CONF_REPORT_ENABLED,
 )
 from .cve import SIGNAL_CVE_UPDATED, CveChecker
@@ -33,6 +34,7 @@ from .manuals import async_register_views
 from .mesh import Zigbee2MqttMesh
 from .outdated import OutdatedChecker
 from .panel import async_register_panel, async_unregister_panel
+from .port_scan import PortScanner
 from .problems import ProblemManager
 from .report import WeeklyReport
 from .router import RouterCoordinator, create_adapter, router_config
@@ -56,6 +58,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
             hass, manager, images=images, eol=eol, firmware=firmware
         )
         await manager.outdated.async_setup()
+    # The button always works; scanning by itself is off by default.
+    manager.port_scanner = PortScanner(
+        hass, manager, automatic=bool(entry.options.get(CONF_PORT_SCAN_ENABLED))
+    )
+    await manager.port_scanner.async_setup()
     await manager.async_setup()
     entry.runtime_data = manager
 
@@ -158,6 +165,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) ->
         if manager.cve is not None:
             manager.cve.async_shutdown()
             await manager.cve.async_flush()
+        await manager.port_scanner.async_shutdown()
         manager.async_shutdown()
         await manager.async_flush()
     return unloaded

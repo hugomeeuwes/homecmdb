@@ -53,6 +53,7 @@ from .const import (
     CONF_MESH_ENABLED,
     CONF_NVD_API_KEY,
     CONF_OFFLINE_GRACE,
+    CONF_PORT_SCAN_ENABLED,
     CONF_PROBLEM_EVENTS,
     CONF_PROBLEMS_ENABLED,
     CONF_REPORT_DAY,
@@ -363,7 +364,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                 **{
                     **{key: bool(user_input.get(key)) for key in _MODULE_TOGGLES},
                     CONF_CVE_ENABLED: bool(user_input.get(CONF_CVE_ENABLED)),
-                    **{key: bool(user_input.get(key)) for key in _ONLINE_TOGGLES},
+                    **{key: bool(user_input.get(key)) for key in _OPT_IN_TOGGLES},
                     CONF_NVD_API_KEY: (user_input.get(CONF_NVD_API_KEY) or "").strip(),
                     CONF_IPAM_SUBNETS: ", ".join(
                         str(n) for n in parse_subnets(user_input.get(CONF_IPAM_SUBNETS))
@@ -389,7 +390,7 @@ class HomeCMDBOptionsFlow(OptionsFlow):
                     ): bool,
                     **{
                         vol.Required(key, default=options.get(key, False)): bool
-                        for key in _ONLINE_TOGGLES
+                        for key in _OPT_IN_TOGGLES
                     },
                     vol.Required(
                         CONF_CHANGE_DAYS,
@@ -845,11 +846,12 @@ _MODULE_TOGGLES = (
     CONF_CERTS_ENABLED,
     CONF_API_ENABLED,
 )
-# Modules that look things up online: off by default.
-_ONLINE_TOGGLES = (
+# Off by default: they look things up online or probe devices.
+_OPT_IN_TOGGLES = (
     CONF_IMAGE_UPDATES_ENABLED,
     CONF_EOL_ENABLED,
     CONF_FIRMWARE_LOOKUP_ENABLED,
+    CONF_PORT_SCAN_ENABLED,
 )
 
 

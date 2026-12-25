@@ -536,6 +536,47 @@ const TEXT = {
     last_seen_unknown: "Unknown",
     last_seen_via_network: "on the network",
     last_seen_via_home_assistant: "via Home Assistant",
+    port_scan: "Port scan",
+    port_scan_busy: "Scanning ports…",
+    port_scan_title: "Tries about 45 usual ports of this device to find out what it may be. Nothing is sent and nobody logs in; a firewall or virus scanner may report it. Takes up to about 15 seconds.",
+    section_port_scan: "Port scan",
+    ps_open: "Open ports",
+    ps_none: "None of the tried ports is open. That is normal for phones, tablets and many small devices, so it says little.",
+    ps_silent: "No answer at all. The device may be asleep or away, or its firewall ignores everything.",
+    ps_at: "Scanned",
+    ps_guess: "Assumption",
+    ps_no_guess: "These ports do not point to one kind of device.",
+    ps_likely: "Probably {kind}",
+    ps_possible: "Possibly {kind}",
+    ps_because: "because of open port(s) {ports}",
+    ps_use: "Use class {class}",
+    ps_dismiss: "Not right",
+    ps_suggestions: "Recognised by port scan ({count})",
+    ps_suggestions_hint: "An assumption from the open ports, not a fact. Nothing changes until you choose.",
+    ps_kind_apple_mobile: "an iPhone or iPad",
+    ps_kind_proxmox: "a Proxmox VE server",
+    ps_kind_mikrotik: "a MikroTik router or switch",
+    ps_kind_android_tv: "a TV or media player with Android TV / Google TV",
+    ps_kind_samsung_tv: "a Samsung TV",
+    ps_kind_lg_tv: "an LG TV",
+    ps_kind_cast: "a Chromecast or other Google Cast device",
+    ps_kind_sonos: "a Sonos speaker",
+    ps_kind_heos: "a Denon or Marantz device with HEOS",
+    ps_kind_printer: "a printer",
+    ps_kind_camera: "a camera or video recorder",
+    ps_kind_esphome: "an ESPHome device",
+    ps_kind_tuya: "a Tuya device",
+    ps_kind_home_assistant: "a machine running Home Assistant",
+    ps_kind_windows: "a Windows computer",
+    ps_kind_nas: "a NAS",
+    ps_kind_plex: "a media server with Plex",
+    ps_kind_roku: "a Roku player or TV",
+    ps_kind_mac: "a Mac",
+    ps_kind_airplay: "an AirPlay device (Apple TV, HomePod, TV, Mac)",
+    ps_kind_router_dns: "a router or DNS server",
+    ps_kind_mqtt: "a machine with an MQTT broker",
+    ps_kind_file_server: "a computer or NAS that shares files",
+    ps_kind_linux: "a Linux computer or server",
     rediscover: "Rediscover",
     rediscovering: "Rediscovering…",
     rediscover_title: "Ask the router and the connections of this item again, check whether it answers on its addresses and check its certificate. Home Assistant integrations are not asked to poll (cloud services count requests).",
@@ -1237,6 +1278,47 @@ const TEXT = {
     last_seen_unknown: "Onbekend",
     last_seen_via_network: "op het netwerk",
     last_seen_via_home_assistant: "via Home Assistant",
+    port_scan: "Poortscan",
+    port_scan_busy: "Poorten scannen…",
+    port_scan_title: "Probeert ongeveer 45 gebruikelijke poorten van dit apparaat om te achterhalen wat het kan zijn. Er wordt niets verstuurd en niet ingelogd; een firewall of virusscanner kan het melden. Duurt hoogstens zo'n 15 seconden.",
+    section_port_scan: "Poortscan",
+    ps_open: "Open poorten",
+    ps_none: "Geen van de geprobeerde poorten staat open. Dat is normaal voor telefoons, tablets en veel kleine apparaten, dus het zegt weinig.",
+    ps_silent: "Helemaal geen antwoord. Het apparaat slaapt misschien, is weg, of de firewall negeert alles.",
+    ps_at: "Gescand",
+    ps_guess: "Aanname",
+    ps_no_guess: "Deze poorten wijzen niet op één soort apparaat.",
+    ps_likely: "Waarschijnlijk {kind}",
+    ps_possible: "Mogelijk {kind}",
+    ps_because: "vanwege open poort(en) {ports}",
+    ps_use: "Klasse {class} gebruiken",
+    ps_dismiss: "Klopt niet",
+    ps_suggestions: "Herkend via poortscan ({count})",
+    ps_suggestions_hint: "Een aanname op basis van de open poorten, geen feit. Er verandert niets tot jij kiest.",
+    ps_kind_apple_mobile: "een iPhone of iPad",
+    ps_kind_proxmox: "een Proxmox VE-server",
+    ps_kind_mikrotik: "een router of switch van MikroTik",
+    ps_kind_android_tv: "een tv of mediaspeler met Android TV / Google TV",
+    ps_kind_samsung_tv: "een Samsung-tv",
+    ps_kind_lg_tv: "een LG-tv",
+    ps_kind_cast: "een Chromecast of ander Google Cast-apparaat",
+    ps_kind_sonos: "een Sonos-speaker",
+    ps_kind_heos: "een Denon- of Marantz-apparaat met HEOS",
+    ps_kind_printer: "een printer",
+    ps_kind_camera: "een camera of videorecorder",
+    ps_kind_esphome: "een ESPHome-apparaat",
+    ps_kind_tuya: "een Tuya-apparaat",
+    ps_kind_home_assistant: "een machine waarop Home Assistant draait",
+    ps_kind_windows: "een Windows-computer",
+    ps_kind_nas: "een NAS",
+    ps_kind_plex: "een mediaserver met Plex",
+    ps_kind_roku: "een Roku-speler of -tv",
+    ps_kind_mac: "een Mac",
+    ps_kind_airplay: "een AirPlay-apparaat (Apple TV, HomePod, tv, Mac)",
+    ps_kind_router_dns: "een router of DNS-server",
+    ps_kind_mqtt: "een machine met een MQTT-broker",
+    ps_kind_file_server: "een computer of NAS die bestanden deelt",
+    ps_kind_linux: "een Linux-computer of -server",
     rediscover: "Opnieuw ontdekken",
     rediscovering: "Bezig met ontdekken…",
     rediscover_title: "Vraag de router en de koppelingen van dit item opnieuw, kijk of het op zijn adressen antwoordt en controleer het certificaat. Integraties in Home Assistant worden niet gevraagd te verversen (clouddiensten tellen verzoeken).",
@@ -1803,6 +1885,7 @@ class HomeCMDBPanel extends HTMLElement {
     this._renderProblems();
     this._renderSuggestions();
     this._renderNames();
+    this._renderPortScans();
     this._renderDetail();
   }
 
@@ -2652,6 +2735,7 @@ class HomeCMDBPanel extends HTMLElement {
       <div class="suggestion-box problem-box" id="problems" hidden></div>
       <div class="suggestion-box" id="suggestions" hidden></div>
       <div class="suggestion-box" id="names" hidden></div>
+      <div class="suggestion-box" id="port-scans" hidden></div>
       <div class="map-wrap" id="map-wrap" hidden>
         <div class="map-tools">
           <div class="filters" id="map-options">
@@ -2881,6 +2965,12 @@ class HomeCMDBPanel extends HTMLElement {
       if (action === "ci") this._select(value);
       else if (action === "set-name") this._setName(ci, value);
     });
+    root.getElementById("port-scans").addEventListener("click", (ev) => {
+      const target = ev.target.closest("[data-action]");
+      if (!target) return;
+      if (target.dataset.action === "ci") this._select(target.dataset.value);
+      else this._onPortScanClick(target);
+    });
     root.getElementById("detail").addEventListener("click", (ev) => {
       const target = ev.target.closest("[data-action]");
       if (!target) return;
@@ -2888,6 +2978,8 @@ class HomeCMDBPanel extends HTMLElement {
       const { action, value } = target.dataset;
       if (action === "close") this._select(null);
       else if (action === "rediscover") this._rediscover(this._selected);
+      else if (action === "port-scan") this._portScan(this._selected);
+      else if (action.startsWith("ps-")) this._onPortScanClick(target);
       else if (action === "set-name") this._setName(target.dataset.ci, value);
       else if (action === "edit") {
         this._editing = this._selected;
@@ -3969,6 +4061,73 @@ class HomeCMDBPanel extends HTMLElement {
     return `${this._absolute(ci.last_seen)} (${this._relative(ci.last_seen)})${via}`;
   }
 
+  async _portScan(ciId) {
+    if (!ciId || this._portScanning) return;
+    this._portScanning = ciId;
+    this._renderDetail();
+    await this._action({ type: "homecmdb/port_scan", ci_id: ciId });
+    this._portScanning = null;
+    this._renderDetail();
+  }
+
+  _onPortScanClick({ dataset: { action, ci, value } }) {
+    if (action === "ps-use") {
+      this._action({ type: "homecmdb/set_overrides", ci_id: ci, values: { ci_class: value } });
+    } else if (action === "ps-dismiss") {
+      this._action({ type: "homecmdb/port_scan/dismiss", ci_id: ci });
+    }
+  }
+
+  /** What the open ports point to, and why: always worded as an assumption. */
+  _portScanGuess({ guess }) {
+    const text = this._t(`ps_${guess.certainty}`, { kind: this._t(`ps_kind_${guess.kind}`) });
+    return `<strong>${esc(text)}</strong> <span class="sub">(${esc(this._t("ps_because", { ports: guess.ports.join(", ") }))})</span>`;
+  }
+
+  _portScanButtons(ci) {
+    if (!ci.port_scan.suggest) return "";
+    const cls = ci.port_scan.guess.ci_class;
+    return `<div class="buttons">
+      <button class="action" data-action="ps-use" data-ci="${esc(ci.ci_id)}" data-value="${esc(cls)}">${esc(this._t("ps_use", { class: this._className(cls) }))}</button>
+      <button class="action secondary" data-action="ps-dismiss" data-ci="${esc(ci.ci_id)}">${esc(this._t("ps_dismiss"))}</button></div>`;
+  }
+
+  _portScanSection(ci) {
+    const scan = ci.port_scan;
+    if (!scan?.at) return "";
+    const ports = scan.open.map((o) => `${o.port} (${o.service})`).join(", ");
+    const found = !scan.open.length
+      ? `<p class="sub">${esc(this._t(scan.reachable ? "ps_none" : "ps_silent"))}</p>`
+      : "";
+    return `<h3>${esc(this._t("section_port_scan"))}</h3>${found}
+      <dl>
+        ${ports ? `<dt>${esc(this._t("ps_guess"))}</dt><dd>${scan.guess ? this._portScanGuess(scan) : esc(this._t("ps_no_guess"))}${this._portScanButtons(ci)}</dd>
+        <dt>${esc(this._t("ps_open"))}</dt><dd>${esc(ports)}</dd>` : ""}
+        <dt>${esc(this._t("ps_at"))}</dt><dd>${esc(this._absolute(scan.at))} · ${esc(scan.address)}</dd>
+      </dl>`;
+  }
+
+  _renderPortScans() {
+    const box = this.shadowRoot.getElementById("port-scans");
+    if (!box) return;
+    const items = this._cis.filter((ci) => ci.port_scan?.suggest && !ci.stale);
+    box.hidden = !items.length;
+    if (!items.length) return;
+    const open = box.querySelector("details")?.open ? "open" : "";
+    box.innerHTML = `<details ${open}>
+      <summary>${esc(this._t("ps_suggestions", { count: items.length }))}</summary>
+      <p class="sub">${esc(this._t("ps_suggestions_hint"))}</p>
+      <ul class="suggestions">${items
+        .map(
+          (ci) => `<li>
+            <div><button class="link" data-action="ci" data-value="${esc(ci.ci_id)}">${esc(ci.name)}</button> → ${this._portScanGuess(ci.port_scan)}</div>
+            ${this._portScanButtons(ci)}
+          </li>`,
+        )
+        .join("")}</ul>
+    </details>`;
+  }
+
   async _rediscover(ciId) {
     if (!ciId || this._rediscovering) return;
     this._rediscovering = ciId;
@@ -4605,6 +4764,12 @@ class HomeCMDBPanel extends HTMLElement {
         `<button class="action secondary" data-action="rediscover" ${busy ? "disabled" : ""} title="${esc(this._t("rediscover_title"))}">${esc(this._t(busy ? "rediscovering" : "rediscover"))}</button>`,
       );
     }
+    if (ci.port_scannable) {
+      const busy = this._portScanning === ci.ci_id;
+      actions.push(
+        `<button class="action secondary" data-action="port-scan" ${this._portScanning ? "disabled" : ""} title="${esc(this._t("port_scan_title"))}">${esc(this._t(busy ? "port_scan_busy" : "port_scan"))}</button>`,
+      );
+    }
     if (ci.ha_device_id && ci.present_in_ha) {
       actions.push(
         `<button class="action" data-action="navigate" data-value="/config/devices/device/${esc(ci.ha_device_id)}">${esc(this._t("open_device"))}</button>`,
@@ -4662,6 +4827,7 @@ class HomeCMDBPanel extends HTMLElement {
       </div>
       ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
       ${this._rediscovered?.ci_id === ci.ci_id ? `<div class="sub rediscover-result">${esc(this._rediscoverText(this._rediscovered))}</div>` : ""}
+      ${this._portScanSection(ci)}
       ${this._notesSection(ci)}
       ${
         ciProblems.length

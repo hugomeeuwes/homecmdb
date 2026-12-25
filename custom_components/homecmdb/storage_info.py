@@ -18,6 +18,7 @@ STORE_KEYS: tuple[tuple[str, str], ...] = (
     (f"{DOMAIN}.changes", "changes"),
     (f"{DOMAIN}.cve", "cve"),
     (f"{DOMAIN}.report", "report"),
+    (f"{DOMAIN}.port_scan", "port_scan"),
 )
 
 

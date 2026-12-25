@@ -74,6 +74,9 @@ CONF_IMAGE_UPDATES_ENABLED: Final = "image_updates_enabled"
 CONF_EOL_ENABLED: Final = "eol_enabled"
 # Newest firmware per model on the manufacturer's download page.
 CONF_FIRMWARE_LOOKUP_ENABLED: Final = "firmware_lookup_enabled"
+# Port scan of little-known items by itself (off by default); the button of
+# an item always works.
+CONF_PORT_SCAN_ENABLED: Final = "port_scan_enabled"
 CONF_CERT_DAYS: Final = "cert_days"  # warn this many days before expiry
 DEFAULT_CERT_DAYS: Final = 30
 CERT_DAY_CHOICES: Final = (7, 14, 21, 30, 60, 90)

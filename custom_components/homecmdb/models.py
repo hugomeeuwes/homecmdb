@@ -174,6 +174,9 @@ class ConfigurationItem:
     # chose a better name, and a better name that is only a guess.
     original_name: str | None = None
     name_suggestion: str | None = None
+    # Open ports and what they point to (see port_scan.py); empty = not scanned.
+    port_scan: dict[str, Any] = field(default_factory=dict)
+    port_scannable: bool = False  # little is known and it has a home address
     name_by_user: bool = False  # renamed by the user in Home Assistant
 
     def as_dict(self) -> dict[str, Any]:
