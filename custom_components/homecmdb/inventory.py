@@ -140,6 +140,7 @@ from .mesh import (
     zwave_key,
 )
 from .models import ConfigurationItem, Interface, Member, Relationship, Suggestion
+from .names import improve_names
 from .proxmox import (
     DOMAIN_PROXMOX,
     KIND_CLASS,
@@ -949,6 +950,7 @@ class InventoryManager(ConnectionMergeMixin):
             self.outdated.async_apply(self.cis)
         self._ha_last_seen()
         self._mark_stale(now)
+        improve_names(self.cis, self._place_names())
         for ci in self.cis.values():
             ci.removable = self._is_removable(ci)
         self.services = map_services(self.cis, self.relationships)
@@ -959,6 +961,14 @@ class InventoryManager(ConnectionMergeMixin):
             # similar volatile data is written on shutdown (storage-friendly).
             self._dirty = False
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    def _place_names(self) -> set[str]:
+        """Names of the home, its areas and floors: a place, not a device."""
+        return {
+            self.hass.config.location_name,
+            *(a.name for a in ar.async_get(self.hass).async_list_areas()),
+            *(f.name for f in fr.async_get(self.hass).async_list_floors()),
+        }
 
     def _ha_last_seen(self) -> None:
         """ "Last seen" for every CI with Home Assistant devices.
@@ -1294,6 +1304,7 @@ class InventoryManager(ConnectionMergeMixin):
             members=member_info,
             class_reason=class_reason if sources["ci_class"] == SOURCE_GUESS else None,
             transport=transport,
+            name_by_user=any(p.device.name_by_user for p in parts),
             **values,
         )
 

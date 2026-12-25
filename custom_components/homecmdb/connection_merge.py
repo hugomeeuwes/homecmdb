@@ -72,6 +72,7 @@ from .const import (
 )
 from .cve import is_generic_model
 from .models import ConfigurationItem, Interface, Relationship
+from .names import disk_name
 from .proxmox import DOMAIN_PROXMOX, host_matches, same_name, url_host
 from .run_state import set_run_state
 
@@ -339,10 +340,7 @@ class ConnectionMergeMixin:
             )
         disks: dict[str, str] = {}  # device name -> CI id
         for disk in data.disks:
-            name = (
-                " ".join(p for p in (disk.get("vendor"), disk.get("model")) if p)
-                or disk["device"]
-            )
+            name = disk_name(disk.get("vendor"), disk.get("model")) or disk["device"]
             values: dict[str, Any] = {
                 "name": f"{name} ({disk['device']}, {nas.name})",
                 "ci_class": CLASS_HARDWARE,
@@ -898,7 +896,7 @@ class ConnectionMergeMixin:
     ) -> None:
         """Physical disks of a hypervisor node: hardware, part of the host."""
         for disk in node.disks:
-            name = " ".join(p for p in (disk.get("vendor"), disk.get("model")) if p)
+            name = disk_name(disk.get("vendor"), disk.get("model"))
             ci = self._record_ci(
                 "pve_disk",
                 f"{conn_id}/{node.name}/{disk.get('serial') or disk['device']}",

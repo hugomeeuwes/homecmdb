@@ -152,7 +152,7 @@ async def test_omv_storage(
         }
     ]
     disk = next(c for c in inv.cis.values() if c.serial_number == "WD-123")
-    assert disk.name == "ATA WDC WD40EFRX-68N (sda, omv)"
+    assert disk.name == "WDC WD40EFRX-68N (sda, omv)"
     assert disk.storage["smart"] == "BAD_SECTOR"
     rels = {(r.from_ci, r.type, r.to_ci) for r in inv.relationships}
     assert (disk.ci_id, "part_of", nas.ci_id) in rels

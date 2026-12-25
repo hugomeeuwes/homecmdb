@@ -209,7 +209,10 @@ def find_suggestions(
     for ci in sorted(cis.values(), key=lambda c: c.name.lower()):
         if ci.disabled or ci.stale or ci.connection:
             continue
-        text = " ".join(filter(None, (ci.name, ci.hostname, ci.model, ci.manufacturer)))
+        text = " ".join(filter(
+                None,
+                (ci.name, ci.original_name, ci.hostname, ci.model, ci.manufacturer),
+            ))
         for sig in SIGNATURES:
             if not (
                 sig.pattern.search(text)
