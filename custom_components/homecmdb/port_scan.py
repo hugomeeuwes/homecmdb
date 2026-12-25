@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import ipaddress
 import logging
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -51,8 +53,15 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_KEY = f"{DOMAIN}.port_scan"
 STORAGE_VERSION = 1
 
-TIMEOUT = 1.5  # seconds per port
-PARALLEL = 8  # ports at a time: gentle for the device and the Raspberry Pi
+# Seconds per port: a lost first packet is sent again after one second.
+TIMEOUT = 2.5
+FIRST_PORT = 80
+FIRST_TIMEOUT = 5.0
+# A look-up on the network fails after about three seconds. A quicker "host
+# unreachable" is a firewall that says no.
+ABSENT_AFTER = 1.0
+MAX_ADDRESSES = 2  # of one device
+PARALLEL = 12  # ports at a time: gentle for the device and the Raspberry Pi
 START_DELAY = 300  # seconds after start, when the router has been read
 CHECK_INTERVAL = timedelta(hours=1)  # looks for items that are due
 RESCAN = timedelta(days=7)
@@ -111,8 +120,16 @@ PORTS: dict[int, str] = {
     62078: "Apple device sync",
 }
 
+ANSWERED = "answered"  # open or refused: the device is there
+SILENT = "silent"  # no answer to anything
+ABSENT = "absent"  # nobody has this address now
+
 LIKELY = "likely"
 POSSIBLE = "possible"
+
+
+class HostAbsent(Exception):
+    """Nothing on the network has this address."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,14 +230,23 @@ def little_known(ci: ConfigurationItem) -> bool:
 
 
 async def _try_port(ip: str, port: int, timeout: float) -> bool | None:
-    """True: open. False: refused, so the device is there. None: silence."""
+    """True: open. False: refused, so the device is there. None: silence.
+
+    Raises HostAbsent when the network itself says that nobody is there.
+    """
+    started = time.monotonic()
     try:
         _reader, writer = await asyncio.wait_for(
             asyncio.open_connection(ip, port), timeout
         )
     except (ConnectionRefusedError, ConnectionResetError):
         return False
-    except (OSError, TimeoutError):
+    except (OSError, TimeoutError) as err:
+        if (
+            getattr(err, "errno", None) in (errno.EHOSTUNREACH, errno.EHOSTDOWN)
+            and time.monotonic() - started >= ABSENT_AFTER
+        ):
+            raise HostAbsent from err
         return None
     writer.close()
     with contextlib.suppress(OSError, TimeoutError):
@@ -228,17 +254,36 @@ async def _try_port(ip: str, port: int, timeout: float) -> bool | None:
     return True
 
 
-async def scan_address(ip: str, timeout: float = TIMEOUT) -> tuple[list[int], bool]:
-    """(open ports, whether anything answered) of one address."""
+async def scan_address(ip: str, timeout: float = TIMEOUT) -> tuple[list[int], str]:
+    """(open ports, ANSWERED / SILENT / ABSENT) of one address."""
+    # One port first, with time to look the device up on the network (ARP) and
+    # to wake it. An address that nobody has is then not scanned at all.
+    try:
+        first = await _try_port(ip, FIRST_PORT, FIRST_TIMEOUT)
+    except HostAbsent:
+        return [], ABSENT
     limit = asyncio.Semaphore(PARALLEL)
 
     async def one(port: int) -> bool | None:
         async with limit:
-            return await _try_port(ip, port, timeout)
+            try:
+                return await _try_port(ip, port, timeout)
+            except HostAbsent:
+                return None
 
-    answers = await asyncio.gather(*(one(port) for port in PORTS))
-    open_ports = [p for p, a in zip(PORTS, answers, strict=True) if a]
-    return open_ports, any(a is not None for a in answers)
+    rest = [p for p in PORTS if p != FIRST_PORT]
+    answers = dict(
+        zip(rest, await asyncio.gather(*(one(p) for p in rest)), strict=True)
+    )
+    answers[FIRST_PORT] = first
+    open_ports = sorted(p for p, answer in answers.items() if answer)
+    heard = any(answer is not None for answer in answers.values())
+    return open_ports, ANSWERED if heard else SILENT
+
+
+def _state(result: dict[str, Any]) -> str:
+    """How a stored scan ended (0.79.0 only kept whether anything answered)."""
+    return result.get("state") or (ANSWERED if result.get("reachable") else SILENT)
 
 
 class PortScanner:
@@ -250,7 +295,7 @@ class PortScanner:
         self.inventory = inventory
         self.automatic = automatic
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-        # CI id -> {"at", "address", "open", "reachable", "dismissed"}
+        # CI id -> {"at", "address", "open", "state", "online", "dismissed"}
         self.results: dict[str, dict[str, Any]] = {}
         self._lock = asyncio.Lock()  # one device at a time
         self._unsubs: list[Callable[[], None]] = []
@@ -294,42 +339,84 @@ class PortScanner:
         self.results = {k: v for k, v in self.results.items() if k in cis}
         self._store.async_delay_save(self._data, 5)
 
-    def address(self, ci: ConfigurationItem) -> str | None:
-        """The address to scan: private IPv4, and not another device's by now."""
+    def _holders(self) -> tuple[dict[str, str], dict[str, set[str]]]:
+        """(MAC -> its address on the wifi, address -> MACs that use it now).
+
+        A router can list several addresses of one device, and one address for
+        two devices, for a while after a change. The access point knows the one
+        address that a device has now.
+        """
+        wifi = getattr(self.inventory, "wifi", None)
+        network = getattr(self.inventory, "network", None)
+        current = {
+            mac.lower(): c.ip
+            for mac, c in (wifi.clients if wifi else {}).items()
+            if c.online and c.ip
+        }
+        users: dict[str, set[str]] = {}
+        for mac, ip in current.items():
+            users.setdefault(ip, set()).add(mac)
+        claimed = set(users)
+        for mac, client in (network.clients if network else {}).items():
+            live = client.active_ips
+            if live is None:
+                live = client.ips if client.online else []
+            for ip in live:
+                if ip not in claimed:
+                    users.setdefault(ip, set()).add(mac.lower())
+        return current, users
+
+    def addresses(
+        self,
+        ci: ConfigurationItem,
+        holders: tuple[dict[str, str], dict[str, set[str]]] | None = None,
+    ) -> list[str]:
+        """Private IPv4 addresses to scan, the one in use now first.
+
+        Never an address that another device uses now.
+        """
         if ci.upstream:
-            return None
-        taken: set[str] = set()
-        if not ci.online:
-            # Its old address may have gone to a device that is online.
-            taken = {
-                ip
-                for other in self.inventory.cis.values()
-                if other.online and other.ci_id != ci.ci_id
-                for ip in other.ip_addresses
-            }
-        return next(
-            (ip for ip in ci.ip_addresses if _private_ipv4(ip) and ip not in taken),
-            None,
-        )
+            return []
+        current, users = holders or self._holders()
+        macs = {i.address.lower() for i in ci.interfaces if i.kind == "mac"}
+        own = [
+            ip
+            for ip in dict.fromkeys([*(current.get(m) for m in macs), *ci.ip_addresses])
+            if ip and _private_ipv4(ip) and not users.get(ip, set()) - macs
+        ]
+        in_use = [ip for ip in own if ip in users]
+        # Without live data any known address is worth a try.
+        return (in_use or own)[:MAX_ADDRESSES]
 
     async def async_scan(self, ci_id: str) -> dict[str, Any]:
         """Scan one item now; returns its result."""
         ci = self.inventory.cis.get(ci_id)
         if ci is None:
             raise ValueError(f"Unknown CI {ci_id}")
-        if (address := self.address(ci)) is None:
+        addresses = self.addresses(ci)
+        if not addresses:
             raise ValueError("No address on the home network to scan")
+        online = ci.online
+        best: tuple[str, list[int], str] | None = None
         async with self._lock:
-            open_ports, reachable = await self.scan(address)
+            for address in addresses:
+                open_ports, state = await self.scan(address)
+                if best is None or best[2] == ABSENT or state == ANSWERED:
+                    best = (address, open_ports, state)
+                if state == ANSWERED:
+                    break
+        assert best is not None
+        address, open_ports, state = best
         old = self.results.get(ci_id, {})
         self.results[ci_id] = {
             "at": dt_util.utcnow().isoformat(),
             "address": address,
             "open": open_ports,
-            "reachable": reachable,
+            "state": state,
+            "online": online,
             "dismissed": old.get("dismissed", []),
         }
-        _LOGGER.debug("Port scan of %s: %s", address, open_ports)
+        _LOGGER.debug("Port scan of %s: %s %s", address, state, open_ports)
         self._save()
         self.inventory.async_connection_updated()
         return self.describe(ci)
@@ -344,12 +431,12 @@ class PortScanner:
         self._save()
 
     def _is_due(self, ci: ConfigurationItem, now: datetime) -> bool:
-        if not (ci.online and little_known(ci) and self.address(ci)):
+        if not (ci.online and little_known(ci) and self.addresses(ci)):
             return False
         result = self.results.get(ci.ci_id)
         if result is None:
             return True
-        wait = RESCAN if result["reachable"] else RETRY
+        wait = RESCAN if _state(result) == ANSWERED else RETRY
         return now - datetime.fromisoformat(result["at"]) >= wait
 
     async def async_scan_due(self) -> None:
@@ -374,7 +461,8 @@ class PortScanner:
         return {
             "at": result["at"],
             "address": result["address"],
-            "reachable": result["reachable"],
+            "state": _state(result),
+            "online": result.get("online"),
             "open": [{"port": p, "service": PORTS.get(p, "")} for p in result["open"]],
             "guess": guess,
             # A class to accept: only when it would tell something new.
@@ -389,6 +477,7 @@ class PortScanner:
     @callback
     def async_apply(self, cis: dict[str, ConfigurationItem]) -> None:
         """Put the results on the items (each rebuild)."""
+        holders = self._holders()
         for ci in cis.values():
             ci.port_scan = self.describe(ci)
-            ci.port_scannable = little_known(ci) and self.address(ci) is not None
+            ci.port_scannable = little_known(ci) and bool(self.addresses(ci, holders))

@@ -538,11 +538,14 @@ const TEXT = {
     last_seen_via_home_assistant: "via Home Assistant",
     port_scan: "Port scan",
     port_scan_busy: "Scanning ports…",
-    port_scan_title: "Tries about 45 usual ports of this device to find out what it may be. Nothing is sent and nobody logs in; a firewall or virus scanner may report it. Takes up to about 15 seconds.",
+    port_scan_title: "Tries about 45 usual ports of this device to find out what it may be. Nothing is sent and nobody logs in; a firewall or virus scanner may report it. Takes up to about 20 seconds.",
     section_port_scan: "Port scan",
     ps_open: "Open ports",
     ps_none: "None of the tried ports is open. That is normal for phones, tablets and many small devices, so it says little.",
     ps_silent: "No answer at all. The device may be asleep or away, or its firewall ignores everything.",
+    ps_silent_online: "The device is online but ignores every port that was tried. Many phones and smart devices do that, so scanning again is not likely to tell more.",
+    ps_silent_offline: "No answer. The device was offline at that moment; try again when it is online.",
+    ps_absent: "Nothing uses this address now, so the device is off or away. Try again when it is online.",
     ps_at: "Scanned",
     ps_guess: "Assumption",
     ps_no_guess: "These ports do not point to one kind of device.",
@@ -1280,11 +1283,14 @@ const TEXT = {
     last_seen_via_home_assistant: "via Home Assistant",
     port_scan: "Poortscan",
     port_scan_busy: "Poorten scannen…",
-    port_scan_title: "Probeert ongeveer 45 gebruikelijke poorten van dit apparaat om te achterhalen wat het kan zijn. Er wordt niets verstuurd en niet ingelogd; een firewall of virusscanner kan het melden. Duurt hoogstens zo'n 15 seconden.",
+    port_scan_title: "Probeert ongeveer 45 gebruikelijke poorten van dit apparaat om te achterhalen wat het kan zijn. Er wordt niets verstuurd en niet ingelogd; een firewall of virusscanner kan het melden. Duurt meestal hoogstens zo'n 20 seconden.",
     section_port_scan: "Poortscan",
     ps_open: "Open poorten",
     ps_none: "Geen van de geprobeerde poorten staat open. Dat is normaal voor telefoons, tablets en veel kleine apparaten, dus het zegt weinig.",
     ps_silent: "Helemaal geen antwoord. Het apparaat slaapt misschien, is weg, of de firewall negeert alles.",
+    ps_silent_online: "Het apparaat is online, maar negeert alle geprobeerde poorten. Veel telefoons en slimme apparaten doen dat, dus nog een keer scannen levert waarschijnlijk niets op.",
+    ps_silent_offline: "Geen antwoord. Het apparaat was op dat moment offline; probeer het opnieuw als het online is.",
+    ps_absent: "Niemand gebruikt dit adres nu, dus het apparaat staat uit of is weg. Probeer het opnieuw als het online is.",
     ps_at: "Gescand",
     ps_guess: "Aanname",
     ps_no_guess: "Deze poorten wijzen niet op één soort apparaat.",
@@ -4096,8 +4102,10 @@ class HomeCMDBPanel extends HTMLElement {
     const scan = ci.port_scan;
     if (!scan?.at) return "";
     const ports = scan.open.map((o) => `${o.port} (${o.service})`).join(", ");
+    const silent = { true: "ps_silent_online", false: "ps_silent_offline" }[scan.online] || "ps_silent";
+    const reason = { answered: "ps_none", absent: "ps_absent" }[scan.state] || silent;
     const found = !scan.open.length
-      ? `<p class="sub">${esc(this._t(scan.reachable ? "ps_none" : "ps_silent"))}</p>`
+      ? `<p class="sub">${esc(this._t(reason))}</p>`
       : "";
     return `<h3>${esc(this._t("section_port_scan"))}</h3>${found}
       <dl>
