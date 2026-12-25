@@ -196,6 +196,17 @@ async def test_known_items_have_no_button(hass: HomeAssistant) -> None:
     assert not little_known(_by_mac(manager))
 
 
+async def test_readable_name_made_from_a_code(hass: HomeAssistant) -> None:
+    """A name that HomeCMDB made up around a serial number still says little."""
+    manager = await _start(
+        hass, FakeScan([]), _client(hostname="23HW018304", vendor="Synology")
+    )
+    ci = _by_mac(manager)
+    assert ci.port_scannable
+    ci.class_reason = None  # leaves only the name to go by
+    assert little_known(ci)
+
+
 async def test_automatic_is_off_by_default(hass: HomeAssistant) -> None:
     """Without the option nothing is ever scheduled."""
     assert CONF_PORT_SCAN_ENABLED in _OPT_IN_TOGGLES

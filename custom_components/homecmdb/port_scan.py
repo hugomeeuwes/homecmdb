@@ -207,7 +207,8 @@ def little_known(ci: ConfigurationItem) -> bool:
         ci.class_reason in ("vendor", "random_mac")
         # A name the user chose is as good as knowing it.
         or ci.sources.get("name") != SOURCE_MANUAL
-        and rate(ci, ci.name) != CLEAR
+        # "Maker (code)" was made from a code: what the source said counts.
+        and rate(ci, ci.original_name or ci.name) != CLEAR
     )
 
 

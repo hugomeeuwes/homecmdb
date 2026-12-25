@@ -47,6 +47,9 @@ TRANSIENT_DAY_CHOICES: Final = (0, 1, 2, 3, 7)
 DEFAULT_TRANSIENT_DAYS: Final = 1
 #: Seen for less than this from first to last sighting = seen only briefly.
 TRANSIENT_SPAN_HOURS: Final = 24
+# A private MAC that was in use for longer is kept as long as it was in use
+# (a phone keeps one address per wifi network), but at most this many days.
+PRIVATE_MAC_KEEP_DAYS: Final = 7
 # Follow a device that changes its private (random) MAC address: same host
 # name + both MACs locally administered = the same device.
 CONF_FOLLOW_RANDOM_MAC: Final = "follow_random_mac"

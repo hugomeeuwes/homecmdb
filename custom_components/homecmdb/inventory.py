@@ -70,6 +70,7 @@ from .const import (
     HASSIO_SPECIAL,
     INTEGRATION_CLASS_MAP,
     MANUAL_REL_TYPES,
+    PRIVATE_MAC_KEEP_DAYS,
     REBUILD_COOLDOWN,
     REL_CONNECTED_TO,
     REL_PART_OF,
@@ -100,6 +101,7 @@ from .duplicates import (
     configured_hosts,
     connection_suggestions,
     container_kind,
+    name_suggestions,
     same_vm_pairs,
 )
 from .energy import (
@@ -973,7 +975,13 @@ class InventoryManager(ConnectionMergeMixin):
             self.outdated.async_apply(self.cis)
         self._ha_last_seen()
         self._mark_stale(now)
-        improve_names(self.cis, self._place_names())
+        improve_names(
+            self.cis,
+            self._place_names(),
+            self.hass.config.location_name,
+            dutch=(self.hass.config.language or "en").lower().startswith("nl"),
+        )
+        self.suggestions += self._new_suggestions(name_suggestions(self.cis))
         if self.port_scanner is not None:
             self.port_scanner.async_apply(self.cis)
         for ci in self.cis.values():
@@ -988,9 +996,8 @@ class InventoryManager(ConnectionMergeMixin):
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 
     def _place_names(self) -> set[str]:
-        """Names of the home, its areas and floors: a place, not a device."""
+        """Names of the areas and floors: a place, not a device."""
         return {
-            self.hass.config.location_name,
             *(a.name for a in ar.async_get(self.hass).async_list_areas()),
             *(f.name for f in fr.async_get(self.hass).async_list_floors()),
         }
@@ -1110,7 +1117,13 @@ class InventoryManager(ConnectionMergeMixin):
                 ):
                     ci.transient = True
                     # Whichever setting hides it first.
-                    limit_for_ci = max(filter(None, (limit, short_limit)))
+                    keep = short_limit
+                    if throwaway:
+                        # In use for days: a phone's fixed address on this
+                        # network, that may only be away for the weekend.
+                        used = min(last - first, timedelta(days=PRIVATE_MAC_KEEP_DAYS))
+                        keep = min(short_limit, now_dt - used)
+                    limit_for_ci = max(filter(None, (limit, keep)))
                 else:
                     throwaway = False
                     limit_for_ci = limit
@@ -2073,14 +2086,30 @@ class InventoryManager(ConnectionMergeMixin):
 
         made = {ci_id for ci_id in self.cis if self._from_connection(ci_id)}
         skip = {self._ha_machine} if self._ha_machine else set()
+        # The best evidence first.
+        self.suggestions = [
+            *self._new_suggestions(
+                (
+                    *self._same_vm,
+                    *address_suggestions(self.cis, self.relationships, hosts, skip),
+                    *connection_suggestions(
+                        self.cis, self.relationships, made, identity
+                    ),
+                    *(
+                        current(self.together.suggestions, self.cis)
+                        if self.together
+                        else ()
+                    ),
+                )
+            ),
+            *self.suggestions,
+        ]
+
+    def _new_suggestions(self, found: Iterable[Suggestion]) -> list[Suggestion]:
+        """Those not suggested yet, and not turned down by the user."""
         known = {frozenset((s.ci_a, s.ci_b)) for s in self.suggestions}
         more: list[Suggestion] = []
-        for sug in (
-            *self._same_vm,
-            *address_suggestions(self.cis, self.relationships, hosts, skip),
-            *connection_suggestions(self.cis, self.relationships, made, identity),
-            *(current(self.together.suggestions, self.cis) if self.together else ()),
-        ):
+        for sug in found:
             key = frozenset((sug.ci_a, sug.ci_b))
             if key in known or any(
                 pair(a, b) in self._splits
@@ -2090,14 +2119,52 @@ class InventoryManager(ConnectionMergeMixin):
                 continue
             known.add(key)
             more.append(sug)
-        # The best evidence first.
-        self.suggestions = more + self.suggestions
+        return more
 
     def _new_record(self, now: str, **data: Any) -> str:
         ci_id = f"ci_{uuid.uuid4().hex[:12]}"
         self._records[ci_id] = {"first_seen": now, **data}
         self._dirty = True
         return ci_id
+
+    def _drop_old_private_macs(self, clients: dict[str, NetworkClient]) -> None:
+        """Leave out private (random) MACs that HomeCMDB never saw online.
+
+        Access point systems and DHCP leases go on listing addresses that a
+        phone or watch used once. As items they said nothing, and came back
+        each time they were cleaned up. When one is online it is added.
+        Addresses of Home Assistant devices and items the user worked on stay.
+        """
+        if not transient_days(self.entry.options):
+            return
+        old = {
+            mac for mac, c in clients.items() if is_random_mac(mac) and not c.online
+        }
+        records = {r["mac"]: i for i, r in self._records.items() if "mac" in r}
+        in_ha = {
+            i.address.lower()
+            for ci in self.cis.values()
+            if ci.ha_device_id
+            for i in ci.interfaces
+            if i.kind == "mac"
+        }
+        in_manual_relation = {c for rel in self._manual_relations for c in rel[::2]}
+        for mac in old - in_ha:
+            ci_id = records.get(mac)
+            if ci_id is not None:
+                record = self._records[ci_id]
+                if (
+                    record.get("last_seen")
+                    or record.get("old_macs")
+                    or record.get("manual")
+                    or ci_id in self._member_of
+                    or not self._may_forget(ci_id, record, in_manual_relation)
+                ):
+                    continue
+                del self._records[ci_id]
+                self.cis.pop(ci_id, None)
+                self._dirty = True
+            del clients[mac]
 
     def _merge_network(self, now: str) -> None:
         """Add router data: enrich known CIs, add devices only the router sees.
@@ -2113,6 +2180,7 @@ class InventoryManager(ConnectionMergeMixin):
         clients = self._network_clients(
             snapshot, wifi, neighbors, self._neighbor_hostnames()
         )
+        self._drop_old_private_macs(clients)
 
         ci_by_mac: dict[str, str] = {}
         # Present HA devices first, so they win over removed ones.

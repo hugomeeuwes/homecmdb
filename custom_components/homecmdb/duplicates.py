@@ -10,7 +10,9 @@ were merged in:
   same machine in an integration and in a HomeCMDB connection;
 * ``same_disk``: the same for a disk, by serial number or device name;
 * ``same_vm``: two systems (not programs) were both found to be the one that
-  runs in the same virtual machine.
+  runs in the same virtual machine;
+* ``same_name``: a network client carries the name that a device in Home
+  Assistant ended up with (reconcile.py compares the names of the sources).
 
 These are suggestions only: nothing is merged before the user agrees. Every
 lookup goes through an index, so the work grows with the number of items and
@@ -40,6 +42,7 @@ from .const import (
     REL_RUNS_ON,
     SOURCE_MANUAL,
 )
+from .guess import host_key
 from .models import ConfigurationItem, Relationship, Suggestion
 from .proxmox import url_host
 
@@ -47,6 +50,7 @@ REASON_ADDRESS = "host_address"
 REASON_CONTAINER = "same_container"
 REASON_DISK = "same_disk"
 REASON_SAME_VM = "same_vm"
+REASON_NAME = "same_name"
 
 KIND_CONTAINER = "container"
 KIND_STACK = "stack"
@@ -72,6 +76,7 @@ _SYSTEM_CLASSES = {
     CLASS_UNKNOWN,
 }
 _MIN_SERIAL = 6
+_MIN_NAME = 6
 _MAX_DEPTH = 8
 
 
@@ -156,6 +161,37 @@ def address_suggestions(
                 continue
             result.append(Suggestion(ci_id, other.ci_id, REASON_ADDRESS))
     return result
+
+
+def name_suggestions(cis: dict[str, ConfigurationItem]) -> list[Suggestion]:
+    """Network clients named like one device of Home Assistant.
+
+    One phone can be several clients: it has another (private) MAC address on
+    each wifi network, and the app in Home Assistant knows none of them. So
+    every client with the name is suggested, but only for a specific name
+    ("iPhone" is not) that no second device in Home Assistant has.
+    """
+    devices: dict[str, list[str]] = defaultdict(list)
+    clients: dict[str, list[str]] = defaultdict(list)
+    for ci in cis.values():
+        if ci.disabled or ci.stale or ci.upstream or ci.manual:
+            continue
+        in_ha = bool(ci.ha_device_id)
+        if in_ha and (not ci.present_in_ha or ci.ci_class in _NOT_A_DEVICE):
+            continue
+        if not in_ha and not any(i.kind == "mac" for i in ci.interfaces):
+            continue
+        for name in {
+            _norm(host_key(n)) for n in (ci.name, ci.hostname if not in_ha else None)
+        }:
+            if len(name) >= _MIN_NAME:
+                (devices if in_ha else clients)[name].append(ci.ci_id)
+    return [
+        Suggestion(devices[name][0], client, REASON_NAME)
+        for name, ids in clients.items()
+        if len(devices.get(name, ())) == 1
+        for client in ids
+    ]
 
 
 def same_vm_pairs(

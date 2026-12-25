@@ -452,7 +452,7 @@ async def test_cve_bad_api_key(
     ]
     assert len(calls) == 2
     assert calls[0][3].get("apiKey") == "wrong" and "apiKey" not in (calls[1][3] or {})
-    hub = next(c for c in manager.cis.values() if c.name == "Hub")
+    hub = next(c for c in manager.cis.values() if c.name.endswith("Hub"))
     assert status["items"][hub.ci_id]["state"] == "pending"
 
     # Any other 404 is not blamed on the key: NVD's own message is shown and

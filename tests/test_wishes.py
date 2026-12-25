@@ -219,3 +219,69 @@ async def test_rediscover_command(hass: HomeAssistant, hass_ws_client) -> None:
     assert result["router_ok"] is None
     await client.send_json_auto_id({"type": "homecmdb/rediscover", "ci_id": "nope"})
     assert (await client.receive_json())["error"]["code"] == "not_found"
+
+
+async def test_old_private_macs_do_not_come_back(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """An access point system goes on listing the addresses of long ago."""
+    entry = await _setup(hass)
+    manager = entry.runtime_data
+    old, used, fixed = "da:00:00:00:00:01", "da:00:00:00:00:02", "d8:00:00:00:00:03"
+
+    def see(online: bool) -> set[str]:
+        manager.async_set_network(
+            _snapshot(
+                NetworkClient(mac=old, online=False, hostname="phone_1a2b"),
+                NetworkClient(mac=used, online=online, hostname="phone_3c4d"),
+                NetworkClient(mac=fixed, online=False, hostname="laptop-x"),
+            )
+        )
+        return {
+            i.address
+            for c in manager.cis.values()
+            for i in c.interfaces
+            if i.kind == "mac"
+        }
+
+    # Never seen online: only the device with a fixed MAC is an item.
+    assert see(True) == {used, fixed}
+    # Away for three hours: stays. After more than a day: gone for good.
+    freezer.tick(timedelta(hours=3))
+    assert see(False) == {used, fixed}
+    freezer.tick(timedelta(days=2))
+    assert see(False) == {fixed}
+    assert see(False) == {fixed}
+    # Back online: an item again. In use for five days, it may be away for
+    # a few days, and what the user entered keeps it for good.
+    assert see(True) == {used, fixed}
+    freezer.tick(timedelta(days=5))
+    see(True)
+    freezer.tick(timedelta(days=3))
+    assert see(False) == {used, fixed}
+    freezer.tick(timedelta(days=3))
+    assert see(False) == {fixed}
+    see(True)
+    phone = next(c for c in manager.cis.values() if c.random_mac)
+    manager.async_set_overrides(phone.ci_id, {"name": "Phone of Sam"})
+    freezer.tick(timedelta(days=20))
+    assert see(False) == {used, fixed}
+
+
+async def test_items_made_from_old_private_macs_go(hass: HomeAssistant) -> None:
+    """Items that an earlier version made are cleaned up right away."""
+    entry = await _setup(hass)
+    manager = entry.runtime_data
+    now = "2026-01-01T00:00:00+00:00"
+    plain = manager._new_record(now, mac="da:00:00:00:00:01", hostname="phone_1a2b")
+    noted = manager._new_record(
+        now, mac="da:00:00:00:00:02", overrides={"notes": "guest"}
+    )
+    manager.async_set_network(
+        _snapshot(
+            NetworkClient(mac="da:00:00:00:00:01", online=False),
+            NetworkClient(mac="da:00:00:00:00:02", online=False),
+        )
+    )
+    assert plain not in manager.cis
+    assert noted in manager.cis
