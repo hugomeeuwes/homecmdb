@@ -519,6 +519,7 @@ class InventoryManager(ConnectionMergeMixin):
         self.cis: dict[str, ConfigurationItem] = {}
         self.relationships: list[Relationship] = []
         self.services: dict[str, list[str]] = {}
+        self.port_scanner: Any = None  # PortScanner, set by async_setup_entry
         self.outdated: Any = None  # OutdatedChecker when a module is on
         self.suggestions: list[Suggestion] = []
         # Manual identification decisions, as pairs of record ids.
@@ -973,6 +974,8 @@ class InventoryManager(ConnectionMergeMixin):
         self._ha_last_seen()
         self._mark_stale(now)
         improve_names(self.cis, self._place_names())
+        if self.port_scanner is not None:
+            self.port_scanner.async_apply(self.cis)
         for ci in self.cis.values():
             ci.removable = self._is_removable(ci)
         self.services = map_services(self.cis, self.relationships)

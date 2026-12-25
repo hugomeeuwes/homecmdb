@@ -122,6 +122,7 @@
           "image_updates_enabled": "Controleren op nieuwere Docker-images (vraagt de image-registries)",
           "eol_enabled": "Einde ondersteuning controleren (endoflife.date)",
           "firmware_lookup_enabled": "Nieuwste firmware opzoeken bij de fabrikant (nu TP-Link)",
+          "port_scan_enabled": "Poorten van weinig bekende apparaten automatisch scannen",
           "nvd_api_key": "NVD API-sleutel (optioneel)",
           "change_days": "Wijzigingshistorie bewaren",
           "ipam_enabled": "IP-overzicht (per subnet)",
@@ -134,6 +135,7 @@
           "image_updates_enabled": "Eens per dag per container: wijst de tag (bijv. 1.27 of latest) naar een nieuwer image dan het draaiende? Alleen een gratis controle per image, tenzij de tag verschoven is. Vereist een Docker- of Portainer-koppeling.",
           "eol_enabled": "Eens per dag: zoekt releasecycli van herkende software en systemen (Proxmox VE, OPNsense, databases, ...) op in de open lijst van endoflife.date en vult het einde van de ondersteuning in. Een datum die je zelf invulde blijft staan.",
           "firmware_lookup_enabled": "Eens per dag, voor apparaten zonder update-entiteit in HA (bijv. TP-Link Easy Smart-switches): leest de downloadpagina van het model en de hardwareversie bij de fabrikant en meldt een nieuwere firmware. Alleen de modelnaam wordt verstuurd.",
+          "port_scan_enabled": "Staat standaard uit. Als je dit aanzet, probeert HomeCMDB ongeveer 45 gebruikelijke poorten van apparaten die online zijn en waar weinig over bekend is, één apparaat tegelijk en elk hoogstens eens per week, en stelt het voor wat voor apparaat het kan zijn. Alleen adressen in je eigen netwerk; er wordt niets verstuurd en niet ingelogd. Een firewall, virusscanner of router kan dit als poortscan melden, en ook apparaten van bezoekers kunnen gescand worden. De knop Poortscan bij een item werkt ook zonder deze instelling.",
           "ipam_subnets": "Gescheiden door komma's, bv. 192.168.0.0/23, 10.0.0.0/16. Leeg: elk adres valt in zijn eigen /24."
         }
       },

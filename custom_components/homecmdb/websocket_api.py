@@ -48,6 +48,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_merge)
     websocket_api.async_register_command(hass, ws_scan)
     websocket_api.async_register_command(hass, ws_rediscover)
+    websocket_api.async_register_command(hass, ws_port_scan)
+    websocket_api.async_register_command(hass, ws_port_scan_dismiss)
     websocket_api.async_register_command(hass, ws_split)
     websocket_api.async_register_command(hass, ws_dismiss)
     websocket_api.async_register_command(hass, ws_problems)
@@ -181,6 +183,45 @@ async def ws_rediscover(
         return
     manager.problems.async_evaluate()
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/port_scan", vol.Required("ci_id"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_port_scan(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Try the usual ports of one item; what is open and what that points to."""
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "HomeCMDB is not loaded")
+        return
+    try:
+        result = await manager.port_scanner.async_scan(msg["ci_id"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "not_possible", str(err))
+        return
+    manager.async_rebuild()  # the panel reads the item again right after this
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/port_scan/dismiss", vol.Required("ci_id"): str}
+)
+@websocket_api.require_admin
+@callback
+def ws_port_scan_dismiss(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Turn down what the port scan of an item suggests."""
+
+    def dismiss(manager) -> None:
+        manager.port_scanner.dismiss(msg["ci_id"])
+        manager.async_rebuild()
+
+    _run(hass, connection, msg, dismiss)
 
 
 @websocket_api.websocket_command(

@@ -63,6 +63,7 @@ All commands need an administrator. Send them with `hass.callWS({type: "homecmdb
 | `homecmdb/export` | `format`: `xlsx` or `csv` |
 | `homecmdb/cve/status`, `homecmdb/cve/set_cpe`, `homecmdb/cve/check` | Vulnerability module |
 | `homecmdb/ipam` | IP addresses per subnet |
+| `homecmdb/port_scan`, `homecmdb/port_scan/dismiss` | Try the usual ports of one item (`ci_id`) and say what they point to; turn that suggestion down |
 | `homecmdb/certs`, `homecmdb/certs/check` | Certificate watch |
 | `homecmdb/report`, `homecmdb/report/create` | Weekly report |
 | `homecmdb/backups`, `homecmdb/backup/create`, `homecmdb/backup/delete`, `homecmdb/backup/restore` | Back-ups |
