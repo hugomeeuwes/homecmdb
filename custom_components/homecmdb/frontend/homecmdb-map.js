@@ -26,6 +26,7 @@ const CLASS_STYLE = {
   iot_device: { color: "#43a047", shape: "ellipse", size: 16 },
   media_device: { color: "#8e24aa", shape: "diamond", size: 20 },
   energy_device: { color: "#f9a825", shape: "star", size: 20 },
+  vehicle: { color: "#3949ab", shape: "round-hexagon", size: 22 },
   client: { color: "#00897b", shape: "ellipse", size: 18 },
   file_system: { color: "#78909c", shape: "barrel", size: 14 },
   operating_system: { color: "#757575", shape: "tag", size: 18 },

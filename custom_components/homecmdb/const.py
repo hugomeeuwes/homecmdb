@@ -119,6 +119,7 @@ CLASS_NETWORK_DEVICE: Final = "network_device"
 CLASS_IOT_DEVICE: Final = "iot_device"
 CLASS_MEDIA_DEVICE: Final = "media_device"
 CLASS_ENERGY_DEVICE: Final = "energy_device"  # meters, solar, batteries, chargers
+CLASS_VEHICLE: Final = "vehicle"  # cars, motorcycles, e-bikes
 CLASS_CLIENT: Final = "client"
 CLASS_HYPERVISOR: Final = "hypervisor"
 CLASS_VIRTUAL_MACHINE: Final = "virtual_machine"
@@ -136,6 +137,7 @@ CI_CLASSES: Final = (
     CLASS_IOT_DEVICE,
     CLASS_MEDIA_DEVICE,
     CLASS_ENERGY_DEVICE,
+    CLASS_VEHICLE,
     CLASS_CLIENT,
     CLASS_HYPERVISOR,
     CLASS_VIRTUAL_MACHINE,
