@@ -1,7 +1,9 @@
 """Port scan: button for little-known items, and by itself only when asked."""
 
 import asyncio
+import errno
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -16,8 +18,11 @@ from custom_components.homecmdb.const import (
     DOMAIN,
 )
 from custom_components.homecmdb.port_scan import (
+    ABSENT,
+    ANSWERED,
     PORTS,
     RULES,
+    SILENT,
     little_known,
     recognise,
     scan_address,
@@ -33,11 +38,11 @@ OTHER = "00:11:22:00:00:02"
 class FakeScan:
     """Answers per address; remembers what was scanned."""
 
-    def __init__(self, open_ports: list[int], reachable: bool = True) -> None:
-        self.answer = (open_ports, reachable)
+    def __init__(self, open_ports: list[int], state: str = ANSWERED) -> None:
+        self.answer = (open_ports, state)
         self.asked: list[str] = []
 
-    async def __call__(self, ip: str) -> tuple[list[int], bool]:
+    async def __call__(self, ip: str) -> tuple[list[int], str]:
         self.asked.append(ip)
         return self.answer
 
@@ -105,7 +110,8 @@ async def test_scan_address(socket_enabled, monkeypatch) -> None:
     monkeypatch.setattr(
         "custom_components.homecmdb.port_scan.PORTS", {port: "x", 1: "closed"}
     )
-    assert await scan_address("127.0.0.1") == ([port], True)
+    monkeypatch.setattr("custom_components.homecmdb.port_scan.FIRST_PORT", 1)
+    assert await scan_address("127.0.0.1") == ([port], ANSWERED)
     await asyncio.sleep(0.05)
     assert received == [b""]
     server.close()
@@ -118,7 +124,85 @@ async def test_scan_address_silent(monkeypatch) -> None:
         raise TimeoutError
 
     monkeypatch.setattr(asyncio, "open_connection", silent)
-    assert await scan_address("192.168.1.9") == ([], False)
+    assert await scan_address("192.168.1.9") == ([], SILENT)
+
+
+async def test_scan_address_absent(monkeypatch) -> None:
+    """Nobody has the address: no scan. A quick refusal is a firewall."""
+    tried = []
+
+    async def unreachable(ip, port):
+        tried.append(port)
+        raise OSError(errno.EHOSTUNREACH, "No route to host")
+
+    monkeypatch.setattr(asyncio, "open_connection", unreachable)
+    assert await scan_address("192.168.1.9") == ([], SILENT)
+    assert len(tried) == len(PORTS)
+    tried.clear()
+    monkeypatch.setattr("custom_components.homecmdb.port_scan.ABSENT_AFTER", 0)
+    assert await scan_address("192.168.1.9") == ([], ABSENT)
+    assert len(tried) == 1
+
+
+async def test_scans_the_address_in_use(hass: HomeAssistant) -> None:
+    """Old leases and addresses of other devices are left alone."""
+    scan = FakeScan([], SILENT)
+    manager = await _start(
+        hass,
+        scan,
+        NetworkClient(
+            mac=MAC,
+            ips=["192.168.1.11", "192.168.1.20", "192.168.1.147"],
+            active_ips=["192.168.1.11", "192.168.1.147"],
+            online=True,
+        ),
+        NetworkClient(
+            mac=OTHER, ips=["192.168.1.11"], active_ips=["192.168.1.11"], online=True
+        ),
+    )
+    ci_id = _by_mac(manager).ci_id
+    result = await manager.port_scanner.async_scan(ci_id)
+    assert scan.asked == ["192.168.1.147"]
+    assert (result["state"], result["online"]) == (SILENT, True)
+    # Shared according to the router: the access point knows whose it is.
+    manager.wifi = SimpleNamespace(
+        clients={MAC: SimpleNamespace(ip="192.168.1.11", online=True)}
+    )
+    ci = manager.cis[ci_id]
+    assert manager.port_scanner.addresses(ci) == ["192.168.1.11", "192.168.1.147"]
+    assert manager.port_scanner.addresses(_by_mac(manager, OTHER)) == []
+
+
+async def test_second_address_when_the_first_is_silent(hass: HomeAssistant) -> None:
+    """A device with two addresses is tried on both."""
+    manager = await _start(
+        hass,
+        FakeScan([]),
+        NetworkClient(mac=MAC, ips=["192.168.1.4", "192.168.1.5"], online=True),
+    )
+
+    async def scan(ip):
+        return ([22], ANSWERED) if ip.endswith(".5") else ([], SILENT)
+
+    manager.port_scanner.scan = scan
+    result = await manager.port_scanner.async_scan(_by_mac(manager).ci_id)
+    assert result["address"] == "192.168.1.5"
+    assert result["guess"]["kind"] == "linux"
+
+
+async def test_result_of_the_first_version(hass: HomeAssistant) -> None:
+    """Scans stored by 0.79.0 still show."""
+    manager = await _start(hass, FakeScan([]), _client())
+    ci = _by_mac(manager)
+    manager.port_scanner.results[ci.ci_id] = {
+        "at": "2026-12-25T09:53:40+00:00",
+        "address": "192.168.1.61",
+        "open": [],
+        "reachable": False,
+        "dismissed": [],
+    }
+    shown = manager.port_scanner.describe(ci)
+    assert (shown["state"], shown["online"]) == (SILENT, None)
 
 
 async def test_button_suggests_and_user_decides(
@@ -233,7 +317,7 @@ async def test_automatic_scan(
     assert scan.asked == ["192.168.1.61"]
 
     freezer.move_to(dt_util.utcnow() + timedelta(days=7, minutes=1))
-    scanner.scan = silent = FakeScan([], reachable=False)
+    scanner.scan = silent = FakeScan([], SILENT)
     await scanner.async_scan_due()
     freezer.move_to(dt_util.utcnow() + timedelta(days=1, minutes=1))
     await scanner.async_scan_due()
@@ -244,7 +328,7 @@ async def test_automatic_scan(
     assert await hass.config_entries.async_unload(entry.entry_id)
     ci_id = _by_mac(manager).ci_id
     stored = hass_storage[f"{DOMAIN}.port_scan"]["data"]["results"]
-    assert stored[ci_id]["reachable"] is False
+    assert stored[ci_id]["state"] == SILENT
 
 
 def test_panel_has_a_text_for_every_kind() -> None:
