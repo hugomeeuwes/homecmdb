@@ -107,6 +107,15 @@ def same_name(a: str | None, b: str | None) -> bool:
     return bool(name_variants(a) & name_variants(b))
 
 
+def other_machine(guest_macs: set[str], macs: set[str], *, passthrough: bool) -> bool:
+    """Whether the MACs prove that an item is not this guest.
+
+    A guest with a network card of the host passed through also has a MAC the
+    hypervisor does not know, so there a difference proves nothing.
+    """
+    return bool(guest_macs and macs and not passthrough and guest_macs.isdisjoint(macs))
+
+
 def url_host(url: str | None) -> str | None:
     """The host of a URL (e.g. a device's configuration URL)."""
     if not url:

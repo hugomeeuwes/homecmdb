@@ -18,6 +18,7 @@ from typing import Any, ClassVar
 
 from .devices import KIND_PRINTER, DeviceData
 from .snmp_switch import (
+    IF_PHYS_ADDRESS,
     SYS_NAME,
     SYS_OBJECT_ID,
     SnmpSwitchAdapter,
@@ -27,7 +28,6 @@ from .snmp_switch import (
 
 HR_DEVICE_DESCR = "1.3.6.1.2.1.25.3.2.1.3"
 HR_PRINTER_STATUS = "1.3.6.1.2.1.25.3.5.1.1"
-IF_PHYS_ADDRESS = "1.3.6.1.2.1.2.2.1.6"
 PRT_SERIAL = "1.3.6.1.2.1.43.5.1.1.17"
 PRT_LIFE_COUNT = "1.3.6.1.2.1.43.10.2.1.4"
 SUPPLY = "1.3.6.1.2.1.43.11.1.1"
@@ -142,14 +142,11 @@ class SnmpPrinterAdapter(SnmpSwitchAdapter):
                 await snmp.walk(SUPPLY_MAX),
                 await snmp.walk(SUPPLY_LEVEL),
             )
-        mac = next(
-            (
-                m
-                for k in sorted(macs)
-                if (m := _mac_bytes(macs[k])) and m != "00:00:00:00:00:00"
-            ),
-            None,
-        )
+        own_macs = [
+            m
+            for k in sorted(macs)
+            if (m := _mac_bytes(macs[k])) and m != "00:00:00:00:00:00"
+        ]
         model = _text(_first(descr))
         maker = _maker(system.get(SYS_OBJECT_ID))
         if model and maker and model.lower().startswith(maker.lower()):
@@ -161,7 +158,8 @@ class SnmpPrinterAdapter(SnmpSwitchAdapter):
             host=self.host,
             manufacturer=maker,
             model=model,
-            mac=mac,
+            mac=own_macs[0] if own_macs else None,
+            own_macs=own_macs,
             serial_number=_text(_first(serial)),
             supplies=supplies,
             page_count=page_count if isinstance(page_count, int) else None,

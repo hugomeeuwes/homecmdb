@@ -81,6 +81,9 @@ class ConfigurationItem:
     removable: bool = False
     # Network data from a router adapter (None = no adapter configured).
     ip_addresses: list[str] = field(default_factory=list)
+    # Addresses the router still lists for this item (an old lease, a
+    # reservation) while another device has them now (see address_use.py).
+    former_ip_addresses: list[str] = field(default_factory=list)
     hostname: str | None = None
     online: bool | None = None
     # Virtual machines and containers: what the hypervisor or container engine

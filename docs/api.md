@@ -34,7 +34,7 @@ actions:
 
 ## Problem rules
 
-`offline`, `new_device` (notice, not counted), `ip_conflict`, `update_available`, `battery_low`, `supply_low`, `storage_problem`, `internet_down`, `warranty_expiring`, `end_of_life`, `certificate_expiring`, `vulnerability`, `router_privileges`, `connection_privileges`, `connection_failed`, `connect_suggestion` (advice, not counted). Severities: `info`, `warning`, `error`. Priority: 1–99 (high ≥ 65, medium ≥ 40). Status: `open`, `ignored`, `exception`, `maintenance`.
+`offline`, `new_device` (notice, not counted), `ip_conflict`, `ip_reused`, `update_available`, `battery_low`, `supply_low`, `storage_problem`, `internet_down`, `warranty_expiring`, `end_of_life`, `certificate_expiring`, `vulnerability`, `router_privileges`, `connection_privileges`, `connection_failed`, `connect_suggestion` (advice, not counted). Severities: `info`, `warning`, `error`. Priority: 1–99 (high ≥ 65, medium ≥ 40). Status: `open`, `ignored`, `exception`, `maintenance`.
 
 ## Websocket commands
 

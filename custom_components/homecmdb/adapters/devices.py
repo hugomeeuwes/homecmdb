@@ -148,6 +148,9 @@ class DeviceData:
     firmware: str | None = None
     hardware_version: str | None = None
     mac: str | None = None
+    # Every MAC of the device itself, when it has more network cards and
+    # ``mac`` may not be the one behind ``host``.
+    own_macs: list[str] = field(default_factory=list)
     ports: list[PortInfo] = field(default_factory=list)
     nodes: list[Node] = field(default_factory=list)
     guests: list[Guest] = field(default_factory=list)

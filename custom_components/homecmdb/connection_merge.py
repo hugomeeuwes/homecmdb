@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Iterable
 from dataclasses import asdict
 from typing import Any
 from urllib.parse import urlparse
@@ -73,7 +74,13 @@ from .const import (
 from .cve import is_generic_model
 from .models import ConfigurationItem, Interface, Relationship
 from .names import disk_name
-from .proxmox import DOMAIN_PROXMOX, host_matches, same_name, url_host
+from .proxmox import (
+    DOMAIN_PROXMOX,
+    host_matches,
+    other_machine,
+    same_name,
+    url_host,
+)
 from .run_state import set_run_state
 
 # Fields a connection may fill in (never over a manual value).
@@ -117,6 +124,20 @@ def _disk_of(fs: dict[str, Any], disks: dict[str, str]) -> str | None:
     return disks.get(base)
 
 
+def ci_macs(ci: ConfigurationItem) -> set[str]:
+    """The MAC addresses of an item, lower case."""
+    return {i.address.lower() for i in ci.interfaces if i.kind == "mac"}
+
+
+def _has_network_passthrough(guest: Guest) -> bool:
+    return any(dev.is_network for dev in guest.passthrough)
+
+
+def _same_card_block(a: str, b: str) -> bool:
+    """MACs that differ only in the last byte: ports of one device."""
+    return a[:-3] == b[:-3]
+
+
 class ConnectionMergeMixin:
     """Part of InventoryManager: merging connection data."""
 
@@ -124,6 +145,18 @@ class ConnectionMergeMixin:
     relationships: list[Relationship]
     _records: dict[str, dict[str, Any]]
     connections: dict[str, Any]
+    #: Items kept apart although they have one address: their MACs differ.
+    address_mismatches: list[dict[str, Any]]
+
+    def _guests_named(self, name: str | None) -> list[Guest]:
+        """Guests with this name that a hypervisor connection reports."""
+        return [
+            guest
+            for _conn_id, coordinator in sorted(self.connections.items())
+            if (data := coordinator.data) is not None and data.kind == KIND_HYPERVISOR
+            for guest in data.guests
+            if same_name(guest.name, name)
+        ]
 
     def _merge_connections(self, now: str) -> None:
         """Merge the latest data of every connection."""
@@ -171,18 +204,37 @@ class ConnectionMergeMixin:
     # --- Finding and making CIs -------------------------------------------
 
     def _find_device_ci(
-        self, host: str | None, mac: str | None, exclude: set[str] | None = None
+        self,
+        host: str | None,
+        mac: str | None,
+        exclude: set[str] | None = None,
+        own_macs: Iterable[str] = (),
     ) -> ConfigurationItem | None:
-        """The CI of a device by MAC, then by address or hostname."""
+        """The CI of a device by MAC, then by address or hostname.
+
+        An item with the address but another MAC is another device, unless
+        the MACs come from one block (a switch and its ports).
+        """
         exclude = exclude or set()
+        known = {m for m in (mac, *own_macs) if m}
+
+        def possible(ci: ConfigurationItem) -> bool:
+            macs = ci_macs(ci)
+            return (
+                not known
+                or not macs
+                or any(_same_card_block(a, b) for a in known for b in macs)
+            )
+
         candidates = sorted(
             (c for c in self.cis.values() if c.ci_id not in exclude),
             key=lambda c: (not c.present_in_ha, not c.present_in_network),
         )
-        if mac:
+        if known:
             for ci in candidates:
-                if any(i.kind == "mac" and i.address == mac for i in ci.interfaces):
+                if known & ci_macs(ci):
                     return ci
+            candidates = [ci for ci in candidates if possible(ci)]
         if host:
             for ci in candidates:
                 if host_matches(host, ci.ip_addresses, ci.hostname):
@@ -216,8 +268,9 @@ class ConnectionMergeMixin:
         self, conn_id: str, data: DeviceData, ci_class: str, now: str
     ) -> ConfigurationItem:
         """The CI of the device a connection logs in on (enriched or made)."""
-        ci = self._find_device_ci(data.host, data.mac)
+        ci = self._find_device_ci(data.host, data.mac, own_macs=data.own_macs)
         if ci is None:
+            other = self._find_device_ci(data.host, None) if data.mac else None
             values: dict[str, Any] = {
                 "name": data.name,
                 "ci_class": ci_class,
@@ -231,6 +284,14 @@ class ConnectionMergeMixin:
                 ip_addresses=[data.host] if _ip_only(data.host) else [],
                 interfaces=[Interface("mac", data.mac)] if data.mac else [],
             )
+            if other is not None and other is not ci and _ip_only(data.host):
+                self.address_mismatches.append(
+                    {
+                        "ip": data.host,
+                        "current": [(data.mac, ci.ci_id)],
+                        "former": [(m, other.ci_id) for m in sorted(ci_macs(other))],
+                    }
+                )
         else:
             for key in _IDENTITY:
                 val = getattr(data, key)
@@ -885,7 +946,14 @@ class ConnectionMergeMixin:
                 )
             ):
                 continue
-            for gci in guest_ci.values():
+            for guest in data.guests:
+                gci = guest_ci[guest.guest_id]
+                if other_machine(
+                    set(guest.macs),
+                    ci_macs(ci),
+                    passthrough=_has_network_passthrough(guest),
+                ):
+                    continue  # same name, but not a card of this guest
                 if same_name(gci.name, ci.name) or same_name(gci.name, ci.hostname):
                     self._set_runs_on(ci.ci_id, gci.ci_id, runs_on)
                     break

@@ -28,6 +28,7 @@ from homeassistant.util import dt as dt_util
 
 from .adapters import NetworkClient, NetworkSnapshot, normalize_mac
 from .adapters.devices import KIND_NEIGHBORS
+from .address_use import shared_addresses
 from .apphost import (
     DEVICE_CLASSES,
     LOOPBACK,
@@ -38,7 +39,7 @@ from .apphost import (
     is_software,
 )
 from .changes import ChangeLog
-from .connection_merge import ConnectionMergeMixin
+from .connection_merge import ConnectionMergeMixin, ci_macs
 from .const import (
     CI_CLASSES,
     CLASS_APPLICATION,
@@ -157,6 +158,7 @@ from .proxmox import (
     SOURCE_PROXMOX,
     ProxmoxDevice,
     host_matches,
+    other_machine,
     proxmox_kind,
     same_name,
     url_host,
@@ -524,6 +526,10 @@ class InventoryManager(ConnectionMergeMixin):
         self.port_scanner: Any = None  # PortScanner, set by async_setup_entry
         self.outdated: Any = None  # OutdatedChecker when a module is on
         self.suggestions: list[Suggestion] = []
+        # Addresses that went to another device: {"ip", "current", "former"}
+        # with (MAC, CI id) pairs (see address_use.py).
+        self.reassigned_addresses: list[dict[str, Any]] = []
+        self.address_mismatches: list[dict[str, Any]] = []
         # Manual identification decisions, as pairs of record ids.
         self._links: set[tuple[str, str]] = set()
         self._splits: set[tuple[str, str]] = set()
@@ -944,6 +950,7 @@ class InventoryManager(ConnectionMergeMixin):
                 old.present_in_network = False
                 old.online = None
                 old.ip_addresses = []
+                old.former_ip_addresses = []
                 cis[ci_id] = old
 
         self.cis = cis
@@ -953,6 +960,8 @@ class InventoryManager(ConnectionMergeMixin):
             if self.entry.options.get(CONF_WIFI_ENABLED, True)
             else None
         )
+        self.reassigned_addresses = []
+        self.address_mismatches = []
         self._merge_network(now)
         self._clean_names()
         self._merge_proxmox(dev_reg, now)
@@ -1382,6 +1391,11 @@ class InventoryManager(ConnectionMergeMixin):
         first = self._member_of.get(groups[0][0], groups[0][0])
         return self._fold_into.get(first, first)
 
+    def shown_as(self, ci_id: str) -> str:
+        """The item that a stored id is part of now (merged or folded)."""
+        ci_id = self._member_of.get(ci_id, ci_id)
+        return self._fold_into.get(ci_id, ci_id)
+
     @callback
     def async_split(self, ci_id: str, record_id: str) -> None:
         """Take one source device out of a merged CI, and keep it out."""
@@ -1695,6 +1709,17 @@ class InventoryManager(ConnectionMergeMixin):
         if not guests:
             return
         has_parent = {r.from_ci for r in self.relationships if r.type == REL_RUNS_ON}
+        named_macs: dict[str, set[str]] = {}
+        # The MACs of each guest, when a Proxmox connection tells them: then a
+        # network item belongs to a guest by MAC only. An address can have
+        # been another device's, so it never links two different MACs.
+        guest_macs: dict[str, set[str]] = {}
+        passthrough: set[str] = set()
+        for p in guests:
+            for guest_data in self._guests_named(self.cis[p.ci_id].name):
+                guest_macs.setdefault(p.ci_id, set()).update(guest_data.macs)
+                if any(dev.is_network for dev in guest_data.passthrough):
+                    passthrough.add(p.ci_id)
         candidates = [
             ci
             for ci in self.cis.values()
@@ -1707,6 +1732,12 @@ class InventoryManager(ConnectionMergeMixin):
         for ci in candidates:
             for p in guests:
                 guest = self.cis[p.ci_id]
+                if other_machine(
+                    guest_macs.get(p.ci_id, set()),
+                    ci_macs(ci),
+                    passthrough=p.ci_id in passthrough,
+                ):
+                    continue
                 if same_name(guest.name, ci.name) or same_name(guest.name, ci.hostname):
                     self.relationships.append(
                         Relationship(ci.ci_id, p.ci_id, REL_RUNS_ON, SOURCE_PROXMOX)
@@ -1717,12 +1748,31 @@ class InventoryManager(ConnectionMergeMixin):
                     for ip in [*ci.ip_addresses, url_host(ci.configuration_url)]:
                         if ip:
                             vm_by_ip.setdefault(ip, p.ci_id)
+                    named_macs.setdefault(p.ci_id, set()).update(ci_macs(ci))
                     break
+        at_ip: dict[str, set[str]] = {}
+        for ci in candidates:
+            if ci.ci_id not in has_parent and ci_macs(ci):
+                for ip in ci.ip_addresses:
+                    at_ip.setdefault(ip, set()).add(ci.ci_id)
         for ci in candidates:
             if ci.ci_id in has_parent:
                 continue
-            vm = next((vm_by_ip[ip] for ip in ci.ip_addresses if ip in vm_by_ip), None)
-            if vm is not None:
+            vm = next(
+                (
+                    vm_by_ip[ip]
+                    for ip in ci.ip_addresses
+                    if ip in vm_by_ip
+                    # Two devices claim it: the address does not say which.
+                    and len(at_ip.get(ip, ())) < 2
+                ),
+                None,
+            )
+            if vm is not None and not other_machine(
+                guest_macs.get(vm) or named_macs.get(vm, set()),
+                ci_macs(ci),
+                passthrough=vm in passthrough,
+            ):
                 self.relationships.append(
                     Relationship(ci.ci_id, vm, REL_RUNS_ON, SOURCE_PROXMOX)
                 )
@@ -1743,17 +1793,13 @@ class InventoryManager(ConnectionMergeMixin):
     @callback
     def async_remove_relation(self, from_ci: str, rel_type: str, to_ci: str) -> None:
         """Remove a relation that was added by hand."""
-
-        def shown(ci_id: str) -> str:
-            """The item a stored id is part of now (merged or folded)."""
-            ci_id = self._member_of.get(ci_id, ci_id)
-            return self._fold_into.get(ci_id, ci_id)
-
         # Merged items may each have had this relation: remove them all.
         kept = [
             r
             for r in self._manual_relations
-            if r[1] != rel_type or shown(r[0]) != from_ci or shown(r[2]) != to_ci
+            if r[1] != rel_type
+            or self.shown_as(r[0]) != from_ci
+            or self.shown_as(r[2]) != to_ci
         ]
         if len(kept) == len(self._manual_relations):
             raise ValueError("Only relations added by hand can be removed")
@@ -2137,9 +2183,7 @@ class InventoryManager(ConnectionMergeMixin):
         """
         if not transient_days(self.entry.options):
             return
-        old = {
-            mac for mac, c in clients.items() if is_random_mac(mac) and not c.online
-        }
+        old = {mac for mac, c in clients.items() if is_random_mac(mac) and not c.online}
         records = {r["mac"]: i for i, r in self._records.items() if "mac" in r}
         in_ha = {
             i.address.lower()
@@ -2382,6 +2426,7 @@ class InventoryManager(ConnectionMergeMixin):
                     )
                 )
                 has_parent.add(ci.ci_id)
+        self._drop_former_addresses(clients, snapshot, ci_by_mac)
         # The main mesh node hangs off the router, also when the router
         # lists it under another MAC than the mesh system reports.
         for ci_id in self._main_aps:
@@ -2395,6 +2440,35 @@ class InventoryManager(ConnectionMergeMixin):
             if ci.online is None and any(i.kind == "mac" for i in ci.interfaces):
                 ci.online = False
                 ci.last_seen = self._records.get(ci.ci_id, {}).get("last_seen")
+
+    def _drop_former_addresses(
+        self,
+        clients: dict[str, NetworkClient],
+        snapshot: NetworkSnapshot | None,
+        ci_by_mac: dict[str, str],
+    ) -> None:
+        """Take an address off the items that no longer have it.
+
+        Everything that matches by address then finds the device that has it
+        now. Which one had it before is kept for the item and the notice.
+        """
+        shared = shared_addresses(clients, snapshot.clients if snapshot else None)
+        for ip, use in shared.items():
+            holders = {ci_by_mac[m] for m in use.current}
+            former = [m for m in use.former if ci_by_mac[m] not in holders]
+            if not former:
+                continue
+            self.reassigned_addresses.append(
+                {
+                    "ip": ip,
+                    "current": [(m, ci_by_mac[m]) for m in use.current],
+                    "former": [(m, ci_by_mac[m]) for m in former],
+                }
+            )
+            for ci_id in {ci_by_mac[m] for m in former}:
+                ci = self.cis[ci_id]
+                ci.ip_addresses = [a for a in ci.ip_addresses if a != ip]
+                ci.former_ip_addresses.append(ip)
 
     def _follow_rotating_macs(
         self, clients: dict[str, NetworkClient], ci_by_record_mac: dict[str, str]
@@ -2536,6 +2610,7 @@ class InventoryManager(ConnectionMergeMixin):
                 c,
                 ips=list(c.ips),
                 seen_in=list(c.seen_in),
+                leases=dict(c.leases),
                 active_ips=None if c.active_ips is None else list(c.active_ips),
             )
             for mac, c in (snapshot.clients if snapshot else {}).items()

@@ -61,6 +61,18 @@ RUNBOOKS: dict[str, dict[str, list[str]]] = {
             "Bekijk de DHCP-leases in de router voor beide MAC-adressen.",
         ],
     },
+    "ip_reused": {
+        "en": [
+            "Look up the address in the DHCP leases and reservations of the router: which MAC address should have it?",
+            "Has the device that uses it now a fixed IP inside the DHCP range? Move it out, or make a reservation.",
+            "Remove an old reservation or lease of a device that no longer uses the address.",
+        ],
+        "nl": [
+            "Zoek het adres op bij de DHCP-leases en reserveringen van de router: welk MAC-adres hoort het te hebben?",
+            "Heeft het apparaat dat het nu gebruikt een vast IP binnen de DHCP-reeks? Zet het erbuiten, of maak een reservering.",
+            "Verwijder een oude reservering of lease van een apparaat dat het adres niet meer gebruikt.",
+        ],
+    },
     "update_available": {
         "en": [
             "Read the release notes for breaking changes.",

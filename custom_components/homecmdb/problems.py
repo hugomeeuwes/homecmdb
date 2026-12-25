@@ -6,6 +6,9 @@ Fixed rules look at the inventory and report problems:
   entities are unavailable (Home Assistant), for longer than a grace period.
 * ``new_device``: the router sees a device that is not in Home Assistant and
   that was first seen after problem detection was switched on.
+* ``ip_reused``: the router lists one IP address for two devices, of which
+  only one has it now (address handed out again, or used by another device
+  than the one it is reserved for);
 * ``ip_conflict``: one IP address is actively used by more than one device
   (different CIs) for longer than a grace period. Only live evidence counts
   (a non-expired ARP entry, an online lease); a stale lease or an ARP entry
@@ -68,6 +71,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import ulid as ulid_util
 
 from .adapters import NetworkClient
+from .address_use import live_ips
 from .const import (
     CLASS_CLIENT,
     CLASS_HARDWARE,
@@ -119,6 +123,7 @@ SAVE_DELAY = 10
 RULE_OFFLINE = "offline"
 RULE_NEW_DEVICE = "new_device"
 RULE_IP_CONFLICT = "ip_conflict"
+RULE_IP_REUSED = "ip_reused"
 RULE_UPDATE = "update_available"
 RULE_ROUTER_PRIVILEGES = "router_privileges"
 RULE_VULNERABILITY = "vulnerability"
@@ -153,6 +158,7 @@ RULES = (
     RULE_OFFLINE,
     RULE_NEW_DEVICE,
     RULE_IP_CONFLICT,
+    RULE_IP_REUSED,
     RULE_UPDATE,
     RULE_BATTERY,
     RULE_SUPPLY,
@@ -243,6 +249,7 @@ class ProblemManager:
         self._learned: dict[str, list[int]] = {}
         # When an IP conflict was first seen, per problem key.
         self._conflict_since: dict[str, datetime] = {}
+        self._reused_since: dict[str, datetime] = {}
         self._unsubs: list[Callable[[], None]] = []
         options = inventory.entry.options
         self.history = ProblemHistory(
@@ -338,6 +345,7 @@ class ProblemManager:
                 *self._check_offline(cis, now),
                 *self._check_new_devices(cis),
                 *self._check_ip_conflicts(cis, now),
+                *self._check_reused_addresses(cis, now),
                 *self._check_updates(cis),
                 *self._check_batteries(),
                 *self._check_supplies(cis),
@@ -634,7 +642,7 @@ class ProblemManager:
         }
         macs_by_ip: dict[str, list[str]] = {}
         for mac, client in snapshot.clients.items():
-            for ip in _live_ips(client):
+            for ip in live_ips(client):
                 macs_by_ip.setdefault(ip, []).append(mac)
         suggested = {
             tuple(sorted((s.ci_a, s.ci_b))) for s in self.inventory.suggestions
@@ -677,6 +685,68 @@ class ProblemManager:
                 )
             )
         self._conflict_since = since_by_key
+        return problems
+
+    def _check_reused_addresses(
+        self, cis: dict[str, ConfigurationItem], now: datetime
+    ) -> list[Problem]:
+        """Addresses of one device that another device has now.
+
+        They are never used to merge or relate the two; the user should know
+        that the router's list is not right (any more). Waits as long as an
+        IP conflict: the router forgets most old entries by itself.
+        """
+        snapshot = self.inventory.network
+        known = snapshot.clients if snapshot is not None else {}
+        problems: list[Problem] = []
+        since_by_key: dict[str, datetime] = {}
+        for use in (
+            *self.inventory.reassigned_addresses,
+            *self.inventory.address_mismatches,
+        ):
+            # Current device first. An item can have been folded into another.
+            ci_ids = list(
+                dict.fromkeys(
+                    self.inventory.shown_as(ci_id)
+                    for _, ci_id in (*use["current"], *use["former"])
+                )
+            )
+            if len(ci_ids) < 2 or not set(ci_ids) <= set(cis):
+                continue  # one device after all
+            macs = {m for m, _ in (*use["current"], *use["former"])}
+            # Other devices are another problem: an old "ignore" does not count.
+            key = f"{RULE_IP_REUSED}:{use['ip']}:{','.join(sorted(macs))}"
+            since = since_by_key[key] = self._reused_since.get(key, now)
+            if now - since < self.conflict_grace:
+                continue
+            problems.append(
+                Problem(
+                    key=key,
+                    rule=RULE_IP_REUSED,
+                    severity=SEVERITY_WARNING,
+                    ci_ids=ci_ids,
+                    since=since.isoformat(),
+                    details={
+                        "ip": use["ip"],
+                        "macs": sorted(macs),
+                        "clients": [
+                            {
+                                "mac": mac,
+                                "ci_id": self.inventory.shown_as(ci_id),
+                                "name": cis[self.inventory.shown_as(ci_id)].name,
+                                "has_it_now": now_there,
+                                "reserved": mac in known and known[mac].static_lease,
+                            }
+                            for now_there, pairs in (
+                                (True, use["current"]),
+                                (False, use["former"]),
+                            )
+                            for mac, ci_id in pairs
+                        ],
+                    },
+                )
+            )
+        self._reused_since = since_by_key
         return problems
 
     def _check_updates(self, cis: dict[str, ConfigurationItem]) -> list[Problem]:
@@ -1550,6 +1620,7 @@ SEVERITY_BASE = {SEVERITY_ERROR: 70, SEVERITY_WARNING: 45, SEVERITY_INFO: 20}
 #: How much a rule matters compared to others of the same severity.
 RULE_WEIGHT = {
     RULE_IP_CONFLICT: 10,
+    RULE_IP_REUSED: -5,
     RULE_VULNERABILITY: 5,
     RULE_OFFLINE: 5,
     RULE_CONNECTION_FAILED: 5,
@@ -1648,13 +1719,6 @@ def _ack_ended(ack: dict[str, Any], problem: Problem | None) -> bool:
     if "ci_ids" in ack:
         return problem is None or not set(problem.ci_ids) <= set(ack["ci_ids"])
     return problem is None
-
-
-def _live_ips(client: NetworkClient) -> list[str]:
-    """IPs a client is using now, by live evidence only."""
-    if client.active_ips is not None:
-        return client.active_ips
-    return client.ips if client.online else []
 
 
 def _is_random_mac(mac: str) -> bool:
