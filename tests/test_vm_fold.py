@@ -89,3 +89,16 @@ def test_split_keeps_them_apart() -> None:
     rels = [_rel("nas", "runs_on", "vm")]
     new, folded = _fold(cis, rels, splits={("vm", "nas")})
     assert folded == {} and new == rels and "vm" in cis
+
+
+def test_file_system_is_never_the_system() -> None:
+    """A partition named after its server ("sda1 (nas)") is not the server."""
+    cis = {
+        c.ci_id: c
+        for c in (
+            _ci("vm", "virtual_machine"),
+            _ci("fs", "file_system", connection="omv"),
+        )
+    }
+    _, folded = _fold(cis, [_rel("fs", "runs_on", "vm")])
+    assert folded == {} and "vm" in cis

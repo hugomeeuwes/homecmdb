@@ -8,7 +8,9 @@ were merged in:
   item now has on the network (Local Tuya, ping, an alarm panel, ...);
 * ``same_container``: a container or Compose project has the same name on the
   same machine in an integration and in a HomeCMDB connection;
-* ``same_disk``: the same for a disk, by serial number or device name.
+* ``same_disk``: the same for a disk, by serial number or device name;
+* ``same_vm``: two systems (not programs) were both found to be the one that
+  runs in the same virtual machine.
 
 These are suggestions only: nothing is merged before the user agrees. Every
 lookup goes through an index, so the work grows with the number of items and
@@ -25,13 +27,18 @@ from typing import Any
 from .apphost import HOST_KEYS, NOT_A_HOST, host_of, is_ip, is_local, short_name
 from .const import (
     CLASS_APPLICATION,
+    CLASS_CLIENT,
     CLASS_CONTAINER,
+    CLASS_HARDWARE,
     CLASS_HYPERVISOR,
+    CLASS_NETWORK_DEVICE,
     CLASS_OPERATING_SYSTEM,
+    CLASS_UNKNOWN,
     CLASS_VIRTUAL_MACHINE,
     REL_CONNECTED_TO,
     REL_PART_OF,
     REL_RUNS_ON,
+    SOURCE_MANUAL,
 )
 from .models import ConfigurationItem, Relationship, Suggestion
 from .proxmox import url_host
@@ -39,6 +46,7 @@ from .proxmox import url_host
 REASON_ADDRESS = "host_address"
 REASON_CONTAINER = "same_container"
 REASON_DISK = "same_disk"
+REASON_SAME_VM = "same_vm"
 
 KIND_CONTAINER = "container"
 KIND_STACK = "stack"
@@ -55,6 +63,13 @@ _NOT_A_DEVICE = NOT_A_HOST | {
     CLASS_HYPERVISOR,
     CLASS_OPERATING_SYSTEM,
     CLASS_VIRTUAL_MACHINE,
+}
+# What the system in a virtual machine is seen as.
+_SYSTEM_CLASSES = {
+    CLASS_CLIENT,
+    CLASS_HARDWARE,
+    CLASS_NETWORK_DEVICE,
+    CLASS_UNKNOWN,
 }
 _MIN_SERIAL = 6
 _MAX_DEPTH = 8
@@ -141,6 +156,60 @@ def address_suggestions(
                 continue
             result.append(Suggestion(ci_id, other.ci_id, REASON_ADDRESS))
     return result
+
+
+def same_vm_pairs(
+    cis: dict[str, ConfigurationItem],
+    relationships: list[Relationship],
+    *,
+    is_vm: Callable[[ConfigurationItem], bool],
+    is_machine: Callable[[ConfigurationItem], bool],
+) -> list[tuple[str, str]]:
+    """Pairs of items that both seem to be the system in one VM.
+
+    A virtual machine runs one system, so a second one is most likely the
+    same system from another source (an integration without a MAC address next
+    to the router's view). Only one of them becomes one item with the VM; the
+    other would stay behind as something that runs on it. Left out: programs
+    (``is_machine``), relations made by hand, two devices of one integration,
+    different addresses, and more than two candidates.
+    """
+    on_vm: dict[str, set[str]] = defaultdict(set)
+    by_hand: set[str] = set()
+    for rel in relationships:
+        vm, system = cis.get(rel.to_ci), cis.get(rel.from_ci)
+        if (
+            rel.type != REL_RUNS_ON
+            or vm is None
+            or system is None
+            or not is_vm(vm)
+            or system.ci_class not in _SYSTEM_CLASSES
+            or system.disabled
+            or not is_machine(system)
+        ):
+            continue
+        on_vm[vm.ci_id].add(system.ci_id)
+        if rel.source == SOURCE_MANUAL:
+            by_hand.add(system.ci_id)
+    pairs: list[tuple[str, str]] = []
+    for systems in on_vm.values():
+        if len(systems) != 2 or systems & by_hand:
+            continue
+        a, b = sorted(systems)
+        one, two = cis[a], cis[b]
+        if set(one.integrations) & set(two.integrations):
+            continue
+        at_one, at_two = _addresses(one), _addresses(two)
+        if at_one and at_two and not at_one & at_two:
+            continue
+        pairs.append((a, b))
+    return pairs
+
+
+def _addresses(ci: ConfigurationItem) -> set[str]:
+    """IP addresses of an item, also the one in its link."""
+    host = url_host(ci.configuration_url)
+    return {*ci.ip_addresses, *([host] if host and is_ip(host) else [])}
 
 
 def _norm(text: str | None) -> str:
