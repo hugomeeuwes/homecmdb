@@ -7,7 +7,7 @@ import logging
 import re
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -45,6 +45,7 @@ from .const import (
     CLASS_CLIENT,
     CLASS_CONTAINER,
     CLASS_ENERGY_DEVICE,
+    CLASS_FILE_SYSTEM,
     CLASS_HARDWARE,
     CLASS_HYPERVISOR,
     CLASS_IOT_DEVICE,
@@ -92,10 +93,12 @@ from .const import (
 )
 from .cve import is_generic_model
 from .duplicates import (
+    REASON_SAME_VM,
     address_suggestions,
     configured_hosts,
     connection_suggestions,
     container_kind,
+    same_vm_pairs,
 )
 from .energy import (
     MBUS_METER_ROLES,
@@ -509,6 +512,7 @@ class InventoryManager(ConnectionMergeMixin):
         # Virtual machines folded into the system running in them (vm_fold).
         self._folded: dict[str, list[str]] = {}  # system CI id -> VM CI ids
         self._fold_into: dict[str, str] = {}  # VM CI id -> system CI id
+        self._same_vm: list[Suggestion] = []  # systems found on one VM
         # Latest snapshot from the router adapter, if one is configured.
         self.network: NetworkSnapshot | None = None
         # What access point systems (TP-Link Deco, ...) report, if any.
@@ -1653,6 +1657,7 @@ class InventoryManager(ConnectionMergeMixin):
             if ci.ci_id not in proxmox_cis
             and ci.ci_id not in host_cis
             and ci.ci_id not in has_parent
+            and ci.ci_class != CLASS_FILE_SYSTEM  # "sda1 (nas)" is not the NAS
         ]
         vm_by_ip: dict[str, str] = {}
         for ci in candidates:
@@ -1694,29 +1699,57 @@ class InventoryManager(ConnectionMergeMixin):
     @callback
     def async_remove_relation(self, from_ci: str, rel_type: str, to_ci: str) -> None:
         """Remove a relation that was added by hand."""
-        into = self._fold_into
-        stored = next(
-            (
-                r
-                for r in self._manual_relations
-                if r[1] == rel_type
-                and into.get(r[0], r[0]) == from_ci
-                and into.get(r[2], r[2]) == to_ci
-            ),
-            None,
-        )
-        if stored is None:
+
+        def shown(ci_id: str) -> str:
+            """The item a stored id is part of now (merged or folded)."""
+            ci_id = self._member_of.get(ci_id, ci_id)
+            return self._fold_into.get(ci_id, ci_id)
+
+        # Merged items may each have had this relation: remove them all.
+        kept = [
+            r
+            for r in self._manual_relations
+            if r[1] != rel_type or shown(r[0]) != from_ci or shown(r[2]) != to_ci
+        ]
+        if len(kept) == len(self._manual_relations):
             raise ValueError("Only relations added by hand can be removed")
-        self._manual_relations.remove(stored)
+        self._manual_relations = kept
         self._dirty = True
         self.async_rebuild()
 
     def _add_manual_relations(self) -> None:
-        for from_ci, rel_type, to_ci in self._manual_relations:
+        """Relations added by hand, moved along when an item was merged.
+
+        The stored ids stay as they were, so a split puts them back.
+        """
+        seen: set[tuple[str, str, str]] = set()
+        for stored_from, rel_type, stored_to in self._manual_relations:
+            from_ci = self._member_of.get(stored_from, stored_from)
+            to_ci = self._member_of.get(stored_to, stored_to)
+            key = (from_ci, rel_type, to_ci)
+            if from_ci == to_ci or key in seen:
+                continue
+            seen.add(key)
             if from_ci in self.cis and to_ci in self.cis:
                 self.relationships.append(
                     Relationship(from_ci, to_ci, rel_type, SOURCE_MANUAL)
                 )
+
+    def _integration_info(
+        self, domains: Iterable[str]
+    ) -> tuple[dict[str, str | None], dict[str, str | None]]:
+        """Type and name per integration (None when it is not loaded)."""
+        types: dict[str, str | None] = {}
+        names: dict[str, str | None] = {}
+        for domain in domains:
+            try:
+                integration = async_get_loaded_integration(self.hass, domain)
+            except Exception:  # noqa: BLE001 - not loaded: unknown
+                types[domain] = names[domain] = None
+                continue
+            types[domain] = integration.integration_type
+            names[domain] = integration.name
+        return types, names
 
     def _link_app_hosts(self, dev_reg: dr.DeviceRegistry, now: str) -> None:
         """Programs that HA talks to (Kodi, Plex, ...) run on a machine.
@@ -1726,20 +1759,6 @@ class InventoryManager(ConnectionMergeMixin):
         has that address, a hardware CI is made for it.
         """
         has_host = {r.from_ci for r in self.relationships if r.type == REL_RUNS_ON}
-        types: dict[str, str | None] = {}
-        names: dict[str, str | None] = {}
-
-        def info(domain: str) -> None:
-            if domain in types:
-                return
-            try:
-                integration = async_get_loaded_integration(self.hass, domain)
-            except Exception:  # noqa: BLE001 - not loaded: unknown
-                types[domain] = names[domain] = None
-                return
-            types[domain] = integration.integration_type
-            names[domain] = integration.name
-
         local_ip = getattr(self.hass.config.api, "local_ip", None)
         wanted: dict[str, str] = {}  # app CI -> host address
         for ci in list(self.cis.values()):
@@ -1755,8 +1774,7 @@ class InventoryManager(ConnectionMergeMixin):
             manual_class = ci.sources.get("ci_class") == SOURCE_MANUAL
             if manual_class and ci.ci_class not in (CLASS_APPLICATION, CLASS_SERVICE):
                 continue
-            for domain in ci.integrations:
-                info(domain)
+            types, names = self._integration_info(ci.integrations)
             if not (
                 manual_class
                 or is_software(ci.integrations, ci.manufacturer, types, names)
@@ -1894,6 +1912,10 @@ class InventoryManager(ConnectionMergeMixin):
                 )
             )
 
+        # Judged before folding, which changes the class of what stays.
+        same_vm = same_vm_pairs(
+            self.cis, self.relationships, is_vm=is_vm, is_machine=self._is_machine
+        )
         self.relationships, self._folded = fold_virtual_machines(
             self.cis,
             self.relationships,
@@ -1904,6 +1926,25 @@ class InventoryManager(ConnectionMergeMixin):
         self._fold_into = {
             vm: system for system, vms in self._folded.items() for vm in vms
         }
+        # Merging needs a Home Assistant device on at least one side.
+        self._same_vm = [
+            Suggestion(a, b, REASON_SAME_VM)
+            for a, b in same_vm
+            if any(m in self._member_of for i in (a, b) for m in self._members(i))
+        ]
+
+    def _is_machine(self, ci: ConfigurationItem) -> bool:
+        """Whether an item stands for a whole system, not a program on it."""
+        if ci.connection or any(i.kind == "mac" for i in ci.interfaces):
+            return True
+        types, names = self._integration_info(ci.integrations)
+        if "service" in types.values():
+            return False
+        # An integration named after its product (Kodi, openmediavault) can be
+        # about a program or a whole system: then name or model must say so.
+        return ci.class_reason is not None or not is_software(
+            ci.integrations, ci.manufacturer, types, names
+        )
 
     def _fold_linked(self) -> None:
         """Fold items made from a connection into the HA item they were merged
@@ -1992,6 +2033,7 @@ class InventoryManager(ConnectionMergeMixin):
         known = {frozenset((s.ci_a, s.ci_b)) for s in self.suggestions}
         more: list[Suggestion] = []
         for sug in (
+            *self._same_vm,
             *address_suggestions(self.cis, self.relationships, hosts, skip),
             *connection_suggestions(self.cis, self.relationships, made, identity),
         ):

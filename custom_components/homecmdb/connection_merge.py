@@ -876,7 +876,13 @@ class ConnectionMergeMixin:
                 ci.ci_id in runs_on
                 or ci.ci_id in skip
                 or ci.ci_class
-                in (CLASS_HYPERVISOR, CLASS_VIRTUAL_MACHINE, CLASS_CONTAINER)
+                in (
+                    CLASS_HYPERVISOR,
+                    CLASS_VIRTUAL_MACHINE,
+                    CLASS_CONTAINER,
+                    # Named after its server ("sda1 (nas)"), but not one.
+                    CLASS_FILE_SYSTEM,
+                )
             ):
                 continue
             for gci in guest_ci.values():
