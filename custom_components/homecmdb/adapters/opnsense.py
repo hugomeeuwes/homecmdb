@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from typing import Any, ClassVar
 
 import aiohttp
@@ -308,8 +309,14 @@ class OPNsenseAdapter(RouterAdapter):
 
         for rows in lease_sets:
             for row in rows:
-                static = row.get("type") == "static" or _truthy(row.get("is_reserved"))
-                if row.get("state") in ("expired", "free") and not static:
+                # Newer versions list what the reservation matched: ["hwaddr"].
+                static = "static" in (row.get("type"), row.get("lease_type")) or (
+                    bool(reserved)
+                    if isinstance(reserved := row.get("is_reserved"), list)
+                    else _truthy(reserved)
+                )
+                running = _lease_running(row)
+                if not running and not static:
                     continue
                 if (client := client_for(row.get("mac") or row.get("hwaddr"))) is None:
                     continue
@@ -323,7 +330,9 @@ class OPNsenseAdapter(RouterAdapter):
                     online=row.get("status") == "online"
                     and (client.mac in user_of.get(ip, ()) or not seen_elsewhere),
                     static_lease=static,
-                    lease_end=lease_end(row.get("expire") or row.get("ends")),
+                    lease_end=lease_end(row.get("expire") or row.get("ends"))
+                    if running
+                    else None,
                     seen_in="dhcp",
                 )
         apply_dns_names(clients, dns_names(unbound_rows, dnsmasq_rows))
@@ -348,6 +357,26 @@ class OPNsenseAdapter(RouterAdapter):
         if isinstance(data, dict):
             data = data.get("rows", [])
         return [row for row in data if isinstance(row, dict)]
+
+
+def _lease_running(row: dict[str, Any]) -> bool:
+    """Whether a lease is in force.
+
+    ISC names a state; Kea numbers it (0 = in use, 1 = declined, 2 = expired)
+    and keeps old leases in its list for a while. Kea and dnsmasq give the end
+    as epoch seconds; ISC's is a local time, there the state is enough.
+    """
+    state = row.get("state")
+    if isinstance(state, str) and not state.isdigit():
+        if state.lower() in ("expired", "free", "released", "abandoned", "reset"):
+            return False
+    elif state not in (None, "") and int(state) != 0:
+        return False
+    try:
+        expire = float(row.get("expire") or 0)
+    except (TypeError, ValueError):
+        return True
+    return not expire or expire > time.time()
 
 
 def _number(text: Any) -> float | None:

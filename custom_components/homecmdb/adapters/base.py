@@ -101,6 +101,8 @@ class NetworkClient:
     # Running DHCP leases: address -> when it ends. Only for comparing leases
     # of one router with each other, so any growing number will do.
     leases: dict[str, float] = field(default_factory=dict)
+    # Addresses reserved for this MAC in the DHCP server.
+    reserved_ips: list[str] = field(default_factory=list)
 
     def merge(
         self,
@@ -129,6 +131,8 @@ class NetworkClient:
         self.interface = self.interface or interface or None
         self.online = self.online or online
         self.static_lease = self.static_lease or static_lease
+        if ip and static_lease and ip not in self.reserved_ips:
+            self.reserved_ips.append(ip)
         self.own = self.own or own
         if seen_in not in self.seen_in:
             self.seen_in.append(seen_in)

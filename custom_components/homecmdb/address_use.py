@@ -6,10 +6,12 @@ another device using it. The address then says nothing about the device that
 had it before. HomeCMDB matches some items by address (the machine behind an
 integration or a connection), so it has to know whose address it is.
 
-* Live evidence decides: a valid ARP entry, or what a wifi system or DHCP
-  server says is online.
-* Without it, the DHCP lease that runs longest is the newest one.
-* Otherwise nobody is known to have it, and nothing is concluded.
+* The running DHCP lease names the owner; of two leases the one that ends last.
+* A device that uses the address without that lease (a fixed address set on the
+  device itself) is demonstrably there as well: then both have a claim, and the
+  address is disputed. The lease alone would take a working address off it.
+* Without a lease, whoever is seen using it (ARP, a wifi system) has it.
+* Without that, the one it is reserved for. Otherwise nothing is concluded.
 
 This module is pure logic on plain data, so it is easy to test.
 """
@@ -30,6 +32,8 @@ class AddressUse:
     ip: str
     current: list[str] = field(default_factory=list)  # MACs that have it now
     former: list[str] = field(default_factory=list)  # MACs that do not (any more)
+    leased: str | None = None  # MAC with the running lease
+    disputed: bool = False  # another device than the lease's owner uses it
 
 
 def live_ips(client: NetworkClient) -> list[str]:
@@ -39,7 +43,7 @@ def live_ips(client: NetworkClient) -> list[str]:
     return client.ips if client.online else []
 
 
-def _is_ipv4(ip: str) -> bool:
+def is_ipv4(ip: str) -> bool:
     try:
         return ipaddress.ip_address(ip).version == 4
     except ValueError:
@@ -53,31 +57,45 @@ def shared_addresses(
     """Addresses that more than one MAC claims, and who has them now.
 
     ``clients``: everything known, per MAC. ``router``: the router's own view;
-    where it sees who uses an address, it beats the other sources.
+    where it sees who uses an address, it beats other live sources.
     """
     claims: dict[str, list[str]] = {}
     for mac, client in sorted(clients.items()):
         if client.upstream:
             continue
         for ip in dict.fromkeys(client.ips):
-            if _is_ipv4(ip):
+            if is_ipv4(ip):
                 claims.setdefault(ip, []).append(mac)
     result: dict[str, AddressUse] = {}
     for ip, macs in claims.items():
         if len(macs) < 2:
             continue
-        current = [
+        live = [
             m for m in macs if router and m in router and ip in live_ips(router[m])
         ] or [m for m in macs if ip in live_ips(clients[m])]
-        if not current:
-            leases = sorted(
-                (expires, m)
-                for m in macs
-                if (expires := clients[m].leases.get(ip)) is not None
-            )
-            if leases and (len(leases) == 1 or leases[-1][0] > leases[-2][0]):
-                current = [leases[-1][1]]
+        leased = _newest_lease(ip, macs, clients)
+        reserved = [m for m in macs if ip in clients[m].reserved_ips]
+        if leased:
+            current = [leased, *(m for m in live if m != leased)]
+        elif live:
+            current = live
+        else:
+            current = reserved if len(reserved) == 1 else []
         result[ip] = AddressUse(
-            ip, current, [m for m in macs if m not in current] if current else []
+            ip,
+            current,
+            [m for m in macs if m not in current] if current else [],
+            leased,
+            bool(leased and live and leased not in live),
         )
     return result
+
+
+def _newest_lease(
+    ip: str, macs: list[str], clients: Mapping[str, NetworkClient]
+) -> str | None:
+    """The MAC whose lease ends last; None without a lease or when equal."""
+    leases = sorted((clients[m].leases[ip], m) for m in macs if ip in clients[m].leases)
+    if not leases or (len(leases) > 1 and leases[-1][0] == leases[-2][0]):
+        return None
+    return leases[-1][1]
