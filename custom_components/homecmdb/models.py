@@ -44,6 +44,8 @@ class Suggestion:
     ci_a: str
     ci_b: str
     reason: str
+    # Numbers behind the reason, for the text in the panel.
+    detail: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

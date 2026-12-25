@@ -113,7 +113,12 @@ def ws_list_inventory(
                 for r in manager.relationships
             ],
             "suggestions": [
-                {"ci_a": s.ci_a, "ci_b": s.ci_b, "reason": s.reason}
+                {
+                    "ci_a": s.ci_a,
+                    "ci_b": s.ci_b,
+                    "reason": s.reason,
+                    "detail": s.detail,
+                }
                 for s in manager.suggestions
             ],
             "class_icons": manager.class_icons,

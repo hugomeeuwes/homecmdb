@@ -491,6 +491,7 @@ const TEXT = {
     match_same_disk: "same disk on the same server",
     match_same_vm: "both are the system in the same virtual machine",
     match_same_model: "same manufacturer and model",
+    match_online_together: "went online or offline at the same moment {count} times, on {days} days",
     match_host_model: "network name is the model",
     match_virtual_machine: "the virtual machine it runs in",
     match_similar_name: "similar name, same manufacturer",
@@ -1190,6 +1191,7 @@ const TEXT = {
     match_same_disk: "zelfde schijf op dezelfde server",
     match_same_vm: "allebei het systeem in dezelfde virtuele machine",
     match_same_model: "zelfde fabrikant en model",
+    match_online_together: "{count} keer op hetzelfde moment online of offline gegaan, op {days} dagen",
     match_host_model: "netwerknaam is het model",
     match_virtual_machine: "de virtuele machine waarin het draait",
     match_similar_name: "vergelijkbare naam, zelfde fabrikant",
@@ -1846,8 +1848,8 @@ class HomeCMDBPanel extends HTMLElement {
     }
   }
 
-  _matchText(reasons) {
-    return reasons.map((r) => (TEXT.en[`match_${r}`] ? this._t(`match_${r}`) : r)).join(", ");
+  _matchText(reasons, detail) {
+    return reasons.map((r) => (TEXT.en[`match_${r}`] ? this._t(`match_${r}`, detail) : r)).join(", ");
   }
 
   _openProblemCis() {
@@ -2430,7 +2432,7 @@ class HomeCMDBPanel extends HTMLElement {
       <ul class="suggestions">${items
         .map(
           (s) => `<li>
-            <div>${name(s.ci_a)} ↔ ${name(s.ci_b)} <span class="badge">${esc(this._matchText([s.reason]))}</span></div>
+            <div>${name(s.ci_a)} ↔ ${name(s.ci_b)} <span class="badge">${esc(this._matchText([s.reason], s.detail))}</span></div>
             <div class="buttons">
               <button class="action" data-action="merge" data-a="${esc(s.ci_a)}" data-b="${esc(s.ci_b)}">${esc(this._t("merge"))}</button>
               <button class="action secondary" data-action="dismiss" data-a="${esc(s.ci_a)}" data-b="${esc(s.ci_b)}">${esc(this._t("dismiss"))}</button>

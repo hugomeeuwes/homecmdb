@@ -6,6 +6,7 @@ HomeCMDB is built to stay local and to read only.
 
 - The inventory, problems, history, changes, own values, manuals, invoices, reports and back-ups are stored in your Home Assistant configuration (`.storage/homecmdb.*` and `/config/homecmdb/`).
 - Nothing is written to the Home Assistant database except the two sensors (their detailed attributes are excluded from the recorder) and, if switched on, the events.
+- To suggest duplicates, HomeCMDB reads (never writes) the history of presence trackers and of one entity per device, once a day. The result stays in memory.
 - The network map library is shipped with the integration; the panel loads nothing from the internet.
 
 ## What HomeCMDB connects to

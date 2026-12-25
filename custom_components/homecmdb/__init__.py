@@ -36,6 +36,7 @@ from .panel import async_register_panel, async_unregister_panel
 from .problems import ProblemManager
 from .report import WeeklyReport
 from .router import RouterCoordinator, create_adapter, router_config
+from .together import TogetherChecker
 from .websocket_api import async_register_websocket_commands
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
@@ -95,6 +96,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeCMDBConfigEntry) -> 
         certs = CertChecker(hass, manager)
         certs.async_setup()
         manager.certs = certs
+    together = TogetherChecker(hass, manager)
+    together.async_setup()
+    manager.together = together
+    entry.async_on_unload(together.async_shutdown)
     problems = ProblemManager(hass, manager)
     await problems.async_setup()
     manager.problems = problems
