@@ -172,3 +172,117 @@ async def test_hardware_class_server_runs_on_vm(hass: HomeAssistant) -> None:
     rels = {(r.from_ci, r.type, r.to_ci) for r in manager.relationships}
     net_ci = next(c for c in manager.cis.values() if c.hostname == "other-name")
     assert (net_ci.ci_id, "runs_on", nas.ci_id) in rels
+
+
+async def _vm_seen_twice(
+    hass: HomeAssistant, domain: str, name: str, maker: str, url: str
+):
+    """A VM, the router's view of it and an integration's device for it."""
+    from custom_components.homecmdb.adapters import (
+        NetworkClient,
+        NetworkSnapshot,
+        RouterInfo,
+    )
+
+    pve = MockConfigEntry(domain="proxmoxve", data={"host": "192.168.100.2"})
+    pve.add_to_hass(hass)
+    src = MockConfigEntry(domain=domain)
+    src.add_to_hass(hass)
+    dev_reg = dr.async_get(hass)
+    dev_reg.async_get_or_create(
+        config_entry_id=pve.entry_id,
+        identifiers={("proxmoxve", f"{pve.entry_id}_node_node/pve")},
+        name="pve",
+        model="Node",
+    )
+    dev_reg.async_get_or_create(
+        config_entry_id=pve.entry_id,
+        identifiers={("proxmoxve", f"{pve.entry_id}_vm_101")},
+        name="box",
+        model="VM",
+    )
+    device = dev_reg.async_get_or_create(
+        config_entry_id=src.entry_id,
+        identifiers={(domain, "srv")},
+        name=name,
+        manufacturer=maker,
+        configuration_url=url,
+    )
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    client = NetworkClient(
+        "bc:24:11:00:00:01", ["10.0.0.5"], hostname="box", online=True
+    )
+    manager.async_set_network(
+        NetworkSnapshot(router=RouterInfo(name="router"), clients={client.mac: client})
+    )
+    net = next(c for c in manager.cis.values() if c.hostname == "box")
+    ha = next(c for c in manager.cis.values() if device.id in c.ha_device_ids)
+    assert net.ci_id != ha.ci_id
+    return manager, net.ci_id, ha.ci_id
+
+
+def _pairs(manager) -> dict[frozenset[str], str]:
+    return {frozenset((s.ci_a, s.ci_b)): s.reason for s in manager.suggestions}
+
+
+async def test_same_vm_is_suggested_and_relations_move(hass: HomeAssistant) -> None:
+    """Two views of the system in one VM: suggested, and nothing is lost."""
+    manager, net, ha = await _vm_seen_twice(
+        hass,
+        "openmediavault",
+        "Box (openmediavault.lan)",
+        "OpenMediaVault",
+        "http://10.0.0.5:80",
+    )
+    assert _pairs(manager) == {frozenset((net, ha)): "same_vm"}
+
+    backup = manager.async_add_manual("Backup", "service")
+    manager.async_add_relation(backup, "depends_on", net)
+    manager.async_add_relation(backup, "depends_on", ha)
+
+    def by_hand() -> list[str]:
+        return [
+            r.to_ci
+            for r in manager.relationships
+            if r.from_ci == backup and r.type == "depends_on"
+        ]
+
+    assert sorted(by_hand()) == sorted((net, ha))
+    merged = manager.async_merge([net, ha])
+    assert not manager.suggestions
+    assert by_hand() == [merged]  # moved along, and only once
+    gone = net if merged == ha else ha
+    manager.async_split(merged, gone)
+    assert sorted(by_hand()) == sorted((net, ha))  # and back
+    assert not manager.suggestions  # split is the answer
+    merged = manager.async_merge([net, ha])
+    manager.async_remove_relation(backup, "depends_on", merged)
+    assert by_hand() == []
+
+
+async def test_same_vm_dismissed(hass: HomeAssistant) -> None:
+    manager, net, ha = await _vm_seen_twice(
+        hass, "openmediavault", "Box (nas.lan)", "OpenMediaVault", "http://10.0.0.5"
+    )
+    assert _pairs(manager)
+    manager.async_dismiss(net, ha)
+    assert not manager.suggestions
+
+
+async def test_program_on_vm_is_not_suggested(hass: HomeAssistant) -> None:
+    """A program named after its VM stays a separate item."""
+    manager, *_ = await _vm_seen_twice(
+        hass, "someapp", "Box", "SomeApp", "http://10.0.0.5:8080"
+    )
+    assert not manager.suggestions
+
+
+async def test_other_address_is_not_suggested(hass: HomeAssistant) -> None:
+    manager, *_ = await _vm_seen_twice(
+        hass, "openmediavault", "Box (nas.lan)", "OpenMediaVault", "http://10.0.0.9"
+    )
+    assert not manager.suggestions
