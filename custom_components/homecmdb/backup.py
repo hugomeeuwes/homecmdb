@@ -15,6 +15,10 @@ Back-ups are made on a schedule (every N days, at night), by hand from the
 panel, and just before a restore. The newest N are kept. A restore unloads
 the integration, writes the stores back through Home Assistant's Store
 helper, puts the documents and settings back and loads it again.
+
+A back-up can also be put back in another Home Assistant. That gives every
+device another id, so a back-up notes by which identifiers and addresses its
+devices are known, and the restore looks them up again.
 """
 
 from __future__ import annotations
@@ -24,9 +28,11 @@ import json
 import logging
 import re
 import shutil
+import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import AsyncIterable, Callable
 from datetime import datetime, timedelta
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -35,6 +41,7 @@ from aiohttp import web
 from homeassistant.components.http import KEY_HASS, KEY_HASS_USER, HomeAssistantView
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.loader import IntegrationNotFound, async_get_integration
@@ -62,7 +69,9 @@ REASON_MANUAL = "manual"
 REASON_RESTORE = "before-restore"
 REASON_UPLOAD = "upload"
 _STORE_PREFIX = f"{DOMAIN}."
-MAX_UPLOAD = 15 * 1024 * 1024  # Home Assistant refuses requests over 16 MB
+_INVENTORY = f"{DOMAIN}.inventory"
+MAX_UPLOAD = 500 * 1024 * 1024  # documents can make a back-up large
+_CHUNK = 1024 * 1024
 
 
 class BackupError(Exception):
@@ -166,14 +175,16 @@ def _prune(hass: HomeAssistant, keep: int) -> list[str]:
     return removed
 
 
-def read_backup(data: bytes) -> dict[str, Any]:
+def read_backup(source: bytes | Path) -> dict[str, Any]:
     """Check a back-up and return its manifest, options and stores.
 
     Raises BackupError for anything that is not a HomeCMDB back-up, and for
     paths that would end up outside the HomeCMDB folders.
     """
     try:
-        zf = zipfile.ZipFile(io.BytesIO(data))
+        zf = zipfile.ZipFile(
+            io.BytesIO(source) if isinstance(source, bytes) else source
+        )
         manifest = json.loads(zf.read("manifest.json"))
         options = json.loads(zf.read("options.json"))
     except (zipfile.BadZipFile, KeyError, ValueError) as err:
@@ -233,6 +244,68 @@ def _replace_documents(hass: HomeAssistant, content: dict[str, Any]) -> None:
         target = root / name[6:]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(zf.read(name))
+
+
+def _known_devices(manager: InventoryManager) -> dict[str, dict[str, Any]]:
+    """How to recognise the devices of the inventory in another installation."""
+    hass = manager.hass
+    dev_reg = dr.async_get(hass)
+    known = {}
+    for record in manager.records():
+        device_id = record.get("ha_device_id")
+        if not device_id or (device := dev_reg.async_get(device_id)) is None:
+            continue
+        entry = hass.config_entries.async_get_entry(
+            getattr(device, "config_entry_id", None) or ""
+        )
+        known[device_id] = {
+            "domain": entry.domain if entry else None,
+            "identifiers": sorted(list(i) for i in device.identifiers),
+            "connections": sorted(list(c) for c in device.connections),
+        }
+    return known
+
+
+def _find_devices(hass: HomeAssistant, content: dict[str, Any]) -> None:
+    """Point the records of a back-up from elsewhere to the devices here.
+
+    Only for devices whose id does not exist here, and only when exactly one
+    device of the same integration has the same identifier or address.
+    """
+    known = content["manifest"].get("devices")
+    records = content["stores"].get(_INVENTORY, {}).get("data", {}).get("records")
+    if not isinstance(known, dict) or not isinstance(records, dict):
+        return
+    dev_reg = dr.async_get(hass)
+
+    def pairs(value: Any) -> set[tuple[str, str]]:
+        return {(str(p[0]), str(p[1])) for p in value or [] if len(p) == 2}
+
+    taken = {r.get("ha_device_id") for r in records.values()}
+    for record in records.values():
+        device_id = record.get("ha_device_id")
+        if not device_id or dev_reg.async_get(device_id) is not None:
+            continue
+        info = known.get(device_id)
+        if not isinstance(info, dict):
+            continue
+        for match in (
+            {"identifiers": pairs(info.get("identifiers"))},
+            {"connections": pairs(info.get("connections"))},
+        ):
+            found = [
+                device.id
+                for device in dev_reg.async_get_devices(**match)
+                if device.id not in taken
+                and (
+                    entry := hass.config_entries.async_get_entry(device.config_entry_id)
+                )
+                and entry.domain == info.get("domain")
+            ]
+            if len(found) == 1:
+                record["ha_device_id"] = found[0]
+                taken.add(found[0])
+                break
 
 
 class BackupManager:
@@ -297,6 +370,7 @@ class BackupManager:
             "created": dt_util.now().isoformat(),
             "version": await _async_version(self.hass),
             "reason": reason,
+            "devices": _known_devices(self.manager),
         }
         await self.hass.async_add_executor_job(
             _write_backup,
@@ -348,18 +422,47 @@ def _path(hass: HomeAssistant, name: str) -> Path:
     return backup_dir(hass) / name
 
 
-async def async_save_upload(hass: HomeAssistant, data: bytes) -> str:
-    """Check an uploaded back-up and store it next to the others."""
-    read_backup(data)
-    name = new_name(dt_util.now(), REASON_UPLOAD)
+async def async_save_upload(
+    hass: HomeAssistant, chunks: AsyncIterable[bytes]
+) -> dict[str, Any]:
+    """Check an uploaded back-up and store it next to the others.
 
-    def _store() -> None:
-        folder = backup_dir(hass)
+    Written to disk in parts: a back-up with documents can be too large for
+    Home Assistant's limit on requests, and for the memory of a small machine.
+    Returns its name, and when and by which version it was made.
+    """
+    folder = backup_dir(hass)
+    tmp = folder / f".upload-{uuid.uuid4().hex}.tmp"
+
+    def _append(data: bytes) -> None:
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_bytes(data)
+        with tmp.open("ab") as file:
+            file.write(data)
 
-    await hass.async_add_executor_job(_store)
-    return name
+    def _finish(name: str) -> dict[str, Any]:
+        content = read_backup(tmp)
+        content["zip"].close()
+        tmp.replace(folder / name)
+        return content["manifest"]
+
+    size = 0
+    try:
+        async for chunk in chunks:
+            size += len(chunk)
+            if size > MAX_UPLOAD:
+                raise BackupError("File too large")
+            await hass.async_add_executor_job(_append, chunk)
+        if not size:
+            raise BackupError("File empty")
+        name = new_name(dt_util.now(), REASON_UPLOAD)
+        manifest = await hass.async_add_executor_job(_finish, name)
+    finally:
+        await hass.async_add_executor_job(partial(tmp.unlink, missing_ok=True))
+    return {
+        "name": name,
+        "created": manifest.get("created"),
+        "version": manifest.get("version"),
+    }
 
 
 async def async_restore(hass: HomeAssistant, entry: ConfigEntry, name: str) -> None:
@@ -369,13 +472,22 @@ async def async_restore(hass: HomeAssistant, entry: ConfigEntry, name: str) -> N
     undone by restoring that one.
     """
     path = _path(hass, name)
-    data = await hass.async_add_executor_job(path.read_bytes)
-    content = await hass.async_add_executor_job(read_backup, data)
+    content = await hass.async_add_executor_job(read_backup, path)
+    try:
+        await _async_put_back(hass, entry, content)
+    finally:
+        await hass.async_add_executor_job(content["zip"].close)
+
+
+async def _async_put_back(
+    hass: HomeAssistant, entry: ConfigEntry, content: dict[str, Any]
+) -> None:
     manager = entry.runtime_data
     await manager.backups.async_create(REASON_RESTORE)
     if not await hass.config_entries.async_unload(entry.entry_id):
         raise BackupError("HomeCMDB could not be stopped for the restore")
     try:
+        _find_devices(hass, content)
         current = await hass.async_add_executor_job(
             lambda: [
                 p.name
@@ -419,14 +531,11 @@ class BackupUploadView(HomeAssistantView):
             return self.json_message(
                 "File too large", HTTPStatus.REQUEST_ENTITY_TOO_LARGE
             )
-        data = await request.read()
-        if not data or len(data) > MAX_UPLOAD:
-            return self.json_message("File empty or too large", HTTPStatus.BAD_REQUEST)
         try:
-            name = await async_save_upload(hass, data)
+            saved = await async_save_upload(hass, request.content.iter_chunked(_CHUNK))
         except BackupError as err:
             return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
-        return self.json({"name": name})
+        return self.json(saved)
 
 
 class BackupFileView(HomeAssistantView):

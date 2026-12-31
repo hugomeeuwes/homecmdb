@@ -3678,6 +3678,10 @@ class InventoryManager(ConnectionMergeMixin):
             "forgotten": self._forgotten,
         }
 
+    def records(self) -> list[dict[str, Any]]:
+        """What is kept per item."""
+        return list(self._records.values())
+
     async def async_flush(self) -> None:
         """Write pending changes to disk now."""
         await self._store.async_save(self._data_to_save())
