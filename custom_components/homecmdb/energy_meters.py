@@ -2,7 +2,8 @@
 
 Data: "DSMR info" by the Research group Energy Transition, Windesheim
 University of Applied Sciences, https://github.com/energietransitie/dsmr-info
-(dsmr-e-meters.csv), licensed CC BY 4.0. Converted to a dict; unchanged
+(dsmr-e-meters.csv), licensed CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Converted to a dict; unchanged
 otherwise (duplicate codes: first row kept).
 
 The equipment id (OBIS 0-0:96.1.1) is the meter code plus the serial
