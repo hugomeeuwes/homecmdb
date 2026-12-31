@@ -42,16 +42,25 @@ LINK_SPEEDS = {
 }
 
 
-def _array(script: str, name: str) -> list[str]:
-    """Values of ``name:[...]`` in the page's JavaScript."""
-    match = re.search(rf"{name}\s*:\s*\[(.*?)\]", script, re.DOTALL)
-    if match is None:
-        return []
-    return [v.strip().strip("'\"") for v in match.group(1).split(",") if v.strip()]
+#: A list in the page's JavaScript, such as ``link_status:[6,0,5]``.
+_LIST_FIELD = re.compile(r"(\w+)\s*:\s*\[([^\]]*)\]")
+#: One entry of such a list: a quoted text or a bare number.
+_LIST_ENTRY = re.compile(r"""(["'])(.*?)\1|([^\s,"']+)""")
+
+
+def _list_fields(page: str) -> dict[str, list[str]]:
+    """All lists in the page by field name; the first of a name counts."""
+    fields: dict[str, list[str]] = {}
+    for name, body in _LIST_FIELD.findall(page):
+        fields.setdefault(
+            name, [text or bare for _, text, bare in _LIST_ENTRY.findall(body)]
+        )
+    return fields
 
 
 def parse_system_info(page: str) -> dict[str, str]:
     """Fields of ``var info_ds`` on SystemInfoRpm.htm."""
+    fields = _list_fields(page)
     return {
         key: values[0]
         for key in (
@@ -61,7 +70,7 @@ def parse_system_info(page: str) -> dict[str, str]:
             "firmwareStr",
             "hardwareStr",
         )
-        if (values := _array(page, key))
+        if (values := fields.get(key))
     }
 
 
@@ -71,8 +80,9 @@ def parse_ports(page: str) -> list[PortInfo]:
     if match is None:
         raise AdapterAuthError("No port data: not logged in")
     count = int(match.group(1))
-    states = _array(page, "state")
-    links = _array(page, "link_status")
+    fields = _list_fields(page)
+    states = fields.get("state", [])
+    links = fields.get("link_status", [])
     ports: list[PortInfo] = []
     for i in range(count):
         link = links[i] if i < len(links) else "0"

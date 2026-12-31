@@ -22,4 +22,14 @@ These are not shipped with HomeCMDB. It asks them for data only when you switch 
 | [EPSS](https://www.first.org/epss) by FIRST | Chance that a vulnerability is exploited | Free to use, with attribution to FIRST |
 | [endoflife.date](https://endoflife.date/) | End of support of software and systems | [MIT](https://github.com/endoflife-date/endoflife.date/) |
 
+## Sources of knowledge
+
+These projects are not part of HomeCMDB. They were consulted to learn how the web interface of TP-Link Easy Smart switches works (page names, field names, login codes and sessions). Thanks to their authors.
+
+| Project | License |
+| --- | --- |
+| [essstat](https://github.com/psmode/essstat) | GPL-3.0 |
+| [hass_tplink_easy_smart](https://github.com/vmakeev/hass_tplink_easy_smart) | MIT |
+| [tplink-easysmart-mcp](https://github.com/ebenezer-isaac/tplink-easysmart-mcp) | MIT |
+
 Product and company names in HomeCMDB belong to their owners. They only say which products it works with; HomeCMDB is not affiliated with or endorsed by them.
