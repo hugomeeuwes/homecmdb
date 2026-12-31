@@ -229,13 +229,13 @@ def localized_key(algorithm: str, password: str, engine_id: bytes) -> bytes:
 
 
 def _aes_cfb(key: bytes, iv: bytes, data: bytes, encrypt: bool) -> bytes:
+    from cryptography.hazmat.decrepit.ciphers.modes import CFB
     from cryptography.hazmat.primitives.ciphers import (
         Cipher,
         algorithms,
-        modes,
     )
 
-    cipher = Cipher(algorithms.AES(key[:16]), modes.CFB(iv))
+    cipher = Cipher(algorithms.AES(key[:16]), CFB(iv))
     worker = cipher.encryptor() if encrypt else cipher.decryptor()
     return worker.update(data) + worker.finalize()
 
