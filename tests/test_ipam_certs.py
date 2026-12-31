@@ -1,19 +1,28 @@
 """Tests for the IP overview (IPAM) and the certificate watch."""
 
+import hashlib
 import ipaddress
+import ssl
+import warnings
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
+import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.utils import CryptographyDeprecationWarning
 from cryptography.x509.oid import NameOID
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.homecmdb.adapters import NetworkClient
-from custom_components.homecmdb.certs import describe_certificate, https_target
+from custom_components.homecmdb.certs import (
+    describe_certificate,
+    https_target,
+    read_certificate_file,
+)
 from custom_components.homecmdb.const import (
     CONF_CERTS_ENABLED,
     CONF_IPAM_ENABLED,
@@ -104,7 +113,9 @@ async def test_ipam_websocket_and_module_switch(
     assert (await client.receive_json())["result"] == {"enabled": False}
 
 
-def _certificate(days: int, *, self_signed: bool = True) -> bytes:
+def _certificate(
+    days: int, *, self_signed: bool = True, serial: int | None = None
+) -> bytes:
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "switch.lan")])
     issuer = (
@@ -118,7 +129,7 @@ def _certificate(days: int, *, self_signed: bool = True) -> bytes:
         .subject_name(subject)
         .issuer_name(issuer)
         .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
+        .serial_number(serial or x509.random_serial_number())
         .not_valid_before(now - timedelta(days=300))
         .not_valid_after(now + timedelta(days=days, hours=1))
         .add_extension(
@@ -127,6 +138,40 @@ def _certificate(days: int, *, self_signed: bool = True) -> bytes:
         .sign(key, hashes.SHA256())
     )
     return cert.public_bytes(serialization.Encoding.DER)
+
+
+@pytest.mark.parametrize("serial", ["zero", "negative"])
+def test_certificate_with_invalid_serial(serial, tmp_path) -> None:
+    """Read like any other: no warning now, no error in a later library."""
+    if serial == "zero":
+        good, bad = b"\x02\x01\x11", b"\x02\x01\x00"
+        number = 0x11
+    else:
+        good, bad = b"\x02\x04\x12\x34\x56\x78", b"\x02\x04\x92\x34\x56\x78"
+        number = 0x12345678
+    for self_signed in (True, False):
+        der = _certificate(10, self_signed=self_signed, serial=number)
+        broken = der.replace(good, bad, 1)
+        assert broken != der
+        with pytest.warns(CryptographyDeprecationWarning):
+            x509.load_der_x509_certificate(broken)
+        path = tmp_path / "cert.pem"
+        path.write_text(ssl.DER_cert_to_PEM_cert(broken))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            info = describe_certificate([broken, broken], frozenset({"CN=Root"}))
+            assert read_certificate_file(str(path)) == [broken]
+        expected = describe_certificate([der, der], frozenset({"CN=Root"}))
+        # The fingerprint is that of the certificate as the device sent it.
+        assert info["fingerprint"] == hashlib.sha256(broken).hexdigest()
+        assert info | {"fingerprint": ""} == expected | {"fingerprint": ""}
+
+
+@pytest.mark.parametrize("data", [b"", b"0", b"0\x82\x01", b"no certificate"])
+def test_unreadable_certificate(data) -> None:
+    """Something else than a certificate gives a ValueError, as before."""
+    with pytest.raises(ValueError):
+        describe_certificate(data)
 
 
 def test_https_target_and_describe() -> None:

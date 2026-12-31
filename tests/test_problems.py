@@ -752,7 +752,10 @@ async def test_llm_api_tools(
 
     async def call(name, args):
         # (APIInstance.async_call_tool also writes a conversation trace.)
-        return await tools[name].async_call(hass, llm.ToolInput(name, args), context)
+        assert tools[name].integration == "homecmdb"
+        result = await tools[name].async_call(hass, llm.ToolInput(name, args), context)
+        assert isinstance(result, llm.ToolResult)
+        return result.data
 
     assert set(tools) == {
         "homecmdb_list_problems",

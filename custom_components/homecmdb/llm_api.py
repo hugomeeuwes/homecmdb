@@ -91,6 +91,7 @@ _ANNOTATIONS = (
 class _Tool(llm.Tool):
     """A HomeCMDB tool: finds the manager, answers an error when not loaded."""
 
+    integration = DOMAIN
     if _ANNOTATIONS:
         annotations = _ANNOTATIONS["annotations"]
 
@@ -99,12 +100,12 @@ class _Tool(llm.Tool):
         hass: HomeAssistant,
         tool_input: llm.ToolInput,
         llm_context: llm.LLMContext,
-    ) -> JsonObjectType:
+    ) -> llm.ToolResult:
         """Run the tool."""
         manager = _manager(hass)
         if manager is None:
-            return {"error": "HomeCMDB is not loaded"}
-        return self.run(manager, tool_input.tool_args, hass)
+            return llm.ToolResult(data={"error": "HomeCMDB is not loaded"})
+        return llm.ToolResult(data=self.run(manager, tool_input.tool_args, hass))
 
     def run(
         self, manager: InventoryManager, args: dict[str, Any], hass: HomeAssistant

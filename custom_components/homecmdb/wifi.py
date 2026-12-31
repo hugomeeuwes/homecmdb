@@ -24,7 +24,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .adapters import normalize_mac
-from .registry import all_devices
+from .registry import all_devices, device_by_mac
 
 CONNECTION_WIRED = "wired"
 CONNECTION_WIRELESS = "wireless"
@@ -298,9 +298,7 @@ class TrackerSource(WifiSource):
         aps: dict[str, AccessPoint] = {}
         for ap_mac, ap_name in ap_refs.items():
             own = clients.get(ap_mac)
-            device = dev_reg.async_get_device(
-                connections={(dr.CONNECTION_NETWORK_MAC, ap_mac)}
-            )
+            device = device_by_mac(hass, ap_mac, self.domain)
             aps[ap_mac] = AccessPoint(
                 mac=ap_mac,
                 name=(device and (device.name_by_user or device.name))
@@ -432,7 +430,6 @@ class OmadaSource(TrackerSource):
         super().__init__("tplink_omada")
 
     def read(self, hass: HomeAssistant) -> WifiSnapshot | None:
-        dev_reg = dr.async_get(hass)
         aps: dict[str, AccessPoint] = {}
         clients: dict[str, WifiClient] = {}
         for entry in hass.config_entries.async_entries(self.domain):
@@ -442,9 +439,7 @@ class OmadaSource(TrackerSource):
                 mac = normalize_mac(raw.get("mac"))
                 if mac is None or raw.get("type") != "ap":
                     continue
-                device = dev_reg.async_get_device(
-                    connections={(dr.CONNECTION_NETWORK_MAC, mac)}
-                )
+                device = device_by_mac(hass, mac, self.domain)
                 aps[mac] = AccessPoint(
                     mac=mac,
                     name=raw.get("name") or mac,
