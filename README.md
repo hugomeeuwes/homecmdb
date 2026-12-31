@@ -101,4 +101,4 @@ Contributions of adapters for other routers, switches and wifi systems are welco
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). HomeCMDB includes work of others under their own licenses, such as Cytoscape.js, Material Design Icons and a table of Dutch smart meters: see [third-party notices](custom_components/homecmdb/THIRD_PARTY_NOTICES.md).
