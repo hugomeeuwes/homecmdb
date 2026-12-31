@@ -27,7 +27,8 @@ import functools
 import hashlib
 import ipaddress
 import logging
-import warnings
+import re
+import ssl
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
@@ -35,7 +36,6 @@ from urllib.parse import urlsplit
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import NameOID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -95,6 +95,61 @@ def local_host(host: str) -> bool | None:
     return None
 
 
+def _der_value(data: bytes, pos: int) -> tuple[int, int]:
+    """(start, end) of the value of the DER element at ``pos``."""
+    length = data[pos + 1]
+    start = pos + 2
+    if length & 0x80:
+        size = length & 0x7F
+        length = int.from_bytes(data[start : start + size], "big")
+        start += size
+    if start + length > len(data):
+        raise ValueError("incomplete certificate")
+    return start, start + length
+
+
+def _with_positive_serial(der: bytes) -> bytes:
+    """The certificate with a serial number of zero or less made positive.
+
+    Some devices make such certificates. RFC 5280 disallows them, so
+    cryptography warns at every load and will refuse them in a later version.
+    HomeCMDB does not use the serial number, so only a copy for reading gets
+    another one of the same length. Its signature no longer matches, which
+    only matters for a certificate that has different names as issuer and
+    subject while its own key signed it: that is not seen as self-signed.
+    """
+    try:
+        pos = _der_value(der, 0)[0]  # Certificate
+        pos = _der_value(der, pos)[0]  # TBSCertificate
+        if der[pos] == 0xA0:  # the optional version
+            pos = _der_value(der, pos)[1]
+        if der[pos] != 0x02:  # INTEGER
+            return der
+        start, end = _der_value(der, pos)
+    except (IndexError, ValueError):
+        return der  # not a certificate: loading it tells what is wrong
+    if int.from_bytes(der[start:end], "big", signed=True) > 0 or start == end:
+        return der
+    return der[:start] + b"\x01" + der[start + 1 :]
+
+
+def _load_certificate(der: bytes) -> x509.Certificate:
+    """Read a DER certificate, also one with an invalid serial number."""
+    return x509.load_der_x509_certificate(_with_positive_serial(der))
+
+
+def _pem_to_der(data: bytes) -> list[bytes]:
+    """The certificates in a PEM file as DER, in the order of the file."""
+    return [
+        ssl.PEM_cert_to_DER_cert(block.decode("ascii"))
+        for block in re.findall(
+            rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----",
+            data,
+            re.DOTALL,
+        )
+    ]
+
+
 def _is_self_signed(cert: x509.Certificate) -> bool:
     """Issued by itself: same name as issuer and subject, or signed by its key.
 
@@ -122,14 +177,16 @@ def public_ca_names() -> frozenset[str]:
         import certifi
 
         with open(certifi.where(), "rb") as file:
-            pem = file.read()
-        with warnings.catch_warnings():
-            # Some old roots have a serial number newer rules disallow.
-            warnings.simplefilter("ignore")
-            cas = x509.load_pem_x509_certificates(pem)
-        return frozenset(ca.subject.rfc4514_string() for ca in cas)
+            ders = _pem_to_der(file.read())
     except (ImportError, OSError, ValueError):
         return frozenset()
+    names = set()
+    for der in ders:
+        try:
+            names.add(_load_certificate(der).subject.rfc4514_string())
+        except ValueError:
+            continue  # one unreadable root does not hide the others
+    return frozenset(names)
 
 
 def _private_ca(
@@ -147,7 +204,7 @@ def _private_ca(
     certs = [cert]
     for der in chain:
         try:
-            certs.append(x509.load_der_x509_certificate(der))
+            certs.append(_load_certificate(der))
         except ValueError:
             continue
     for item in certs:
@@ -179,7 +236,7 @@ def describe_certificate(
     """
     chain = list(der) if isinstance(der, list) else [der]
     der = chain[0]
-    cert = x509.load_der_x509_certificate(der)
+    cert = _load_certificate(der)
 
     def common_name(name: x509.Name) -> str | None:
         attrs = name.get_attributes_for_oid(NameOID.COMMON_NAME)
@@ -213,12 +270,12 @@ def read_certificate_file(path: str) -> list[bytes]:
     with open(path, "rb") as file:
         data = file.read()
     try:
-        certs = x509.load_pem_x509_certificates(data)
+        certs = _pem_to_der(data)
     except ValueError as err:
         raise ValueError(f"no certificate in {path}") from err
     if not certs:
         raise ValueError(f"no certificate in {path}")
-    return [c.public_bytes(serialization.Encoding.DER) for c in certs]
+    return certs
 
 
 async def fetch_certificate(host: str, port: int) -> list[bytes]:
@@ -416,15 +473,17 @@ class CertChecker:
     def _own_ci_id(self) -> str | None:
         """The CI of Home Assistant itself, if it can be found."""
         cis = self.inventory.cis
-        device = dr.async_get(self.hass).async_get_device(
-            identifiers={("hassio", "core")}
-        )
-        if device is not None:
-            for ci in cis.values():
-                if ci.ha_device_id == device.id or device.id in (
-                    getattr(ci, "ha_device_ids", None) or []
-                ):
-                    return ci.ci_id
+        own_ids = {
+            device.id
+            for device in dr.async_get(self.hass).async_get_devices(
+                identifiers={("hassio", "core")}
+            )
+        }
+        for ci in cis.values():
+            if own_ids.intersection(
+                [ci.ha_device_id, *(getattr(ci, "ha_device_ids", None) or [])]
+            ):
+                return ci.ci_id
         api = getattr(self.hass.config, "api", None)
         local_ip = getattr(api, "local_ip", None)
         if local_ip and local_ip not in ("0.0.0.0", "127.0.0.1"):
