@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import zipfile
 from datetime import timedelta
 from pathlib import Path
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -307,3 +309,86 @@ async def test_options_step(hass: HomeAssistant) -> None:
     assert entry.options["backup_days"] == 1
     assert entry.options["report_hour"] == 19
     assert entry.options["backup_documents"] is False
+
+
+async def test_import_in_another_home_assistant(
+    hass: HomeAssistant, config_dir: Path, hass_storage, hass_client, hass_ws_client
+) -> None:
+    """Edits find their device back when it has another id there."""
+    dev_reg = dr.async_get(hass)
+    integration = MockConfigEntry(domain="demo")
+    integration.add_to_hass(hass)
+    mac = (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:00:0a")
+
+    def devices() -> list[str]:
+        return [
+            dev_reg.async_get_or_create(
+                config_entry_id=integration.entry_id, name=name, **known
+            ).id
+            for name, known in (
+                ("Lamp", {"identifiers": {("demo", "lamp")}}),
+                ("Speaker", {"connections": {mac}}),
+            )
+        ]
+
+    old = devices()
+    entry = await _setup(hass)
+    manager = entry.runtime_data
+    wanted = {}
+    for device_id in old:
+        ci = next(c for c in manager.cis.values() if c.ha_device_id == device_id)
+        manager.async_set_overrides(ci.ci_id, {"notes": f"about {ci.name}"})
+        wanted[ci.name] = ci.ci_id
+    # Tests keep stores in memory; the back-up reads them from the disk.
+    await manager.async_flush()
+    for key in [k for k in hass_storage if k.startswith("homecmdb.")]:
+        _store_file(config_dir, key, hass_storage[key]["data"])
+    data = (backup_dir(hass) / await manager.backups.async_create()).read_bytes()
+
+    # Another installation: no HomeCMDB data, and other ids for the devices.
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    for path in (config_dir / ".storage").glob("homecmdb.*"):
+        path.unlink()
+        hass_storage.pop(path.name)
+    for device_id in old:
+        dev_reg.async_remove_device(device_id)
+    dev_reg._deleted_devices.clear()  # else Home Assistant gives the ids again
+    new = devices()
+    assert not set(new) & set(old)
+    entry = await _setup(hass)
+
+    client = await hass_client()
+    resp = await client.post(f"/api/{DOMAIN}/backup", data=data)
+    saved = await resp.json()
+    assert resp.status == 200 and saved["created"] and saved["version"]
+    ws = await hass_ws_client(hass)
+    await ws.send_json_auto_id(
+        {"type": f"{DOMAIN}/backup/restore", "name": saved["name"]}
+    )
+    assert (await ws.receive_json())["success"]
+    await hass.async_block_till_done()
+    cis = entry.runtime_data.cis
+    for name, device_id in zip(("Lamp", "Speaker"), new, strict=True):
+        ci = cis[wanted[name]]
+        assert ci.ha_device_id == device_id and ci.present_in_ha
+        assert ci.notes == f"about {name}"
+    assert sum(c.name in wanted for c in cis.values()) == 2  # nothing twice
+
+
+async def test_large_upload(hass: HomeAssistant, config_dir: Path, hass_client) -> None:
+    """A back-up with documents can be over Home Assistant's 16 MB."""
+    manual = config_dir / DOMAIN / "manuals" / "ci1" / "manual.pdf"
+    manual.parent.mkdir(parents=True)
+    manual.write_bytes(os.urandom(18 * 1024 * 1024))
+    entry = await _setup(hass)
+    name = await entry.runtime_data.backups.async_create()
+    data = (backup_dir(hass) / name).read_bytes()
+    client = await hass_client()
+    resp = await client.post(f"/api/{DOMAIN}/backup", data=data)
+    assert resp.status == 200
+    assert (backup_dir(hass) / (await resp.json())["name"]).read_bytes() == data
+    for bad in (b"", b"junk"):
+        resp = await client.post(f"/api/{DOMAIN}/backup", data=bad)
+        assert resp.status == 400
+    assert not list(backup_dir(hass).glob(".*"))  # no half files left

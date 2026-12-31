@@ -164,7 +164,9 @@ const TEXT = {
     backups_auto_days: "every {n} days",
     backups_none: "No back-ups yet.",
     backup_make: "Make back-up now",
-    backup_upload: "Upload back-up",
+    backup_open: "Back-up",
+    backup_open_title: "Make a back-up, or import one",
+    backup_upload: "Import back-up",
     backup_download: "Download",
     backup_restore: "Restore",
     backup_delete: "Delete",
@@ -172,6 +174,7 @@ const TEXT = {
     backup_confirm_restore: "Restore the back-up of {date}? Everything HomeCMDB keeps and its settings go back to that moment. A back-up of the current state is made first.",
     backup_confirm_delete: "Delete the back-up of {date}?",
     backup_restored: "Back-up restored.",
+    backup_uploaded: "The back-up is in the list below, but not restored yet. Choose Restore to do so.",
     backup_failed_last: "Last automatic back-up failed: {error}",
     reason_auto: "automatic",
     reason_manual: "by hand",
@@ -918,7 +921,9 @@ const TEXT = {
     backups_auto_days: "elke {n} dagen",
     backups_none: "Nog geen back-ups.",
     backup_make: "Back-up nu maken",
-    backup_upload: "Back-up uploaden",
+    backup_open: "Back-up",
+    backup_open_title: "Een back-up maken of importeren",
+    backup_upload: "Back-up importeren",
     backup_download: "Downloaden",
     backup_restore: "Herstellen",
     backup_delete: "Verwijderen",
@@ -926,6 +931,7 @@ const TEXT = {
     backup_confirm_restore: "Back-up van {date} terugzetten? Alles wat HomeCMDB bewaart en de instellingen gaan terug naar dat moment. Eerst wordt een back-up van de huidige stand gemaakt.",
     backup_confirm_delete: "Back-up van {date} verwijderen?",
     backup_restored: "Back-up teruggezet.",
+    backup_uploaded: "De back-up staat in de lijst hieronder, maar is nog niet teruggezet. Kies Herstellen om dat te doen.",
     backup_failed_last: "Laatste automatische back-up mislukt: {error}",
     reason_auto: "automatisch",
     reason_manual: "handmatig",
@@ -2694,6 +2700,7 @@ class HomeCMDBPanel extends HTMLElement {
           <button class="scan" id="add" title="${esc(this._t("add_title"))}">${esc(this._t("add_device"))}</button>
           <button class="scan" id="export-xlsx" title="${esc(this._t("export_title"))}">${esc(this._t("export_xlsx"))}</button>
           <button class="scan" id="export-csv" title="${esc(this._t("export_title"))}">${esc(this._t("export_csv"))}</button>
+          <button class="scan" id="open-backup" title="${esc(this._t("backup_open_title"))}">${esc(this._t("backup_open"))}</button>
           <button class="icon" id="refresh" title="${esc(this._t("refresh"))}">⟳<span class="phone-only"> ${esc(this._t("refresh"))}</span></button>
         </div>
         <button class="scan" id="scan">${esc(this._t("scan_now"))}</button>
@@ -2873,14 +2880,17 @@ class HomeCMDBPanel extends HTMLElement {
         this._setFilter(id, ev.target.value);
       });
     }
-    root.getElementById("mode").addEventListener("click", (ev) => {
-      const mode = ev.target.closest("button")?.dataset.mode;
-      if (!mode) return;
+    const openMode = (mode) => {
       for (const b of root.querySelectorAll("#mode button")) b.classList.toggle("on", b.dataset.mode === mode);
       this._showActiveTab();
       if (mode === "report") this._report = null; // reload when opened
       this._setFilter("mode", mode);
+    };
+    root.getElementById("mode").addEventListener("click", (ev) => {
+      const mode = ev.target.closest("button")?.dataset.mode;
+      if (mode) openMode(mode);
     });
+    root.getElementById("open-backup").addEventListener("click", () => openMode("report"));
     root.getElementById("map-relayout").addEventListener("click", () => this._map?.rearrange());
     root.getElementById("mapGroup").addEventListener("change", (ev) => this._setFilter("mapGroup", ev.target.value));
     root.getElementById("mapArrange").addEventListener("change", (ev) => {
@@ -4446,6 +4456,27 @@ class HomeCMDBPanel extends HTMLElement {
       `<tr><td class="name">${esc(label)}</td><td colspan="2">${value}${extra}</td></tr>`;
     const rep = this._report;
     let html = "";
+    // Back-ups first: a report can be long.
+    const b = this._backups;
+    if (b) {
+      const auto = b.days > 0 ? this._t("backups_auto_days", { n: b.days }) : this._t("backups_auto_off");
+      const busy = this._backupBusy;
+      const actions = busy
+        ? esc(this._t("backup_busy"))
+        : `<div class="backup-actions"><button class="action" data-action="rep-backup">${esc(this._t("backup_make"))}</button><button class="action secondary" data-action="rep-import">${esc(this._t("backup_upload"))}</button><input id="backup-file" type="file" accept=".zip,application/zip" hidden></div>`;
+      html += `<tr><td class="name"><b>${esc(this._t("backups_title"))}</b></td><td colspan="2">${actions}<div class="sub">${esc(
+        this._t("backups_info", { docs: b.documents ? this._t("backups_docs") : "", auto, keep: b.keep }),
+      )}</div>${b.last_error ? `<div class="sub bat-text error">${esc(this._t("backup_failed_last", { error: b.last_error }))}</div>` : ""}</td></tr>`;
+      if (!b.backups?.length) html += `<tr><td class="empty" colspan="3">${esc(this._t("backups_none"))}</td></tr>`;
+      for (const item of b.backups || []) {
+        const date = this._absolute(item.created);
+        html += `<tr><td class="nowrap">${esc(date)}<div class="sub">${esc(this._t(`reason_${item.reason}`))}</div></td>
+          <td class="nowrap">${esc(Math.max(1, Math.round(item.size / 1024)))} kB</td>
+          <td>${busy ? "" : ["download", "restore", "delete"]
+            .map((a) => `<button class="link" data-action="rep-${a}" data-value="${esc(item.name)}" data-date="${esc(date)}">${esc(this._t(`backup_${a}`))}</button>`)
+            .join(" · ")}</td></tr>`;
+      }
+    }
     if (!rep.enabled) {
       html += `<tr><td class="sub" colspan="3">${esc(this._t("report_off"))}</td></tr>`;
     } else {
@@ -4477,26 +4508,6 @@ class HomeCMDBPanel extends HTMLElement {
         }
       }
     }
-    const b = this._backups;
-    if (b) {
-      const auto = b.days > 0 ? this._t("backups_auto_days", { n: b.days }) : this._t("backups_auto_off");
-      const busy = this._backupBusy;
-      const actions = busy
-        ? esc(this._t("backup_busy"))
-        : `<button class="link" data-action="rep-backup">${esc(this._t("backup_make"))}</button> · <label class="link">${esc(this._t("backup_upload"))}<input id="backup-file" type="file" accept=".zip,application/zip" hidden></label>`;
-      html += `<tr><td class="name"><b>${esc(this._t("backups_title"))}</b></td><td colspan="2">${actions}<div class="sub">${esc(
-        this._t("backups_info", { docs: b.documents ? this._t("backups_docs") : "", auto, keep: b.keep }),
-      )}</div>${b.last_error ? `<div class="sub bat-text error">${esc(this._t("backup_failed_last", { error: b.last_error }))}</div>` : ""}</td></tr>`;
-      if (!b.backups?.length) html += `<tr><td class="empty" colspan="3">${esc(this._t("backups_none"))}</td></tr>`;
-      for (const item of b.backups || []) {
-        const date = this._absolute(item.created);
-        html += `<tr><td class="nowrap">${esc(date)}<div class="sub">${esc(this._t(`reason_${item.reason}`))}</div></td>
-          <td class="nowrap">${esc(Math.max(1, Math.round(item.size / 1024)))} kB</td>
-          <td>${busy ? "" : ["download", "restore", "delete"]
-            .map((a) => `<button class="link" data-action="rep-${a}" data-value="${esc(item.name)}" data-date="${esc(date)}">${esc(this._t(`backup_${a}`))}</button>`)
-            .join(" · ")}</td></tr>`;
-      }
-    }
     body.innerHTML = html;
   }
 
@@ -4507,12 +4518,10 @@ class HomeCMDBPanel extends HTMLElement {
     if (action === "rep-ci") this._select(value);
     else if (action === "rep-make") this._reportRun({ type: "homecmdb/report/create" }, "_reportBusy");
     else if (action === "rep-backup") this._reportRun({ type: "homecmdb/backup/create" }, "_backupBusy");
+    else if (action === "rep-import") this.shadowRoot.getElementById("backup-file").click();
     else if (action === "rep-download") this._downloadBackup(value);
-    else if (action === "rep-restore") {
-      if (window.confirm(this._t("backup_confirm_restore", { date }))) {
-        this._reportRun({ type: "homecmdb/backup/restore", name: value }, "_backupBusy", this._t("backup_restored"));
-      }
-    } else if (action === "rep-delete") {
+    else if (action === "rep-restore") this._restoreBackup(value, date);
+    else if (action === "rep-delete") {
       if (window.confirm(this._t("backup_confirm_delete", { date }))) {
         this._reportRun({ type: "homecmdb/backup/delete", name: value }, "_backupBusy");
       }
@@ -4557,8 +4566,16 @@ class HomeCMDBPanel extends HTMLElement {
     }
   }
 
+  /** Restore after a question; false when the user does not want it (yet). */
+  _restoreBackup(name, date) {
+    if (!window.confirm(this._t("backup_confirm_restore", { date }))) return false;
+    this._reportRun({ type: "homecmdb/backup/restore", name }, "_backupBusy", this._t("backup_restored"));
+    return true;
+  }
+
   async _uploadBackup(file) {
     const notice = this.shadowRoot.getElementById("notice");
+    let saved = null;
     this._backupBusy = true;
     this._renderTable();
     try {
@@ -4576,6 +4593,7 @@ class HomeCMDBPanel extends HTMLElement {
         }
         throw new Error(message);
       }
+      saved = await resp.json();
       notice.hidden = true;
     } catch (err) {
       notice.textContent = this._t("action_failed", { error: errorText(err) });
@@ -4583,6 +4601,11 @@ class HomeCMDBPanel extends HTMLElement {
     }
     this._backupBusy = false;
     await this._loadReport();
+    // Importing is meant to restore: ask right away.
+    if (saved && !this._restoreBackup(saved.name, saved.created ? this._absolute(saved.created) : file.name)) {
+      notice.textContent = this._t("backup_uploaded");
+      notice.hidden = false;
+    }
   }
 
   _cveSection(ci) {
@@ -5133,6 +5156,7 @@ const STYLE = `
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 14px; }
   dt { color: var(--secondary-text-color, #727272); }
   dd { margin: 0; word-break: break-word; }
+  .backup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .action {
     font: inherit;
