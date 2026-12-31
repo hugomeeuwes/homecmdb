@@ -763,6 +763,7 @@ const TEXT = {
     cve_state_excluded: "Marked as not applicable: this device is not checked for vulnerabilities.",
     cve_not_applicable: "Not applicable (do not check this device)",
     cve_state_pending: "Not searched yet. The search runs a few minutes after start and daily, or now with “Check now”.",
+    cve_nvd_notice: "This product uses the NVD API but is not endorsed or certified by the NVD.",
     cve_state_not_found: "The NVD product list has no product that fits this manufacturer and model.",
     cve_searched: "Searched for: {terms}",
     cve_no_version: "Firmware version unknown: only vulnerabilities that apply to all versions are reported.",
@@ -1516,6 +1517,7 @@ const TEXT = {
     cve_state_excluded: "Gemarkeerd als niet van toepassing: dit apparaat wordt niet op kwetsbaarheden gecontroleerd.",
     cve_not_applicable: "Niet van toepassing (dit apparaat niet controleren)",
     cve_state_pending: "Nog niet gezocht. Het zoeken loopt een paar minuten na de start en dagelijks, of nu met “Nu controleren”.",
+    cve_nvd_notice: "This product uses the NVD API but is not endorsed or certified by the NVD. (Dit product gebruikt de NVD-API, maar is niet goedgekeurd of gecertificeerd door de NVD.)",
     cve_state_not_found: "De productlijst van NVD heeft geen product dat bij deze fabrikant en dit model past.",
     cve_searched: "Gezocht op: {terms}",
     cve_no_version: "Firmwareversie onbekend: alleen kwetsbaarheden die voor alle versies gelden worden gemeld.",
@@ -4588,6 +4590,8 @@ class HomeCMDBPanel extends HTMLElement {
     if (!cve?.enabled || ci.ci_class === "service") return "";
     const item = cve.items?.[ci.ci_id];
     const head = `<h3>${esc(this._t("section_cve"))}</h3>`;
+    // The NVD asks services that use its API to show this sentence in the application.
+    const notice = `<p class="sub">${esc(this._t("cve_nvd_notice"))}</p>`;
     const status = cve.running
       ? `<p class="sub">${esc(this._t("cve_running"))}</p>`
       : `<p class="sub">${cve.last_run ? esc(this._t("cve_last", { when: this._relative(cve.last_run) })) : ""}
@@ -4606,9 +4610,9 @@ class HomeCMDBPanel extends HTMLElement {
       : "";
     const search = this._cveSearchBlock(ci, item);
     if (item?.state === "excluded")
-      return `${head}<p class="sub">${esc(this._t("cve_state_excluded"))}</p><button class="action secondary" data-action="cve-clear">${esc(this._t("cve_clear"))}</button>`;
+      return `${head}<p class="sub">${esc(this._t("cve_state_excluded"))}</p><button class="action secondary" data-action="cve-clear">${esc(this._t("cve_clear"))}</button>${notice}`;
     const na = `<button class="link" data-action="cve-na">${esc(this._t("cve_not_applicable"))}</button>`;
-    if (!item) return `${head}<p class="sub">${esc(this._t("cve_none"))}</p>${search}${input}${na}${status}`;
+    if (!item) return `${head}<p class="sub">${esc(this._t("cve_none"))}</p>${search}${input}${na}${status}${notice}`;
     const product = item.cpe
       ? `<dl><dt>${esc(this._t("cve_product"))}</dt><dd>${esc(item.cpe)} <span class="sub">(${esc(this._t(item.source === "manual" ? "cve_manual" : "cve_auto"))})</span></dd></dl>`
       : item.state === "not_applicable"
@@ -4637,7 +4641,7 @@ class HomeCMDBPanel extends HTMLElement {
         ? `${note}<p>${esc(v ? this._t("cve_found", { count: item.count, version: v }) : this._t("cve_found_all", { count: item.count }))}</p><ul class="members">${items}</ul>`
         : `${note}<p class="sub">${esc(v ? this._t("cve_clean", { version: v }) : this._t("cve_clean_all"))}</p>`;
     }
-    return `${head}${product}${searched}${pick}${list}${search}${input}${item.source === "manual" ? "" : na}${status}`;
+    return `${head}${product}${searched}${pick}${list}${search}${input}${item.source === "manual" ? "" : na}${status}${notice}`;
   }
 
   // Search the NVD product list by hand: words or a CPE pattern.
